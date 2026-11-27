@@ -1,0 +1,30 @@
+# Local development services. ONE description of the pair, used by every lane and
+# by CI, because two descriptions of the same services is how the local and the CI
+# ports drifted apart.
+#
+# MONGO IS SHARED, MAILPIT IS PER LANE. The per-lane DATABASE NAME already isolates
+# Mongo (`scripts/lib/mongo-url.mjs`), so a Mongo container per lane would cost
+# memory for no isolation. Mailpit has no such split: one instance on fixed ports
+# served every worktree, so a gate in one lane could match a magic link another lane
+# created. Each lane now runs this file under a compose project named for the lane
+# (`pnpm mail:up`), which is what puts the lane into the container name and lets
+# `scripts/lib/lane.mjs` ask Docker whether the mailbox on a port belongs here.
+#
+# The defaults below are the MAIN CHECKOUT's pinned block, so `docker compose -f
+# docker-compose.dev.yml up -d` in the main checkout behaves exactly as it always
+# has. A lane never types the ports: `pnpm mail:up` derives them.
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      - '27019:27017'
+    volumes:
+      - riverbed-mongo:/data/db
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - '${MAILPIT_SMTP_PORT:-1025}:1025'
+      - '${MAILPIT_WEB_PORT:-8025}:8025'
+
+volumes:
+  riverbed-mongo:

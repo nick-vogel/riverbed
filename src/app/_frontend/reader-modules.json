@@ -1,0 +1,46 @@
+{
+  "$comment": "The reader's module manifest (AC 1). One entry per file under src/app/_frontend/reader/, excluding tests. scripts/gate-module-boundary.mjs reads this and asserts it against the measured tree, so it is a CONTRACT rather than documentation: a module added to the directory without an entry here fails the sweep, and an entry whose path does not resolve fails too. Written at phase 1 step 4, before the extraction, so step 5 has something to be checked against rather than something written to match whatever it produced.",
+
+  "$rendersDom": "Derived independently by the gate and compared against the declared value. Declaring it is what makes the derivation checkable; if the two ever disagree, one of them is wrong and the gate says which. THE DERIVATION IS AN AST PARSE, not a pattern match: scripts/measure-module-graph.mjs's rendersJsx asks the TypeScript parser whether the file constructs a JsxElement, JsxSelfClosingElement or JsxFragment. This wording used to say 'a .tsx file containing JSX', which described the regex it had rather than the rule AC 1(d) states, and that regex was wrong in both directions - it answered true for Array<Foo> and for the string \"<div>\", and FALSE for <Sheet.Root> and for <>, which are this repo's ordinary Radix and fragment idioms. A module wrongly derived false is skipped by AC 1(f)'s testid check and never reached by AC 26(b), which is an escape hatch inside the drift guard.",
+
+  "$testid": "The testid that IDENTIFIES this module in the DOM. Two rules, and both are asserted: it must OCCUR in the module's own source, and it must be unique across the manifest. Occurrence alone would let a module claim a testid it does not render; uniqueness alone would let every module claim a string that exists nowhere. Modules with rendersDom false carry no testid.",
+
+  "$testidCollisions": "Riverbed's testids are ROLE-based and deliberately RENDERED by more than one module: 'unread-item' by both the list row and the grid card, 'open-item' by both the grid card and the list row's card body. Those shared attributes STAY, because every gate that finds an item across layouts depends on them. What must be unique is the CLAIM, not the attribute: each module names one testid as its identifier, and no two modules name the same one. So GridCard.tsx claims 'grid-card', added in step 5 to its existing role=gridcell element, and ArticleCardBody.tsx claims 'open-item', which it already renders. A data-testid cannot change layout or behaviour, and the 65-gate suite proves it did not.",
+
+  "$noWrappers": "ArticleCardBody.tsx returns a FRAGMENT, so it has no root element to hang a new attribute on, and adding a wrapper would insert a node into a flex row and move the layout. That is why it claims a testid it already renders rather than getting a new one. Checked, not assumed: an earlier draft of this manifest gave it 'article-card-body' and step 5 found there was nowhere to put it.",
+
+  "$occupiedRoots": "The SECOND instance of the same defect, found the same way, and it failed differently enough to be worth stating separately. ReaderItemList.tsx was given 'reader-item-list'; its root element already carries data-testid='unread-list', which THIRTEEN gates select on, and an element takes exactly one data-testid. So the options were a new wrapper node inside a flex column (a layout risk on a route this phase must not change) or the name it already renders. It claims 'unread-list'. The rule that decides both cases is the one under $testidCollisions: what must be unique is the CLAIM. A module whose root is already identified does not need a second identifier, and inventing one buys nothing a gate can use.",
+
+  "modules": [
+    { "path": "src/app/_frontend/reader/ReaderShell.tsx", "rendersDom": true, "testid": "reader-shell" },
+    { "path": "src/app/_frontend/reader/ReaderSidebar.tsx", "rendersDom": true, "testid": "reader-sidebar" },
+    { "path": "src/app/_frontend/reader/ReaderToolbar.tsx", "rendersDom": true, "testid": "reader-toolbar" },
+    { "path": "src/app/_frontend/reader/ReaderScopeStrip.tsx", "rendersDom": true, "testid": "scope-strip" },
+    { "path": "src/app/_frontend/reader/ReaderActionBar.tsx", "rendersDom": true, "testid": "reader-action-bar" },
+    { "path": "src/app/_frontend/reader/ReaderItemList.tsx", "rendersDom": true, "testid": "unread-list" },
+    { "path": "src/app/_frontend/reader/ReaderRow.tsx", "rendersDom": true, "testid": "unread-item" },
+    { "path": "src/app/_frontend/reader/ReaderArticleSheet.tsx", "rendersDom": true, "testid": "article-sheet" },
+    { "path": "src/app/_frontend/reader/ReaderOutboxView.tsx", "rendersDom": true, "testid": "outbox-list" },
+    { "path": "src/app/_frontend/reader/ReaderHistoryView.tsx", "rendersDom": true, "testid": "history-list" },
+    { "path": "src/app/_frontend/reader/adapter.ts", "rendersDom": false },
+    { "path": "src/app/_frontend/reader/mutationKeys.ts", "rendersDom": false },
+
+    { "path": "src/app/_frontend/reader/ArticleCardBody.tsx", "rendersDom": true, "testid": "open-item" },
+    { "path": "src/app/_frontend/reader/ArticleView.tsx", "rendersDom": true, "testid": "article-view" },
+    { "path": "src/app/_frontend/reader/EmptyState.tsx", "rendersDom": true, "testid": "empty-state" },
+    { "path": "src/app/_frontend/reader/GridCard.tsx", "rendersDom": true, "testid": "grid-card" },
+    { "path": "src/app/_frontend/reader/KeyboardHint.tsx", "rendersDom": true, "testid": "sheet-hint" },
+    { "path": "src/app/_frontend/reader/SavePrompt.tsx", "rendersDom": true, "testid": "save-prompt" },
+    { "path": "src/app/_frontend/reader/optimisticMutation.ts", "rendersDom": false },
+    { "path": "src/app/_frontend/reader/shared.ts", "rendersDom": false },
+    { "path": "src/app/_frontend/reader/sidebarTree.ts", "rendersDom": false },
+    { "path": "src/app/_frontend/reader/swipeExit.ts", "rendersDom": false }
+  ],
+
+  "$oldPaths": "AC 1(c): files this phase MOVES, listed by where they used to be. The gate asserts each is gone. Without this a move that accidentally COPIED would leave both, every import would keep resolving, and the tree would carry two divergent versions of the same component.",
+  "oldPaths": [
+    "src/app/_frontend/reader/mutationTransports.ts",
+    "src/app/_frontend/EmptyState.tsx",
+    "src/app/_frontend/GridCard.tsx"
+  ]
+}

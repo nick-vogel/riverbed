@@ -1,0 +1,467 @@
+import type { Payload, PayloadRequest, Where } from 'payload'
+
+import type { ReadScope } from './readScope'
+import { UNREAD_SORT } from './unreadOrder'
+import { isFeedFailing } from './feedHealth'
+import { UNGROUPED_FOLDER } from './ungroupedFolder'
+
+// Shared unread-summary computation: the folder/feed grouping with
+// server-computed unread counts plus the flat unread item list (River default
+// view). Extracted from the GET /app-reader/unread handler so it can ALSO run
+// inside the reader route's SSR loader (bootstrap fn) with no HTTP round-trip,
+// eliminating the client-fetch layout-shift flash on /reader refresh (AC 24).
+// "Unread" is an exclusion against item-states: every item-states doc for this
+// user with readAt set (read = done; no separate dismissed state in reader v2),
+// then items NOT in that set. Payload's Local API has no cross-collection join,
+// so the anti-join is materialized in app code as one lookup + an id exclusion.
+
+type SummaryFeed = {
+  feedId: string
+  subscriptionId: string
+  feedTitle: string
+  feedUrl: string
+  unreadCount: number
+  faviconUrl: string | null
+  // When this SUBSCRIPTION was created — not the feed, which is shared across
+  // subscribers. A feed added to an already-polled shared feed holds items whose
+  // arrival predates the subscription, so this is what distinguishes a brand-new
+  // subscription from an old quiet one. Already on the docs this function
+  // fetches, so it costs nothing.
+  subscribedAt: string | null
+  // The health mark (AC 38): this feed has failed its scheduled poll enough
+  // times in a row to be worth flagging. A VERDICT, not the raw counter — the
+  // threshold lives in one place (`feedHealth.ts`) and the client must not be
+  // able to re-derive it from data, or the sidebar and Manage feeds drift.
+  //
+  // It rides `SummaryFeed` deliberately, so it refreshes like `unreadCount`
+  // rather than arriving on every read. Its timescale is hours, so a scoped read
+  // leaving it briefly stale is below its own resolution. AC 38 promises the SSR
+  // first paint, not a live mid-session update.
+  //
+  // Also already on the docs this function fetches, so it too costs no query.
+  failing: boolean
+}
+export type SummaryFolder = {
+  folderId: string | null
+  folderName: string
+  feeds: SummaryFeed[]
+  folderUnread: number
+}
+export type SummaryItem = {
+  id: string
+  title: string
+  summary?: string | null
+  url?: string | null
+  publishedAt?: string | null
+  // Arrival time, not publication time. Carried so a list read can issue the
+  // probe cursor (see `probeCursor`); the reader does not render it.
+  createdAt?: string | null
+  feedId: string
+  feedTitle: string
+}
+// Every branch carries `cursor`, because a list read is the ONE seam that
+// advances the probe cursor. If a branch could omit it, a client refreshing into
+// that branch would have to keep its old cursor and would re-report an arrival
+// it had just been shown.
+//
+// Every branch also carries `windowFloor` for the same reason: the cursor alone
+// does not tell the probe which items this read could actually SHOW. See
+// `listWindowFloor`.
+type UnreadSummary =
+  | { ok: true; scoped: true; items: SummaryItem[]; cursor: string; windowFloor: string | null }
+  | {
+      ok: true
+      folders: SummaryFolder[]
+      items: SummaryItem[]
+      totalUnread: number
+      cursor: string
+      windowFloor: string | null
+    }
+
+// "Published at or after the floor, OR carrying no date at all."
+//
+// The second half is load-bearing and not obvious: a Mongo range comparison
+// matches neither `null` nor a missing field, so a bare `publishedAt >= floor`
+// silently hides every undated item. Verified directly against the dev database:
+// with four docs (a new date, an old date, an explicit null, and no field), only
+// the new date matches. 94 items in the real corpus carry no date, and an RSS
+// feed is free to omit one, so the bare comparison would make them disappear
+// from the reader the moment their feed acquired a floor. `seedFloorFrom` never
+// ranks undated items, so they were never the ones being excluded; keep them.
+export const itemAtOrAfter = (floor: string): Where => ({
+  or: [{ publishedAt: { greater_than_equal: floor } }, { publishedAt: { exists: false } }],
+})
+
+// The caller's per-feed history floors, from subscription docs already loaded.
+// Shared so every surface that answers "which items count as this user's"
+// derives the floor the same way; mark-all in particular must agree with the
+// list, or it marks items the user was never shown.
+export function floorsFromSubscriptions(
+  docs: { feed?: unknown; seededFrom?: string | null }[],
+): Map<string, string | null> {
+  const floors = new Map<string, string | null>()
+  for (const sub of docs) {
+    const feed = typeof sub.feed === 'object' && sub.feed ? (sub.feed as { id: string | number }) : null
+    if (!feed) continue
+    floors.set(String(feed.id), sub.seededFrom ?? null)
+  }
+  return floors
+}
+
+// Restricts a set of feeds to each subscription's own history floor.
+//
+// Feeds WITHOUT a floor collapse into a single `in` clause rather than one
+// clause each, so a reader whose subscriptions all predate this field pays for
+// exactly one condition, the same as before. Only floored feeds cost a clause,
+// because a per-key threshold has no single-condition form.
+export function feedScopeWithFloors(feedIds: string[], floorByFeed: Map<string, string | null>): Where {
+  const unfloored: string[] = []
+  const floored: Where[] = []
+  for (const id of feedIds) {
+    const floor = floorByFeed.get(id)
+    if (floor) floored.push({ and: [{ feed: { equals: id } }, itemAtOrAfter(floor)] })
+    else unfloored.push(id)
+  }
+  if (floored.length === 0) return { feed: { in: feedIds } }
+  if (unfloored.length === 0) return { or: floored }
+  return { or: [{ feed: { in: unfloored } }, ...floored] }
+}
+
+/**
+ * The cursor a list read issues: the newest ARRIVAL in scope, read or not.
+ *
+ * **Read state is deliberately absent, and that is the whole point.** The probe
+ * asks "has anything arrived since this cursor" WITHOUT excluding read items,
+ * because that exclusion is the unbounded `not_in` the probe exists to avoid. A
+ * cursor derived from the UNREAD list therefore answers a different question
+ * than the one it gets compared against, and it moves BACKWARDS the moment the
+ * newest item is read — which pinned the dot on permanently, with Refresh unable
+ * to clear it. The full failure is recorded in `probeCursor.ts`.
+ *
+ * One document, `sort: '-createdAt'`, over the same floored feed scope the probe
+ * uses, so it rides the `{feed, createdAt}` index and costs what the probe costs.
+ *
+ * `fallback` (server-now) covers a scope holding no items at all: "nothing
+ * before now counts as new" is exactly right there, and the next arrival raises
+ * the dot.
+ */
+async function newestArrivalCursor(opts: {
+  payload: Payload
+  req: PayloadRequest
+  feedIds: string[]
+  floorByFeed: Map<string, string | null>
+  fallback: string
+}): Promise<string> {
+  const { payload, req, feedIds, floorByFeed, fallback } = opts
+  if (feedIds.length === 0) return fallback
+  const newest = await payload.find({
+    collection: 'items',
+    where: feedScopeWithFloors(feedIds, floorByFeed),
+    depth: 0,
+    limit: 1,
+    pagination: false,
+    select: { createdAt: true },
+    sort: '-createdAt',
+    overrideAccess: false,
+    req,
+  })
+  const createdAt = newest.docs[0]?.createdAt
+  return typeof createdAt === 'string' ? createdAt : fallback
+}
+
+/**
+ * The oldest `publishedAt` this read could actually SHOW — the bottom edge of
+ * the list's window — or `null` when the window holds everything in scope.
+ *
+ * **Why the cursor is not sufficient on its own, and the defect that proved it.**
+ * The cursor tracks ARRIVAL (`createdAt`, unbounded); the list is ordered by
+ * PUBLICATION (`-publishedAt`) and capped. Those are different orderings with
+ * different cut-offs, so an arrival can advance the cursor without ever entering
+ * the list: a reader past the cap gets an item backdated below the cap's edge, or
+ * an UNDATED one (Mongo sorts null/missing last under `-publishedAt`, and 94
+ * items in the real corpus carry no date). The probe raised the dot for it, the
+ * tap advanced the cursor past it, the dot cleared, and the item was never shown
+ * and never announced again. A dot that promises something the river will not
+ * show is worse than no dot.
+ *
+ * So a read issues the window's floor alongside its cursor and the probe asks
+ * its question INSIDE that window (see `probeNewItems`). The dot then means
+ * exactly "there is something new that this list will show you".
+ *
+ * `null` when the cap did not bind — every item in scope is inside the window, so
+ * there is nothing to exclude and the probe asks the unbounded question. This is
+ * the ordinary case for a reader near zero unread, which is why the whole
+ * mechanism is invisible to them.
+ *
+ * **Two things this rests on, both verified rather than assumed.**
+ *
+ * 1. **Undated items sort LAST under `-publishedAt`.** Mongo's BSON order puts
+ *    null below Date, so a descending sort puts dates first and null/missing at
+ *    the bottom. That is why an undated item can only ever be at the bottom edge
+ *    of a returned window, never inside it while dated items are excluded.
+ *    NOTE: this is Mongo-specific. `payload.config.ts` still carries a
+ *    `vercelPostgresAdapter` fallback, and Postgres `ORDER BY … DESC` puts NULLs
+ *    FIRST — undated items would sit at the TOP of the river, inside the window,
+ *    and the probe would then wrongly exclude them. The floor logic here is
+ *    correct for the adapter this app actually runs on and would need revisiting
+ *    for the other one.
+ * 2. **The real sort is `{publishedAt: -1, createdAt: -1}`, not `publishedAt`
+ *    alone.** Payload appends a `-createdAt` fallback whenever the sort key is not
+ *    unique (`@payloadcms/db-mongodb/dist/queries/buildSortParam.js:87-103`, gated
+ *    on `adapter.disableFallbackSort`, which this repo does not set). Two
+ *    consequences the floor depends on: an arrival TYING the floor sorts ABOVE the
+ *    incumbents it ties, so `greater_than_equal` shows it rather than stranding it;
+ *    and the newest undated arrival is the FIRST of the undated group rather than
+ *    an arbitrary member of it. Setting `disableFallbackSort`, or an upstream
+ *    change to that default, would silently reopen the lost-arrival class.
+ *
+ * **When the oldest item in the window is itself undated, `null` is the CORRECT
+ * answer, not a degraded one.** An undated item being inside the window means
+ * every DATED item in scope is inside it too (dated all sort above undated), and
+ * by (2) the newest undated arrival lands at the top of the undated group, which
+ * is inside the window as well. So there is nothing the window would legitimately
+ * exclude, and the unbounded question is exactly right.
+ */
+export function listWindowFloor(docs: { publishedAt?: string | null }[], limit: number): string | null {
+  // Under the cap: the window is the whole scope, so there is no floor.
+  if (docs.length < limit) return null
+  const oldest = docs[docs.length - 1]?.publishedAt
+  return typeof oldest === 'string' && oldest.length > 0 ? oldest : null
+}
+
+export async function computeUnreadSummary(opts: {
+  payload: Payload
+  req: PayloadRequest
+  user: { id: string | number }
+  /** Absent or both-axes-empty = the unscoped All river. */
+  scope?: ReadScope
+}): Promise<UnreadSummary> {
+  const { payload, req, user } = opts
+  const { feed: scopeFeed = null, folder: scopeFolder = null } = opts.scope ?? {}
+
+  const subs = await payload.find({
+    collection: 'subscriptions',
+    where: { user: { equals: user.id } },
+    // depth 2 so feed.domain populates to the Domains upload doc (with its
+    // same-origin favicon `url`), not just the relationship id.
+    depth: 2,
+    pagination: false,
+    overrideAccess: false,
+    req,
+  })
+
+  const feedById = new Map<
+    string,
+    {
+      id: string
+      subscriptionId: string
+      title: string
+      url: string
+      folderId: string | null
+      folderName: string | null
+      faviconUrl: string | null
+      subscribedAt: string | null
+      failing: boolean
+    }
+  >()
+  for (const sub of subs.docs) {
+    const feed = typeof sub.feed === 'object' && sub.feed ? sub.feed : null
+    if (!feed) continue
+    const domain = feed.domain && typeof feed.domain === 'object' ? feed.domain : null
+    // Grouping keys off the folder RELATIONSHIP id (stable across renames).
+    const folder = sub.folder && typeof sub.folder === 'object' ? sub.folder : null
+    feedById.set(String(feed.id), {
+      id: String(feed.id),
+      subscriptionId: String(sub.id),
+      // A subscription's own `title` override wins over the shared Feed doc's
+      // title (Feeds are deduped across subscribers, so rename is per-subscriber).
+      title: sub.title || feed.title || feed.url || 'Untitled feed',
+      url: feed.url,
+      folderId: folder ? String(folder.id) : null,
+      folderName: folder ? folder.name : null,
+      faviconUrl: domain && typeof domain.url === 'string' ? domain.url : null,
+      // `Subscriptions` has `timestamps: true` and this query has no `select`
+      // restriction, so `createdAt` is already on the doc — carrying it costs
+      // zero extra queries.
+      subscribedAt: typeof sub.createdAt === 'string' ? sub.createdAt : null,
+      // Same story: the populated Feed doc already carries the counter, so the
+      // health verdict is a comparison, not a query. It reads the SHARED Feed
+      // doc rather than the subscription, which is correct — reachability is a
+      // property of the feed, and two subscribers to a dead feed should both
+      // see it marked.
+      failing: isFeedFailing(feed),
+    })
+  }
+  // Per-subscription history floors (Subscriptions.seededFrom), from the
+  // subscriptions already loaded above, so this costs no extra query.
+  const floorByFeed = floorsFromSubscriptions(subs.docs)
+
+  const feedIds = [...feedById.keys()]
+  if (feedIds.length === 0) {
+    // No subscriptions: nothing can be outside a window that holds nothing, so
+    // the floor is null rather than "now".
+    return { ok: true, folders: [], items: [], totalUnread: 0, cursor: new Date().toISOString(), windowFloor: null }
+  }
+
+  // Optional scope: a scoped request returns THAT scope's unread items in full
+  // (up to a generous cap), instead of the global newest-500 river.
+  const isScoped = Boolean(scopeFeed || scopeFolder)
+  const SCOPE_LIMIT = 5000
+  const RIVER_LIMIT = 500
+
+  let scopeFeedIds: string[] = feedIds
+  if (scopeFeed && feedById.has(scopeFeed)) {
+    scopeFeedIds = [scopeFeed]
+  } else if (scopeFolder) {
+    scopeFeedIds = [...feedById.values()]
+      .filter((f) => (scopeFolder === UNGROUPED_FOLDER ? f.folderId === null : f.folderId === scopeFolder))
+      .map((f) => f.id)
+  }
+
+  // The cursor is taken BEFORE the list query, and the order is load-bearing.
+  //
+  // Taken after, it can sit AHEAD of what the read returned: a poll cycle that
+  // commits a batch between the two queries gets picked up by the cursor but not
+  // by the list, so every item in that batch lands below the cursor and the probe
+  // reports nothing new about them — forever, if that feed set then goes quiet.
+  // The unscoped path made this easy to hit, because the per-feed count fan-out
+  // sits between the two and the whole summary measures ~55ms.
+  //
+  // Taken first, the cursor is never newer than the list's own snapshot. An
+  // arrival in the window is then reported as new on the next probe even though
+  // the read already showed it, which is a redundant dot the next read clears.
+  // That is the direction the deleted `cursorFromItems` was careful to fail in,
+  // and the plan's Step 2 is explicit about not trading it away.
+  const cursor = await newestArrivalCursor({
+    payload,
+    req,
+    feedIds: isScoped ? scopeFeedIds : feedIds,
+    floorByFeed,
+    fallback: new Date().toISOString(),
+  })
+
+  const actedStates = await payload.find({
+    collection: 'item-states',
+    where: {
+      and: [{ user: { equals: user.id } }, { readAt: { exists: true } }],
+    },
+    depth: 0,
+    pagination: false,
+    select: { item: true },
+    overrideAccess: false,
+    req,
+  })
+  const actedItemIds = actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
+
+  // Named because `listWindowFloor` has to compare against the SAME number the
+  // query used — inlining it in both places is how the two drift apart.
+  const listLimit = isScoped ? SCOPE_LIMIT : RIVER_LIMIT
+
+  const unread = await payload.find({
+    collection: 'items',
+    where: {
+      and: [
+        feedScopeWithFloors(scopeFeedIds, floorByFeed),
+        ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
+      ],
+    },
+    depth: 0,
+    pagination: false,
+    limit: listLimit,
+    sort: UNREAD_SORT,
+    overrideAccess: false,
+    req,
+  })
+
+  // The bottom edge of what this read can show, issued to the client alongside
+  // the cursor so the probe cannot promise an item the river will not display.
+  const windowFloor = listWindowFloor(unread.docs, listLimit)
+
+  const items: SummaryItem[] = unread.docs.map((item) => {
+    const feedId = String(item.feed)
+    const feed = feedById.get(feedId)
+    return {
+      id: String(item.id),
+      title: item.title ?? '',
+      summary: item.summary,
+      url: item.url,
+      publishedAt: item.publishedAt,
+      createdAt: item.createdAt,
+      feedId,
+      feedTitle: feed?.title ?? 'Unknown feed',
+    }
+  })
+
+  // A scoped request wants only that scope's items — the sidebar counts are
+  // unchanged by navigation, so skip the per-feed count queries and folder
+  // grouping and return early.
+  if (isScoped) {
+    // Scoped to the same feeds the list was, because the probe scopes itself the
+    // same way — a cursor from a wider scope would sit ahead of this view and
+    // swallow arrivals in it.
+    return {
+      ok: true,
+      items,
+      scoped: true,
+      cursor,
+      windowFloor,
+    }
+  }
+
+  // Counts are real payload.count() queries, NOT derived from the capped
+  // `items` above (a feed's true unread can exceed its share of the 500).
+  const countByFeed = new Map<string, number>()
+  await Promise.all(
+    feedIds.map(async (feedId) => {
+      const floor = floorByFeed.get(feedId)
+      const { totalDocs } = await payload.count({
+        collection: 'items',
+        where: {
+          and: [
+            { feed: { equals: feedId } },
+            // The sidebar count has to agree with the list, or a feed shows
+            // unread items the river will never surface. Same undated-item
+            // caveat as itemAtOrAfter, which is why it goes through the helper.
+            ...(floor ? [itemAtOrAfter(floor)] : []),
+            ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
+          ],
+        },
+        overrideAccess: false,
+        req,
+      })
+      countByFeed.set(feedId, totalDocs)
+    }),
+  )
+
+  // Ungrouped feeds (folderId null) all key to the same '' bucket.
+  const folderMap = new Map<string, SummaryFolder>()
+  for (const feed of feedById.values()) {
+    const key = feed.folderId ?? ''
+    if (!folderMap.has(key)) folderMap.set(key, { folderId: feed.folderId, folderName: feed.folderName ?? '', feeds: [], folderUnread: 0 })
+    const unreadCount = countByFeed.get(feed.id) ?? 0
+    folderMap.get(key)!.feeds.push({
+      feedId: feed.id,
+      subscriptionId: feed.subscriptionId,
+      feedTitle: feed.title,
+      feedUrl: feed.url,
+      unreadCount,
+      faviconUrl: feed.faviconUrl,
+      subscribedAt: feed.subscribedAt,
+      failing: feed.failing,
+    })
+  }
+  const folders: SummaryFolder[] = [...folderMap.values()].map((f) => ({
+    ...f,
+    folderUnread: f.feeds.reduce((sum, x) => sum + x.unreadCount, 0),
+  }))
+  const totalUnread = [...countByFeed.values()].reduce((sum, x) => sum + x, 0)
+
+  return {
+    ok: true,
+    folders,
+    items,
+    totalUnread,
+    cursor,
+    windowFloor,
+  }
+}

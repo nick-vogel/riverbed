@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.output/
+.vinxi/
+*.db
+.env
+public/media
+public/favicons
+.tanstack/
+# Handoffs are per-worktree working state, never committed
+docs/HANDOFF*.md
+# The measurement instrument writes here: ids in one throwaway lane database
+.measure/

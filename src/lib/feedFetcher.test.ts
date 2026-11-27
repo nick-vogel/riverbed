@@ -1,0 +1,632 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { FetchDeps } from './feedFetcher'
+import { _internals, fetchAndDiscover, fetchFeed, itemGuidHash, parseRetryAfter } from './feedFetcher'
+
+const RSS_FIXTURE = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>Ars Technica</title><link>https://arstechnica.com</link><description>Tech</description>
+  <item><guid>tag:ars,1</guid><link>https://arstechnica.com/a1</link><title>First</title><pubDate>Wed, 16 Jul 2026 12:00:00 GMT</pubDate><description>one</description></item>
+  <item><link>https://arstechnica.com/a2</link><title>NoGuid</title><pubDate>Wed, 16 Jul 2026 13:00:00 GMT</pubDate></item>
+</channel></rss>`
+
+const ATOM_FIXTURE = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>xkcd.com</title><link href="https://xkcd.com/"/><id>tag:xkcd</id>
+  <entry><id>tag:xkcd,3111</id><title>Comic</title><link href="https://xkcd.com/3111/"/><updated>2026-07-16T00:00:00Z</updated></entry>
+</feed>`
+
+const publicLookup = async () => ({ address: '93.184.216.34' })
+
+const mkDeps = (overrides: Partial<FetchDeps>): FetchDeps => ({
+  fetchImpl: async () => new Response('', { status: 500 }),
+  lookup: publicLookup,
+  now: () => 1_000_000,
+  sleep: async () => {},
+  ...overrides,
+})
+
+const okResponse = (body: string, headers: Record<string, string> = {}) =>
+  new Response(body, { status: 200, headers })
+
+describe('fetchFeed', () => {
+  it('parses RSS 2.0 and Atom fixtures', async () => {
+    const rss = await fetchFeed(
+      { url: 'https://feeds.example.com/rss', scope: 'background' },
+      mkDeps({ fetchImpl: async () => okResponse(RSS_FIXTURE, { etag: '"abc"' }) }),
+    )
+    expect(rss.feedTitle).toBe('Ars Technica')
+    expect(rss.items).toHaveLength(2)
+    expect(rss.etag).toBe('"abc"')
+
+    const atom = await fetchFeed(
+      { url: 'https://xkcd.example.com/atom.xml', scope: 'background' },
+      mkDeps({ fetchImpl: async () => okResponse(ATOM_FIXTURE) }),
+    )
+    expect(atom.feedTitle).toBe('xkcd.com')
+    expect(atom.items).toHaveLength(1)
+  })
+
+  // AN ORIGIN THAT HONOURS CONDITIONAL REQUESTS, rather than one that answers
+  // 304 unconditionally. It answers 304 only when the request actually carries
+  // the matching validator, exactly as a real HTTP server does, so a fetch that
+  // failed to send one gets the whole body back instead — and `notModified`,
+  // which the poll cycle counts and the feed's bookkeeping turns on, is where
+  // that difference shows up.
+  const conditionalOrigin =
+    (opts: { etag?: string; lastModified?: string; body: string }) =>
+    async (_url: URL | RequestInfo, init?: RequestInit) => {
+      const sent = new Headers((init?.headers as Record<string, string>) ?? {})
+      const ifNoneMatch = sent.get('If-None-Match')
+      const ifModifiedSince = sent.get('If-Modified-Since')
+      if (opts.etag && ifNoneMatch === opts.etag) return new Response(null, { status: 304 })
+      if (
+        opts.lastModified &&
+        ifModifiedSince &&
+        Date.parse(ifModifiedSince) >= Date.parse(opts.lastModified)
+      ) {
+        return new Response(null, { status: 304 })
+      }
+      const headers: Record<string, string> = {}
+      if (opts.etag) headers.etag = opts.etag
+      if (opts.lastModified) headers['last-modified'] = opts.lastModified
+      return okResponse(opts.body, headers)
+    }
+
+  it('revalidates with a stored ETAG, so an unchanged feed answers 304 instead of a body', async () => {
+    const fetchImpl = conditionalOrigin({ etag: '"abc"', body: RSS_FIXTURE })
+
+    const cold = await fetchFeed({ url: 'https://feeds.example.com/rss', scope: 'background' }, mkDeps({ fetchImpl }))
+    expect(cold.notModified).toBe(false)
+    expect(cold.etag).toBe('"abc"')
+
+    const warm = await fetchFeed(
+      { url: 'https://feeds.example.com/rss', etag: cold.etag, scope: 'background' },
+      mkDeps({ fetchImpl }),
+    )
+    expect(warm.notModified).toBe(true)
+    expect(warm.items).toBeUndefined()
+  })
+
+  it('revalidates with a stored LAST-MODIFIED when the feed offers no etag', async () => {
+    // The second validator on its own. A feed serving only `Last-Modified` is
+    // common, and dropping this header costs a full body on every poll.
+    const lastModified = 'Wed, 16 Jul 2026 12:00:00 GMT'
+    const fetchImpl = conditionalOrigin({ lastModified, body: RSS_FIXTURE })
+
+    const warm = await fetchFeed(
+      { url: 'https://feeds.example.com/rss', lastModified, scope: 'background' },
+      mkDeps({ fetchImpl }),
+    )
+
+    expect(warm.notModified).toBe(true)
+  })
+
+  it('guidHash chain: guid outranks link, and link outranks title+published', () => {
+    // The priority is observable only as an IDENTITY: a rung that outranks the
+    // fields below it produces the hash of that rung's field alone. An inverted
+    // chain moves both hashes, so each pair below is a real statement about
+    // which field the code reached for.
+    expect(itemGuidHash({ guid: 'g1', link: 'l1', title: 't1', isoDate: '2026-07-16' })).toBe(
+      itemGuidHash({ guid: 'g1' }),
+    )
+    expect(itemGuidHash({ link: 'l1', title: 't1', isoDate: '2026-07-16' })).toBe(itemGuidHash({ link: 'l1' }))
+
+    // The last rung reads BOTH of its fields, so a feed that reuses a title on
+    // two dates still gets two ids.
+    expect(itemGuidHash({ title: 't1', isoDate: '2026-07-16' })).not.toBe(
+      itemGuidHash({ title: 't1', isoDate: '2026-07-17' }),
+    )
+
+    // And the three rungs never collide with each other on the same item.
+    const rungs = [
+      itemGuidHash({ guid: 'g1' }),
+      itemGuidHash({ link: 'l1' }),
+      itemGuidHash({ title: 't1', isoDate: '2026-07-16' }),
+    ]
+    expect(new Set(rungs).size).toBe(3)
+  })
+
+  it('SSRF: rejects metadata endpoint, localhost, private-range hostnames', async () => {
+    for (const url of ['http://169.254.169.254/latest', 'http://127.0.0.1:9/feed']) {
+      const res = await fetchFeed({ url, scope: 'background' }, mkDeps({}))
+      expect(res.error).toMatch(/forbidden target/)
+    }
+    const privateHost = await fetchFeed(
+      { url: 'https://internal.corp/feed', scope: 'background' },
+      mkDeps({ lookup: async () => ({ address: '10.1.2.3' }) }),
+    )
+    expect(privateHost.error).toMatch(/forbidden target/)
+    const badScheme = await fetchFeed({ url: 'ftp://example.com/feed', scope: 'background' }, mkDeps({}))
+    expect(badScheme.error).toMatch(/forbidden scheme/)
+  })
+
+  it('SSRF: rejects a redirect hopping to a private target', async () => {
+    const lookups: Record<string, string> = {
+      'public.example.com': '93.184.216.34',
+      'evil.example.com': '192.168.1.1',
+    }
+    const res = await fetchFeed(
+      { url: 'https://public.example.com/feed', scope: 'background' },
+      mkDeps({
+        lookup: async (host) => ({ address: lookups[host] ?? '93.184.216.34' }),
+        fetchImpl: async (url) =>
+          String(url).includes('public.example.com')
+            ? new Response(null, { status: 302, headers: { location: 'https://evil.example.com/feed' } })
+            : okResponse(RSS_FIXTURE),
+      }),
+    )
+    expect(res.error).toMatch(/forbidden target: evil.example.com/)
+  })
+
+  it('aborts on oversized bodies', async () => {
+    const big = 'x'.repeat(6 * 1024 * 1024)
+    const res = await fetchFeed(
+      { url: 'https://feeds.example.com/huge', scope: 'background' },
+      mkDeps({ fetchImpl: async () => okResponse(big) }),
+    )
+    expect(res.error).toMatch(/exceeds cap/)
+  })
+})
+
+describe('fetchAndDiscover', () => {
+  it('finds the alternate feed link and resolves relative hrefs', async () => {
+    const html = `<html><head>
+      <link rel="alternate" type="application/atom+xml" href="/atom.xml">
+    </head><body>hi</body></html>`
+    const res = await fetchAndDiscover(
+      'https://daringfireball.example.net/',
+      'interactive',
+      mkDeps({ fetchImpl: async () => okResponse(html) }),
+    )
+    expect(res.feedUrl).toBe('https://daringfireball.example.net/atom.xml')
+  })
+
+  it('reports when no feed link exists', async () => {
+    const res = await fetchAndDiscover(
+      'https://example.com/',
+      'interactive',
+      mkDeps({ fetchImpl: async () => okResponse('<html><head></head></html>') }),
+    )
+    expect(res.error).toMatch(/no feed link/)
+  })
+})
+
+// --- the loopback escape hatch (AC 28) ---------------------------------------
+//
+// Every case here is a mutant of the guard: flip one condition and the matching
+// expectation must change. The two that carry the security weight are "production
+// wins over the env var" and "the hatch is loopback-ONLY" — a bypass that also
+// opened 169.254.0.0/16 would hand an SSRF the cloud metadata endpoint, which is
+// the single worst thing this guard exists to stop.
+
+describe('the loopback fetch escape hatch', () => {
+  const { isForbiddenIp, assertSafeUrl } = _internals
+
+  // `vi.stubEnv` rather than assigning `process.env.*` directly: @types/node
+  // declares NODE_ENV readonly, so a direct write fails typecheck, and stubEnv
+  // restores every key in one call instead of hand-rolling save/restore.
+  const setEnv = (allow: string | undefined, nodeEnv: string | undefined) => {
+    vi.stubEnv('ALLOW_LOOPBACK_FETCH', allow)
+    vi.stubEnv('NODE_ENV', nodeEnv)
+  }
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('keeps loopback forbidden by default, with neither condition set', () => {
+    setEnv(undefined, 'test')
+    expect(isForbiddenIp('127.0.0.1')).toBe(true)
+    expect(isForbiddenIp('::1')).toBe(true)
+  })
+
+  it('opens loopback when BOTH conditions hold', () => {
+    setEnv('1', 'test')
+    expect(isForbiddenIp('127.0.0.1')).toBe(false)
+    expect(isForbiddenIp('127.1.2.3')).toBe(false)
+    expect(isForbiddenIp('::1')).toBe(false)
+    expect(isForbiddenIp('::ffff:127.0.0.1')).toBe(false)
+  })
+
+  it('stays shut in production even with the env var set', () => {
+    setEnv('1', 'production')
+    expect(isForbiddenIp('127.0.0.1')).toBe(true)
+    expect(isForbiddenIp('::1')).toBe(true)
+    expect(isForbiddenIp('::ffff:127.0.0.1')).toBe(true)
+  })
+
+  it('stays shut without the exact env var, even outside production', () => {
+    setEnv(undefined, 'development')
+    expect(isForbiddenIp('127.0.0.1')).toBe(true)
+    setEnv('0', 'development')
+    expect(isForbiddenIp('127.0.0.1')).toBe(true)
+    // only the exact string '1' opens it — no truthiness coercion
+    setEnv('true', 'development')
+    expect(isForbiddenIp('127.0.0.1')).toBe(true)
+  })
+
+  it('FAILS CLOSED on an unset or unrecognised NODE_ENV, not just on production', () => {
+    // The whole point of the allowlist. `!== 'production'` would treat every one
+    // of these as permission to open, which puts any deployment that does not
+    // set NODE_ENV one stray env var away from a live SSRF hatch.
+    setEnv('1', undefined)
+    expect(isForbiddenIp('127.0.0.1')).toBe(true)
+    for (const env of ['staging', 'prod', 'PRODUCTION', 'Development', '']) {
+      setEnv('1', env)
+      expect(isForbiddenIp('127.0.0.1'), `NODE_ENV=${JSON.stringify(env)} must not open the hatch`).toBe(true)
+    }
+  })
+
+  it('is loopback-ONLY: every other forbidden range stays shut with the hatch open', () => {
+    setEnv('1', 'test')
+    expect(isForbiddenIp('169.254.169.254')).toBe(true) // cloud metadata endpoint
+    expect(isForbiddenIp('10.0.0.5')).toBe(true)
+    expect(isForbiddenIp('172.16.4.2')).toBe(true)
+    expect(isForbiddenIp('192.168.1.1')).toBe(true)
+    expect(isForbiddenIp('100.64.0.1')).toBe(true) // CGNAT / Tailscale
+    expect(isForbiddenIp('0.0.0.0')).toBe(true)
+    expect(isForbiddenIp('fd00::1')).toBe(true)
+    expect(isForbiddenIp('fe80::1')).toBe(true)
+    expect(isForbiddenIp('::')).toBe(true)
+    expect(isForbiddenIp('not-an-ip')).toBe(true)
+  })
+
+  it('blocks the IPv6 forms that carry a private IPv4 address inside them', () => {
+    // FOUND BY REVIEW of the address-pinning change. These were reachable before
+    // the pin too, but the pin makes the guard's verdict the FINAL word — the
+    // socket now dials exactly what this function approved, with no second
+    // resolution that might have landed somewhere else. So a gap here is dialled
+    // faithfully.
+    //
+    // Each of these is a documented way to write an IPv4 destination as an IPv6
+    // address, and `new URL()` normalizes the dotted forms into them: the reviewer
+    // verified `http://[64:ff9b::10.0.0.1]/` becomes `64:ff9b::a00:1`, which the
+    // old check waved through.
+    setEnv(undefined, 'test')
+    // NAT64 (RFC 6052). The WHOLE 64:ff9b::/32 well-known prefix is refused,
+    // because the embedded address sits at a different offset for each permitted
+    // prefix length and refusing the block is simpler and stricter.
+    expect(isForbiddenIp('64:ff9b::a00:1')).toBe(true) // 10.0.0.1
+    expect(isForbiddenIp('64:ff9b::7f00:1')).toBe(true) // 127.0.0.1
+    expect(isForbiddenIp('64:ff9b::a9fe:a9fe')).toBe(true) // 169.254.169.254, cloud metadata
+    expect(isForbiddenIp('64:ff9b:1::a00:1')).toBe(true) // RFC 8215 local-use prefix
+    expect(isForbiddenIp('64:ff9b::8080:8080')).toBe(true) // a PUBLIC v4 inside the prefix
+    // IPv4-compatible (deprecated, still routable by some stacks).
+    expect(isForbiddenIp('::a00:1')).toBe(true)
+    expect(isForbiddenIp('::7f00:1')).toBe(true)
+    // 6to4 (RFC 3056): bits 16-48 are the IPv4 address.
+    expect(isForbiddenIp('2002:a00:1::')).toBe(true) // 10.0.0.1
+    expect(isForbiddenIp('2002:7f00:1::')).toBe(true) // 127.0.0.1
+    // The LOW GROUP COMPRESSES AWAY when it is zero, which a two-group pattern
+    // cannot match. `new URL('http://[2002:0a00:0000::]/')` really does serialize
+    // to `2002:a00::`, so this is the shape that arrives, not a contrived one.
+    expect(isForbiddenIp('2002:a00::')).toBe(true) // 10.0.0.0
+    expect(isForbiddenIp('2002:c0a8::')).toBe(true) // 192.168.0.0
+    expect(isForbiddenIp('2002:a9fe::')).toBe(true) // 169.254.0.0
+    // 6to4 carrying a PUBLIC address stays reachable — the rule defers to the v4
+    // ranges rather than refusing the whole block.
+    expect(isForbiddenIp('2002:5db8:d822::')).toBe(false) // 93.184.216.34
+    // READS THE RIGHT GROUPS, and this exact address is what proves it — picking
+    // one that distinguishes took two attempts, which is the point.
+    //
+    // A mutation pass showed that reading groups 2-3 instead of 1-2 survived every
+    // other assertion here: the wrong groups kept landing somewhere ALSO
+    // forbidden (0.0.0.0/8), so the verdict was right for the wrong reason. The
+    // first replacement failed the same way for the opposite reason — both
+    // readings came out public.
+    //
+    // This one is constructed so the two readings DISAGREE about the verdict, not
+    // merely about the address: groups 1-2 are 93.184.10.0 (public → allowed),
+    // groups 2-3 are 10.0.0.1 (private → refused). Only the correct read answers
+    // `false`.
+    expect(isForbiddenIp('2002:5db8:a00:1::')).toBe(false)
+  })
+
+  it('blocks the HEX v4-mapped form, which is the only one a URL ever produces', () => {
+    // THE ASSERTION THIS FILE WAS MISSING, and a mutation pass is what exposed it.
+    //
+    // Every older assertion here used the DOTTED spelling `::ffff:127.0.0.1` — and
+    // that form never reaches this function from a URL at all. The WHATWG
+    // serializer emits hex: `new URL('http://[::ffff:169.254.169.254]/').hostname`
+    // is `[::ffff:a9fe:a9fe]`. So the hex path was the only thing standing between
+    // a pasted feed URL and the cloud metadata endpoint, and deleting it left the
+    // entire suite green.
+    //
+    // It used to be covered by ACCIDENT: the old code sliced the text after
+    // `::ffff:` and re-checked it, `isIP('a9fe:a9fe')` returned 0, and the
+    // fall-through refused everything unrecognised. Making the parse correct
+    // removed the accident, so the case needs a test of its own.
+    setEnv(undefined, 'test')
+    expect(isForbiddenIp('::ffff:a9fe:a9fe')).toBe(true) // 169.254.169.254
+    expect(isForbiddenIp('::ffff:7f00:1')).toBe(true) // 127.0.0.1
+    expect(isForbiddenIp('::ffff:a00:1')).toBe(true) // 10.0.0.1
+    expect(isForbiddenIp('::ffff:c0a8:1')).toBe(true) // 192.168.0.1
+    // And the dotted spelling still works, since a resolver can hand one over
+    // even though a URL will not.
+    expect(isForbiddenIp('::ffff:169.254.169.254')).toBe(true)
+    // A PUBLIC dotted v4-mapped address, which is the only assertion that proves
+    // the dotted tail is really PARSED rather than merely refused. Mutation
+    // showed that deleting the dotted handling left every other case green: an
+    // unparsed address falls through to the fail-closed branch and still reads
+    // `true`, so only a case that must come back `false` can tell them apart.
+    expect(isForbiddenIp('::ffff:93.184.216.34')).toBe(false)
+    // A PUBLIC v4-mapped address stays reachable, so this is not passing by
+    // refusing every `::ffff:` address.
+    expect(isForbiddenIp('::ffff:5db8:d822')).toBe(false) // 93.184.216.34
+  })
+
+  it('reads compressed, padded and fully expanded spellings as the same address', () => {
+    // Compression and zero-padding are where a text-matching guard goes wrong, and
+    // where the previous per-form regexes did. Comparing expanded groups makes
+    // these identical by construction rather than by another pattern.
+    setEnv(undefined, 'test')
+    expect(isForbiddenIp('0:0:0:0:0:ffff:a00:1')).toBe(true) // fully expanded v4-mapped
+    expect(isForbiddenIp('0000:0000:0000:0000:0000:ffff:0a00:0001')).toBe(true) // zero padded
+    expect(isForbiddenIp('fe80:0:0:0:0:0:0:1')).toBe(true) // fully expanded link-local
+    expect(isForbiddenIp('FE80::1')).toBe(true) // uppercase
+    expect(isForbiddenIp('::FFFF:0A00:0001')).toBe(true)
+  })
+
+  it('refuses a malformed address rather than guessing at it', () => {
+    // Fail closed, and BE HONEST ABOUT WHICH GUARD DOES IT. These inputs are
+    // refused by the `isIP() === 0` fall-through, NOT by the expander: `isIP`
+    // rejects them first, so `expandIpv6` never sees them.
+    //
+    // Mutation proved the distinction matters. Flipping the expander's own
+    // `if (!g) return true` to `return false` leaves this test green, because
+    // nothing here reaches that line — so the assertion cannot be read as
+    // covering it. That branch is DEFENSIVE AND UNTESTED: `isIP` and the expander
+    // would have to disagree about what is valid v6 for it to run at all, which is
+    // exactly why it is written to refuse.
+    setEnv(undefined, 'test')
+    expect(isForbiddenIp('fe80::1::2')).toBe(true) // two compressions, not valid
+    expect(isForbiddenIp('12345::1')).toBe(true) // group too long
+    expect(isForbiddenIp('::ffff:999.999.999.999')).toBe(true)
+    expect(isForbiddenIp('')).toBe(true)
+    expect(isForbiddenIp('not-an-ip')).toBe(true)
+  })
+
+  it('blocks the whole fe80::/10 link-local range, not just addresses starting fe80', () => {
+    // The old check was `startsWith('fe80')`, which is a /16 test standing in for
+    // a /10. Link-local is fe80:: through febf::, so everything from fe90:: up was
+    // waved through — and on a host with IPv6 those reach neighbours on the local
+    // segment.
+    setEnv(undefined, 'test')
+    expect(isForbiddenIp('fe80::1')).toBe(true)
+    expect(isForbiddenIp('fe90::1')).toBe(true)
+    expect(isForbiddenIp('fea0::1')).toBe(true)
+    expect(isForbiddenIp('febf:ffff::1')).toBe(true)
+    // The edges of the range, which is where an off-by-one lives. fec0:: was
+    // site-local, deprecated and NOT link-local, so it must stay outside this
+    // rule; it is public as far as this guard is concerned.
+    expect(isForbiddenIp('fec0::1')).toBe(false)
+    expect(isForbiddenIp('fe7f::1')).toBe(false)
+    // `fe8::1` is 0fe8::/16 and NOT link-local — a three-character group is a
+    // different address from `fe80`. An earlier version made the fourth hex digit
+    // optional and refused this one, which fails closed but wrongly: it would
+    // reject a legitimate public feed.
+    expect(isForbiddenIp('fe8::1')).toBe(false)
+    expect(isForbiddenIp('fe::1')).toBe(false)
+  })
+
+  it('blocks IPv6 multicast', () => {
+    setEnv(undefined, 'test')
+    expect(isForbiddenIp('ff02::1')).toBe(true) // all nodes on the link
+    expect(isForbiddenIp('ff05::1:3')).toBe(true) // site-local DHCP servers
+    expect(isForbiddenIp('ff00::')).toBe(true)
+  })
+
+  it('leaves public addresses reachable either way', () => {
+    setEnv('1', 'test')
+    expect(isForbiddenIp('93.184.216.34')).toBe(false)
+    setEnv(undefined, 'test')
+    expect(isForbiddenIp('93.184.216.34')).toBe(false)
+  })
+
+  it('gates the whole assertSafeUrl path, not just the predicate', async () => {
+    const deps = mkDeps({})
+    setEnv('1', 'test')
+    // Returns `{ url, address, family }` now rather than a bare URL: the address
+    // is what the connection pins to (see `pinnedDispatcher`), so it travels with
+    // the verdict instead of being re-derived — re-deriving it is the defect.
+    const allowed = await assertSafeUrl('http://127.0.0.1:9999/feed.xml', deps)
+    expect(allowed.url).toBeInstanceOf(URL)
+    expect(allowed.address).toBe('127.0.0.1')
+    setEnv(undefined, 'test')
+    await expect(assertSafeUrl('http://127.0.0.1:9999/feed.xml', deps)).rejects.toThrow(/forbidden target/)
+  })
+
+  it('returns the address it validated, and its family, for the connection to pin to', async () => {
+    // The three shapes that reach the socket. An IP literal must report ITS OWN
+    // address rather than whatever a resolver would say, or a pinned literal
+    // could still be steered by DNS — the one case that never had the bug and
+    // must not acquire one.
+    setEnv('1', 'test')
+    const resolved = await assertSafeUrl(
+      'http://example.com/feed.xml',
+      mkDeps({ lookup: async () => ({ address: '93.184.216.34' }) }),
+    )
+    expect(resolved).toMatchObject({ address: '93.184.216.34', family: 4 })
+
+    const v4Literal = await assertSafeUrl('http://93.184.216.34/feed.xml', mkDeps({}))
+    expect(v4Literal).toMatchObject({ address: '93.184.216.34', family: 4 })
+
+    // Bracketed in the URL, BARE in the address, family 6. The brackets are URL
+    // syntax; handing them to the socket is `Invalid IP address`.
+    const v6Literal = await assertSafeUrl('http://[2606:2800:220:1:248:1893:25c8:1946]/feed.xml', mkDeps({}))
+    expect(v6Literal).toMatchObject({ address: '2606:2800:220:1:248:1893:25c8:1946', family: 6 })
+  })
+})
+
+// RFC 9110 Retry-After, both permitted forms (Reddit rate-limits spec, AC 4).
+// The floor computed in `runPollCycle` is only as trustworthy as this parser:
+// every value it wrongly accepts becomes a feed polled too soon, and every
+// value it wrongly rejects silently degrades to the plain effective interval.
+describe('parseRetryAfter', () => {
+  const now = new Date('2026-08-06T12:00:00.000Z')
+
+  it('reads the delta-seconds form', () => {
+    expect(parseRetryAfter('120', now)).toEqual(new Date('2026-08-06T12:02:00.000Z'))
+  })
+
+  it('reads the HTTP-date form', () => {
+    expect(parseRetryAfter('Thu, 06 Aug 2026 12:30:00 GMT', now)).toEqual(
+      new Date('2026-08-06T12:30:00.000Z'),
+    )
+  })
+
+  it('does NOT mistake a delta-seconds value for a year', () => {
+    // Date.parse('120') yields the year 120 in V8. Testing the date form first
+    // would turn a perfectly good `Retry-After: 120` into an instant ~1900
+    // years in the past, which then reads as "already past" and is discarded.
+    const at = parseRetryAfter('120', now)
+    expect(at).not.toBeNull()
+    expect(at!.getUTCFullYear()).toBe(2026)
+  })
+
+  it('rejects an already-past HTTP-date', () => {
+    expect(parseRetryAfter('Thu, 06 Aug 2026 11:00:00 GMT', now)).toBeNull()
+  })
+
+  it('rejects a value at exactly now, which buys no delay', () => {
+    expect(parseRetryAfter('0', now)).toBeNull()
+    expect(parseRetryAfter('Thu, 06 Aug 2026 12:00:00 GMT', now)).toBeNull()
+  })
+
+  it('rejects unparseable, empty and absent values', () => {
+    expect(parseRetryAfter('notanumber', now)).toBeNull()
+    expect(parseRetryAfter('', now)).toBeNull()
+    expect(parseRetryAfter('   ', now)).toBeNull()
+    expect(parseRetryAfter(null, now)).toBeNull()
+    expect(parseRetryAfter(undefined, now)).toBeNull()
+  })
+
+  it('rejects signed and fractional delta forms rather than coercing them', () => {
+    expect(parseRetryAfter('-30', now)).toBeNull()
+    expect(parseRetryAfter('12.5', now)).toBeNull()
+    expect(parseRetryAfter('+60', now)).toBeNull()
+  })
+
+  it('tolerates surrounding whitespace', () => {
+    expect(parseRetryAfter('  120  ', now)).toEqual(new Date('2026-08-06T12:02:00.000Z'))
+  })
+
+  it('accepts a very large delta, leaving the cap to the caller', () => {
+    // Bounding is the poll cycle's job (BACKOFF_CAP_MINUTES), not the parser's.
+    // The parser must report what the host actually said.
+    const at = parseRetryAfter('999999', now)
+    expect(at).toEqual(new Date(now.getTime() + 999999 * 1000))
+  })
+})
+
+// The ONE line that reads the header, exercised through `fetchFeed` itself.
+//
+// WHY THIS BLOCK EXISTS. `parseRetryAfter` is tested above and the scheduler's
+// use of the parsed value is tested in pollFeedsRateLimit.test.ts, but until
+// these cases existed nothing joined the two: every poll-cycle test injects an
+// already-parsed Date into a mocked FetchResult, so the extraction at the
+// response boundary was never executed by the suite at all. A header-name typo,
+// or a refactor moving the read above the `!res.ok` guard, would have shipped
+// with 684 tests green and no host's Retry-After ever honoured again.
+//
+// AC 4 is also written in terms of header VALUES, not pre-parsed Dates, so this
+// is where "both header forms" is actually proven end to end.
+describe('fetchFeed: Retry-After at the response boundary', () => {
+  const respondWith = (status: number, headers: Record<string, string> = {}) =>
+    mkDeps({ fetchImpl: async () => new Response('nope', { status, headers }) })
+
+  it('surfaces the delta-seconds form as an absolute instant', async () => {
+    const before = Date.now()
+    const res = await fetchFeed({ url: 'https://x.example.com/f', scope: 'background' }, respondWith(429, { 'retry-after': '120' }))
+
+    expect(res.status).toBe(429)
+    expect(res.retryAfter).toBeInstanceOf(Date)
+    const delta = res.retryAfter!.getTime() - before
+    expect(delta).toBeGreaterThan(119_000)
+    expect(delta).toBeLessThanOrEqual(121_000)
+  })
+
+  it('surfaces the HTTP-date form', async () => {
+    // A fixed date far enough ahead to stay in the future regardless of when
+    // the suite runs, so this cannot rot into a flake.
+    const res = await fetchFeed(
+      { url: 'https://x.example.com/f', scope: 'background' },
+      respondWith(429, { 'retry-after': 'Wed, 01 Jan 2098 00:00:00 GMT' }),
+    )
+
+    expect(res.retryAfter).toEqual(new Date('2098-01-01T00:00:00.000Z'))
+  })
+
+  it('leaves retryAfter undefined on a 429 carrying no header', async () => {
+    const res = await fetchFeed({ url: 'https://x.example.com/f', scope: 'background' }, respondWith(429))
+
+    expect(res.status).toBe(429)
+    expect(res.retryAfter).toBeUndefined()
+  })
+
+  it('leaves retryAfter undefined when the header is unparseable', async () => {
+    const res = await fetchFeed(
+      { url: 'https://x.example.com/f', scope: 'background' },
+      respondWith(429, { 'retry-after': 'notanumber' }),
+    )
+
+    expect(res.retryAfter).toBeUndefined()
+  })
+
+  it('does NOT populate retryAfter on a 503, which the spec puts out of scope', async () => {
+    // The header is legal on a 503, and this branch catches every non-ok
+    // status. Honouring it there is explicitly out of scope, so the field must
+    // stay empty rather than becoming a footgun for a later phase.
+    const res = await fetchFeed(
+      { url: 'https://x.example.com/f', scope: 'background' },
+      respondWith(503, { 'retry-after': '120' }),
+    )
+
+    expect(res.status).toBe(503)
+    expect(res.retryAfter).toBeUndefined()
+  })
+
+  it('does not populate retryAfter on a successful response', async () => {
+    const res = await fetchFeed(
+      { url: 'https://feeds.example.com/rss', scope: 'background' },
+      mkDeps({ fetchImpl: async () => okResponse(RSS_FIXTURE, { 'retry-after': '120' }) }),
+    )
+
+    expect(res.retryAfter).toBeUndefined()
+  })
+})
+
+// A body that ARRIVED but could not be parsed is not a transport failure.
+//
+// `status === 0` is load-bearing downstream: `pollFeeds` clears `rateLimitedAt`
+// only for an outcome that resolved a fetch, so folding a parse failure into 0
+// would strand the rate-limit mark on the exact shape a Cloudflare-fronted host
+// fails with — HTTP 200 carrying a challenge page instead of XML. The feed
+// would wear no failing mark while delivering nothing.
+describe('fetchFeed: an unparseable body keeps its real HTTP status', () => {
+  it('reports 200, not 0, for a 200 carrying HTML instead of a feed', async () => {
+    const res = await fetchFeed(
+      { url: 'https://cf.example.com/f', scope: 'background' },
+      mkDeps({ fetchImpl: async () => okResponse('<html><body>Just a moment...</body></html>') }),
+    )
+
+    expect(res.status).toBe(200)
+    expect(res.error).toBeTruthy()
+    expect(res.items).toBeUndefined()
+  })
+
+  it('still reports 0 for a genuine transport failure', async () => {
+    // The paired negative: the distinction only means something if the other
+    // side still collapses to 0.
+    const res = await fetchFeed(
+      { url: 'https://x.example.com/f', scope: 'background' },
+      mkDeps({
+        fetchImpl: async () => {
+          throw new Error('getaddrinfo ENOTFOUND x.example.com')
+        },
+      }),
+    )
+
+    expect(res.status).toBe(0)
+    expect(res.error).toMatch(/ENOTFOUND/)
+  })
+})

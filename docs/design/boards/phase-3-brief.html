@@ -1,0 +1,114 @@
+<!-- @dsCard group="Phase 3 Brief" -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Riverbed — Phase 3 design brief</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5; margin: 0; padding: 32px 40px 64px;
+    background: #0f1720; color: #e6edf3; max-width: 920px;
+  }
+  h1 { font-size: 1.55rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: #93a4b3; margin: 0 0 28px; font-size: 0.95rem; }
+  h2 {
+    font-size: 1.05rem; margin: 32px 0 10px; padding-bottom: 6px;
+    border-bottom: 1px solid #22303c; letter-spacing: 0.01em;
+  }
+  h3 { font-size: 0.95rem; margin: 18px 0 4px; color: #c8d4de; }
+  p, li { font-size: 0.92rem; }
+  ol, ul { margin: 6px 0 6px; padding-left: 22px; }
+  li { margin: 3px 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.82em; background: #1b2732; padding: 1px 5px; border-radius: 4px;
+  }
+  .pill {
+    display: inline-block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em;
+    padding: 2px 8px; border-radius: 999px; margin-left: 8px; vertical-align: middle;
+  }
+  .cta { background: #1f6feb33; color: #7db4ff; }
+  .none { background: #d2992222; color: #e2b657; }
+  .decide { background: #f8514922; color: #ff9c93; }
+  .note { color: #93a4b3; font-size: 0.86rem; }
+  .ref { color: #7db4ff; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+  .box {
+    border: 1px solid #22303c; border-radius: 10px; padding: 14px 18px; margin: 10px 0;
+    background: #131c25;
+  }
+  .decide-block { border-color: #5a3a36; background: #1c1513; }
+</style>
+</head>
+<body>
+  <h1>Riverbed — Phase 3 design brief</h1>
+  <p class="sub">Two new visual surfaces to design and sign off before the build (AC 22 + AC 23).
+  Apply the existing Riverbed system in this project (<code>styles.css</code> tokens, the shipped
+  components, the Feedly reference set). No em-dashes in any copy. Final look is judged again at the
+  AC 28 ship walkthrough, but Steps 2 to 3 build to what you approve here.</p>
+
+  <h2>Surface A &nbsp;·&nbsp; Empty states (AC 22)</h2>
+  <p>Five empty reader surfaces, today mostly a small gray sentence. Each becomes a real empty state:
+  a large headline plus the single action that fixes it. One deliberate exception below has no action.
+  Reference: Feedly's "All done!" empty state (screenshot not kept in the repository).</p>
+
+  <div class="box">
+    <h3>1. No feeds subscribed &nbsp;<span class="pill cta">headline + CTA</span></h3>
+    <p>The unread view when the user has zero subscriptions. Headline plus an "Add your first feed"
+    button that opens the inline Add Feed dialog (the shipped <code>AddFeedDialog</code>).</p>
+
+    <h3>2. All caught up &nbsp;<span class="pill none">headline only, no action</span></h3>
+    <p>The unread view when the user HAS feeds but nothing is unread. This is a satisfied state, not a
+    problem to fix, so it gets a headline (and optional subtle line) but deliberately no CTA. Today one
+    string, "Nothing unread here.", serves both this and case 1; they must read differently.</p>
+
+    <h3>3. Empty Recently Read &nbsp;<span class="pill cta">headline + (soft) action</span></h3>
+    <p>Nothing marked read yet. Headline; a gentle nudge toward reading is fine, no hard CTA required.</p>
+
+    <h3>4. Empty Outbox &nbsp;<span class="pill cta">headline + (soft) action</span></h3>
+    <p>No saves pending. The Outbox is pending-only (synced saves leave it). Headline explaining what
+    the Outbox is for and how a save gets here.</p>
+
+    <h3>5. Folder-detail, zero feeds &nbsp;<span class="pill cta">headline + CTA</span></h3>
+    <p>Opening a folder that has no feeds (or all read) already shows the folder's feeds and an Add-feed
+    button, but the zero-feed inner state is still a bare sentence. Promote it to headline + the existing
+    Add-feed action. (The all-read variant already carries weight and is left as is.)</p>
+  </div>
+
+  <h2>Surface B &nbsp;·&nbsp; Multi-column grid card (AC 23)</h2>
+  <p>The grid layout today is a single tall card per row (one item per virtualized row). Phase 3 makes it
+  a true side-by-side multi-column grid. Design the card and the column layout. Reference:
+  Feedly's Cards view (screenshot not kept in the repository).</p>
+  <div class="box">
+    <h3>Card anatomy</h3>
+    <ul>
+      <li>Image or favicon, title, source, summary.</li>
+      <li>Visibly distinct from a list row (this is a card, not a dense line).</li>
+      <li>Selection + open states should match the list's language (the app already uses a strong fill
+      = "open in sheet" and a soft tint = selected-but-closed; carry that through so keyboard nav reads
+      consistently across layouts).</li>
+      <li>Fixed card height (the grid is virtualized without re-measuring, so every card in a row is one
+      height). Decide whether the summary is clamped, and to how many lines.</li>
+    </ul>
+  </div>
+
+  <h2>Decisions to make at sign-off</h2>
+  <div class="box decide-block">
+    <p><span class="pill decide">decide</span> <strong>Grid column count at desktop (1440px).</strong>
+    2 or 3 columns? This fixes N for the build and is what the gate asserts (&gt; 1 card per visual row
+    at 1440x900). Viewport-responsive column counts are out of scope for this phase.</p>
+    <p><span class="pill decide">decide</span> <strong>All-caught-up treatment (state 2).</strong>
+    Confirm the action-free satisfied state, or say if you want a soft secondary link (e.g. jump to
+    Recently Read) instead of nothing.</p>
+    <p><span class="pill decide">decide</span> <strong>Grid card height + summary clamp.</strong>
+    Card height and whether/how far the summary is clamped.</p>
+  </div>
+
+  <h2>Hand-back</h2>
+  <p class="note">Once approved, the screens are pulled back into the repo at
+  <code>docs/design/components/</code> (same as Phase 2's Step 2) as the concrete target for the Step 2
+  and Step 3 builds. Behavior is verified by scripted gates; this design is what "looks right" means.</p>
+</body>
+</html>

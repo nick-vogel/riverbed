@@ -1,0 +1,53 @@
+<div><h2 id="about-yaml-syntax-for-workflows" tabindex="-1"><a href="#about-yaml-syntax-for-workflows">About YAML syntax for workflows</a></h2>
+<p>Workflow files use YAML syntax, and must have either a <code>.yml</code> or <code>.yaml</code> file extension. If you're new to YAML and want to learn more, see <a href="https://learnxinyminutes.com/docs/yaml/">Learn YAML in Y minutes</a>.</p>
+<h2 id="jobsjob_idruns-on" tabindex="-1"><a href="#jobsjob_idruns-on"><code>jobs.&lt;job_id&gt;.runs-on</code></a></h2>
+<ul>
+<li>
+<p>The destination machine can be either a <a href="#choosing-github-hosted-runners">GitHub-hosted runner</a>, <a href="#choosing-runners-in-a-group">larger runner</a>, or a <a href="#choosing-self-hosted-runners">self-hosted runner</a>.</p>
+</li>
+<li>
+<p>You can target runners based on the labels assigned to them, or their group membership, or a combination of these.</p>
+</li>
+<li>
+<p>You can provide <code>runs-on</code> as:</p>
+<ul>
+<li>A single string</li>
+<li>A single variable containing a string</li>
+<li>An array of strings, variables containing strings, or a combination of both</li>
+<li>A <code>key: value</code> pair using the <code>group</code> or <code>labels</code> keys</li>
+</ul>
+</li>
+<li>
+<p>If you specify an array of strings or variables, your workflow will execute on any runner that matches all of the specified <code>runs-on</code> values. For example, here the job will only run on a self-hosted runner that has the labels <code>linux</code>, <code>x64</code>, and <code>gpu</code>:</p>
+<pre><code><span>runs-on:</span> [<span>self-hosted</span>, <span>linux</span>, <span>x64</span>, <span>gpu</span>]
+</code></pre>
+<p>For more information, see <a href="#choosing-self-hosted-runners">Choosing self-hosted runners</a>.</p>
+</li>
+<li>
+<p>You can mix strings and variables in an array. For example:</p>
+<pre><code><span>on:</span>
+  <span>workflow_dispatch:</span>
+    <span>inputs:</span>
+      <span>chosen-os:</span>
+        <span>required:</span> <span>true</span>
+        <span>type:</span> <span>choice</span>
+        <span>options:</span>
+        <span>-</span> <span>Ubuntu</span>
+        <span>-</span> <span>macOS</span>
+
+<span>jobs:</span>
+  <span>test:</span>
+    <span>runs-on:</span> [<span>self-hosted</span>, <span>"$<span>{{ inputs.chosen-os }}</span>"</span>]
+    <span>steps:</span>
+    <span>-</span> <span>run:</span> <span>echo</span> <span>Hello</span> <span>world!</span>
+</code></pre>
+</li>
+<li>
+<p>If you would like to run your workflow on multiple machines, use <a href="https://example.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstrategy"><code>jobs.&lt;job_id&gt;.strategy</code></a>.</p>
+</li>
+</ul>
+<h2 id="onschedule" tabindex="-1"><a href="#onschedule"><code>on.schedule</code></a></h2>
+<table aria-labelledby="onschedule"><thead><tr><th scope="col">Operator</th><th scope="col">Description</th><th scope="col">Example</th></tr></thead><tbody><tr><td>*</td><td>Any value</td><td><code>15 * * * *</code> runs at every minute 15 of every hour of every day.</td></tr><tr><td>,</td><td>Value list separator</td><td><code>2,10 4,5 * * *</code> runs at minute 2 and 10 of the 4th and 5th hour of every day.</td></tr><tr><td>-</td><td>Range of values</td><td><code>30 4-6 * * *</code> runs at minute 30 of the 4th, 5th, and 6th hour.</td></tr><tr><td>/</td><td>Step values</td><td><code>20/15 * * * *</code> runs every 15 minutes starting from minute 20 through 59 (minutes 20, 35, and 50).</td></tr></tbody></table>
+<h3 id="example-of-run-name" tabindex="-1"><a href="#example-of-run-name">Example of <code>run-name</code></a></h3>
+<pre><code><span>run-name:</span> <span>Deploy</span> <span>to</span> <span>${{</span> <span>inputs.deploy_target</span> <span>}}</span> <span>by</span> <span>@${{</span> <span>github.actor</span> <span>}}</span>
+</code></pre></div>

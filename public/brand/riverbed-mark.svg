@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" role="img" aria-label="Riverbed">
+  <title>Riverbed</title>
+  <!-- Option 2: fat-center penstroke. Top two waves = water (river blue), bottom = the bed (ember). -->
+  <path d="M5 13 C12 7.5 18 7.5 22 11 C26 14.5 32 14.5 39 13 C32 18.5 26 18.5 22 15 C18 11.5 12 11.5 5 13 Z" fill="#0E4D6E"/>
+  <path d="M5 22 C12 16.5 18 16.5 22 20 C26 23.5 32 23.5 39 22 C32 27.5 26 27.5 22 24 C18 20.5 12 20.5 5 22 Z" fill="#0E4D6E"/>
+  <path d="M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5 22 33 C18 29.5 12 29.5 5 31 Z" fill="#D5772C"/>
+</svg>

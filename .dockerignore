@@ -1,0 +1,29 @@
+# Keep the build context to source. Anything the image needs is either installed
+# from the lockfile or produced by `pnpm build` inside the image.
+
+# Installed in-image; a host copy would be the wrong platform's binaries (sharp).
+node_modules
+
+# Built in-image. A stale host build must never be copied over the fresh one.
+.output
+.tanstack
+
+.git
+.github
+
+# Nothing in the runtime path may read from these.
+docs
+video
+
+# Secrets never enter a layer. The env contract lives in .env.example, which the
+# image does not need either — every value is supplied at run time.
+.env
+.env.*
+
+# Local-disk uploads. In production these live in R2; the host's copies are dev data.
+public/media
+public/favicons
+
+*.log
+.DS_Store
+.vscode

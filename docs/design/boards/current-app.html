@@ -1,0 +1,114 @@
+<!-- @dsCard group="Current App (shipped)" -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Riverbed — Current app (shipped)</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0; padding: 28px 32px 64px; background: #0f1720; color: #e6edf3; line-height: 1.5;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lede { color: #93a4b3; margin: 0 0 6px; max-width: 900px; font-size: 0.95rem; }
+  .stamp { color: #6b7a89; font-size: 0.8rem; margin: 0 0 26px; }
+  section { margin: 30px 0; }
+  h2 { font-size: 1.1rem; margin: 0 0 4px; }
+  .drift { font-size: 0.86rem; color: #ff9c93; margin: 2px 0 2px; }
+  .ok { color: #7db4ff; }
+  .note { font-size: 0.86rem; color: #93a4b3; margin: 2px 0 12px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .pair { grid-template-columns: 1fr; } }
+  figure { margin: 0; }
+  figcaption { font-size: 0.75rem; color: #6b7a89; margin: 0 0 5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  img { width: 100%; height: auto; display: block; border: 1px solid #22303c; border-radius: 8px; }
+  .full img { max-width: 900px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82em; background:#1b2732; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+  <h1>Current app (shipped)</h1>
+  <p class="lede">Notes on the reader as it shipped on
+  <code>project/riverbed-reader-v2</code>. Two of the original screenshots are kept here; the rest were
+  removed before the repository went public, and the notes stand on their own. Use these notes, not the
+  older component cards, as ground truth: the app drifted past the Phase 2 design intent during the 2026-07-21 live-review
+  revisions. Each section flags where the old card is now stale.</p>
+  <p class="stamp">Captured 2026-07-22 at 1440x900 from the running dev app.</p>
+
+  <section>
+    <h2>Reader — sidebar + list (All)</h2>
+    <p class="drift">Stale in the old <code>Sidebar</code> card: it shows "Smart Feeds: Today / All Unread / Starred" (never built, no data model) and the collapse toggle beside the logo.</p>
+    <p class="note">Shipped: shadcn <code>Sidebar</code> primitive; primary nav (Add feed / Manage feeds / Recently read / Outbox / Settings), a real folders→feeds tree with per-feed and per-folder unread counts, and the collapse toggle in the main toolbar (top-left panel icon). Toolbar: River/Triage, layout (list/grid/article), density, theme.</p>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><img src="../references/current/reader-all-dark.png" alt="Reader all, dark" /></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Folder reading view</h2>
+    <p class="drift">Stale in <code>FolderReadingView</code>: "content-sized rows that grow to fit" density.</p>
+    <p class="note">Shipped: three fixed density tiers differing by how much summary they show (condensed none / comfortable 2 lines / full 3), heights 80 / 104 / 144.</p>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Grid layout — CURRENT (before Phase 3 redesign)</h2>
+    <p class="drift">This is the before-state for Phase 3 AC 23: the grid is still a single-column stack of tall cards, one item per row. Phase 3 makes it a true side-by-side multi-column grid.</p>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Outbox</h2>
+    <p class="drift">Stale in <code>OutboxView</code>: filter tabs (All / Pending / Synced) and a Sync-now button.</p>
+    <p class="note">Shipped: pending-only (synced saves leave the outbox), the captured why-line in an ember blockquote, a Pending badge, and confirm-gated Remove with Undo. No tabs, no Sync-now (the bridge client is pull-based, there is no server push to trigger).</p>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><img src="../references/current/outbox-dark.png" alt="Outbox, dark" /></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Folder detail (empty / all-read folder)</h2>
+    <p class="note">Newer surface not in the old cards: opening an all-read or empty folder is no longer a dead end. It shows the folder's feeds (including read ones the sidebar hides) plus an Add feed action. Phase 3 promotes its zero-feed inner state to a real empty state.</p>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Manage Feeds (/feeds)</h2>
+    <p class="drift">Stale in <code>ManageFeedsPanel</code>: a Refresh-all action and a bulk multi-select action bar (neither built).</p>
+    <p class="note">Shipped: search, folder / A-Z grouping, per-feed rename / move / refresh / unsubscribe, per-feed unread counts.</p>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Add Feed dialog <span class="ok">(current)</span></h2>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Article sheet <span class="ok">(current)</span></h2>
+    <div class="pair">
+      <figure><figcaption>Light</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+      <figure><figcaption>Dark</figcaption><p class="note">Screenshot not kept in the public repository.</p></figure>
+    </div>
+  </section>
+</body>
+</html>

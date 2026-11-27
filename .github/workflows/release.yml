@@ -1,0 +1,229 @@
+name: Release
+
+# Publishing a GitHub Release builds the image, pushes it to GHCR, and fires the
+# Dokploy deploy webhook. Merging to `main` deploys NOTHING — that is the point:
+# rollback gets a human-readable target (`v1.0.2`, not `sha-a3f9c21`), chosen under
+# pressure, and recovery never depends on CI being healthy at that moment.
+#
+# Rollback is done by pinning Dokploy's image tag to a previous version and
+# redeploying, NOT by re-tagging from here. See the runbook — and note its ordering:
+# flip Dokploy back to `latest` BEFORE publishing the fix release, or the webhook
+# redeploys the still-pinned old image while `latest` points at the undeployed fix,
+# with every signal reading green.
+
+on:
+  release:
+    types: [published]
+  # Escape hatch for when the release flow itself is the problem — notably a tag
+  # whose commit has no CI run (see the gate below), which fails closed by design.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to build and deploy (e.g. v1.0.0)'
+        required: true
+        type: string
+      skip_ci_gate:
+        description: 'Deploy a tag whose commit has NO CI run (a docs-only tip). Recorded in the run log.'
+        type: boolean
+        default: false
+
+# ONE group across ALL releases, deliberately not keyed on github.ref. Per-ref
+# groups do not serialize against each other: two releases published close together
+# would race, and if the earlier build happens to finish last it overwrites :latest
+# with the OLDER image and fires its webhook last, silently downgrading production.
+# cancel-in-progress is never true here — a deploy must not be killed mid-push.
+concurrency:
+  group: release-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+  # REQUIRED, and easy to lose: declaring any permissions block sets every unlisted
+  # scope to `none`, and GET /repos/{owner}/{repo}/commits/{ref}/check-runs needs
+  # Checks: read — `contents: read` does not cover it. Without this the gate below
+  # 403s, the job exits non-zero under `set -euo pipefail`, and NO release can ever
+  # deploy. It fails closed, so it looks like the gate working rather than the gate
+  # being broken.
+  checks: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  deploy:
+    # GitHub fires `published` for pre-releases too, so without this an `-rc` tag cut
+    # for testing would deploy straight to production.
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # DOKPLOY_WEBHOOK_URL lives in this environment, not in the repository's
+    # secrets, so only a job that names the environment can read it, and the
+    # environment's required reviewer approves every deploy before the job starts.
+    # The approval covers the whole job, so the build waits for it too.
+    environment: production
+    steps:
+      - name: Resolve the tag to a commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          # The commits endpoint dereferences annotated tags, which git/ref does not.
+          sha=$(gh api "repos/${{ github.repository }}/commits/${TAG}" --jq .sha)
+          {
+            echo "tag=${TAG}"
+            echo "sha=${sha}"
+            echo "short=${sha:0:7}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved ${TAG} -> ${sha}"
+
+      # The gate that would have stopped the @aws-sdk breakage reaching production.
+      # Runs BEFORE checkout so a bad release fails in seconds, not after a build.
+      # The override is EXPLICIT and opt-in, not implied by the event. An earlier
+      # version had no `if:` at all while its own error text told the operator to
+      # "re-run via workflow_dispatch" — so the escape hatch re-ran the identical
+      # check and failed identically, leaving no path to deploy that tag. Guarding on
+      # the event alone would be worse in the other direction, discarding the gate for
+      # every dispatch regardless of reason.
+      - name: Require a passing CI run on the tagged commit
+        if: ${{ !inputs.skip_ci_gate }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Filter server-side with check_name and take one page of 100. Do NOT use
+          # --paginate here: gh applies --jq PER PAGE and prints one result per page,
+          # so a SHA carrying check runs across two pages yields "success\nsuccess",
+          # which fails the equality test below and refuses a commit that passed —
+          # failing closed, and therefore looking exactly like the gate working.
+          conclusion=$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs?check_name=checks&per_page=100" \
+            --jq '[.check_runs[]] | sort_by(.started_at) | last | .conclusion // empty')
+
+          # ABSENCE IS NOT SUCCESS. ci.yml does not run on a push to main, so a merge
+          # commit has NO check run until someone dispatches ci.yml on it. A
+          # `conclusion != "failure"` test would ship that untested commit, which is
+          # exactly the class of defect this gate exists to prevent. An in-progress run
+          # has a null conclusion and is caught by the same branch.
+          if [ -z "${conclusion}" ]; then
+            echo "::error::No completed 'checks' run found for ${SHA}. Failing closed."
+            echo "Dispatch the CI workflow on this commit, wait for it to pass, then" >&2
+            echo "re-run this workflow. If that is impossible, re-run this workflow via" >&2
+            echo "workflow_dispatch with skip_ci_gate = true. That is the override, and" >&2
+            echo "it is recorded here." >&2
+            echo "Do NOT loosen this check, and do NOT infer a passing ancestor: an" >&2
+            echo "untested tree is not equivalent to a tested one." >&2
+            exit 1
+          fi
+
+          if [ "${conclusion}" != "success" ]; then
+            echo "::error::'checks' concluded '${conclusion}' for ${SHA}. Refusing to build."
+            exit 1
+          fi
+
+          echo "checks: success for ${SHA}"
+
+      - name: Record a skipped CI gate
+        if: ${{ inputs.skip_ci_gate }}
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          echo "::warning::CI gate SKIPPED by explicit operator override for ${TAG} (${SHA})."
+          {
+            echo "### CI gate skipped"
+            echo "Tag \`${TAG}\` at \`${SHA}\` was deployed"
+            echo "**without** a verified \`checks\` run, by explicit \`skip_ci_gate\` override."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.resolve.outputs.sha }}
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.resolve.outputs.tag }}
+            ${{ env.IMAGE }}:sha-${{ steps.resolve.outputs.short }}
+            ${{ env.IMAGE }}:latest
+          # ⚠ The ONLY build args this image takes, and analytics does not work
+          # without them. Vite inlines `VITE_*` into the client bundle at build time,
+          # and this is the only place the production bundle is ever built — Dokploy
+          # redeploys this image, it never builds one. A value set on the Dokploy
+          # application reaches `process.env` inside the container and never reaches
+          # the JavaScript a browser downloads.
+          #
+          # `vars`, not `secrets`: a public client id and a public API URL. If either
+          # repository variable is missing, these arrive EMPTY, the build succeeds, the
+          # site deploys, everything looks correct, and nothing is ever reported.
+          # `scripts/gate-analytics-inlined.mjs` runs in ci.yml against the same two
+          # variables so that state cannot reach a release unnoticed — and the release
+          # gate above requires a passing `checks` run on the tagged commit, which is
+          # what connects the two.
+          build-args: |
+            VITE_OPENPANEL_CLIENT_ID=${{ vars.VITE_OPENPANEL_CLIENT_ID }}
+            VITE_OPENPANEL_API_URL=${{ vars.VITE_OPENPANEL_API_URL }}
+          # NO build cache, deliberately. `type=gha` was here on the theory that it
+          # saves minutes; it does not, on this workflow. Actions cache entries are
+          # readable only from their own ref scope or the default branch's, and this
+          # runs on `refs/tags/vX.Y.Z` — a ref created exactly once. So every release
+          # would write a cache no later run can address, and read nothing back: cold
+          # builds either way, paying storage for none of the benefit. Worse, `mode=max`
+          # on a full node_modules image writes gigabytes into the repo's 10 GB cache
+          # quota, which is LRU-evicted, so it could push out the pnpm cache that
+          # ci.yml genuinely does use.
+          #
+          # `type=registry` WOULD work across releases, but it was rejected on purpose:
+          # a moving `:buildcache` tag orphans its previous manifest on every push,
+          # which reintroduces exactly the untagged-version accumulation this project
+          # decided not to automate cleanup for. Releases are infrequent; a cold build
+          # is the cheaper trade.
+          # No attestations. BuildKit otherwise publishes an attestation manifest as a
+          # SEPARATE untagged package version that the tagged image references, so every
+          # release would leave orphan-looking versions behind. With a single-platform
+          # build and these off, each tag is exactly one manifest. Note this forgoes
+          # SBOM-driven dependency-graph population, accepted deliberately.
+          provenance: false
+          sbom: false
+
+      # Confirms the manifest shape against a REAL CI push rather than extrapolating
+      # from a local `docker build`, whose attestation defaults differ from this
+      # action's. Expect a single manifest, no attestation entry.
+      - name: Inspect the pushed manifest
+        env:
+          REF: ${{ env.IMAGE }}:${{ steps.resolve.outputs.tag }}
+        run: docker buildx imagetools inspect "${REF}"
+
+      # Last, and only after the image is actually pushed and verified: this is the
+      # step that changes production.
+      - name: Trigger the Dokploy deploy
+        env:
+          WEBHOOK: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WEBHOOK}" ]; then
+            echo "::error::DOKPLOY_WEBHOOK_URL is empty in the production environment."
+            echo "GitHub snapshots secrets at RUN CREATION, so a run started before the" >&2
+            echo "secret existed sees it empty. Re-dispatch rather than debug." >&2
+            exit 1
+          fi
+          curl -fsS -X POST "${WEBHOOK}" -o /dev/null -w 'webhook HTTP %{http_code}\n'
+          echo "Dokploy redeploys whatever image reference is CURRENTLY configured."
+          echo "If it is pinned to a version tag from a rollback, this deployed that"
+          echo "pinned image, not ${TAG}. Verify the running digest."

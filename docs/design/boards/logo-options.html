@@ -1,0 +1,101 @@
+<!-- @dsCard group="Brand" -->
+<title>Riverbed — Logo options v2</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#16212a; --muted:#52606c; --border:#e2e7ec; --river:#0e4d6e; --ember:#d5772c;
+          --sans: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --mono: ui-monospace,Menlo,monospace; }
+  @media (prefers-color-scheme: dark){ :root{ --bg:#0e1216;--card:#161b21;--ink:#e9edf1;--muted:#96a2ae;--border:#262d35; } }
+  :root[data-theme="light"]{ --bg:#f6f7f9;--card:#fff;--ink:#16212a;--muted:#52606c;--border:#e2e7ec; }
+  :root[data-theme="dark"]{ --bg:#0e1216;--card:#161b21;--ink:#e9edf1;--muted:#96a2ae;--border:#262d35; }
+  *{box-sizing:border-box;} body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1080px;margin:0 auto;padding:48px 24px 96px;}
+  .eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 12px;}
+  h1{font-size:clamp(28px,4.5vw,40px);margin:0 0 12px;letter-spacing:-0.02em;}
+  .lede{font-size:16px;color:var(--muted);max-width:66ch;margin:0 0 6px;}
+  .concept{font-size:14px;color:var(--ink);max-width:66ch;margin:14px 0 0;padding:12px 14px;border-left:3px solid var(--ember);background:color-mix(in oklab,var(--ember) 8%,transparent);border-radius:0 8px 8px 0;}
+  .grid{display:grid;gap:20px;margin-top:30px;} @media(width>=760px){.grid{grid-template-columns:repeat(3,1fr);}}
+  .opt{border:1px solid var(--border);border-radius:16px;background:var(--card);overflow:hidden;display:flex;flex-direction:column;}
+  .opt.pick{border-color:var(--ember);box-shadow:0 0 0 1px var(--ember);}
+  .opt-head{padding:16px 18px 4px;} .opt-name{font-size:16px;font-weight:700;margin:0;display:flex;gap:8px;align-items:center;}
+  .badge{font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--ember);border:1px solid var(--ember);border-radius:999px;padding:2px 7px;}
+  .opt-desc{font-size:12.5px;color:var(--muted);margin:6px 0 0;}
+  .stage{padding:22px 18px;display:flex;justify-content:center;align-items:center;gap:18px;background:linear-gradient(180deg,transparent, color-mix(in oklab, var(--river) 5%, transparent));}
+  .sizes{display:flex;gap:18px;align-items:center;justify-content:center;padding:14px 18px;border-top:1px solid var(--border);margin-top:auto;}
+  .sizes figure{margin:0;display:flex;flex-direction:column;gap:6px;align-items:center;} .lab{font-size:10px;color:var(--muted);}
+  .tile{width:52px;height:52px;border-radius:13px;background:var(--river);display:grid;place-items:center;} .tile.sm{width:26px;height:26px;border-radius:7px;}
+  .subcap{font-size:11px;color:var(--muted);text-align:center;margin:6px 0 0;}
+  .note{font-size:13px;color:var(--muted);max-width:72ch;margin:28px 0 0;} .note code{font-family:var(--mono);font-size:12px;background:color-mix(in oklab,var(--river) 12%,transparent);padding:1px 5px;border-radius:4px;}
+  .split{display:flex;gap:10px;justify-content:center;}
+  .split > div{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;}
+</style>
+
+<div class="wrap">
+  <p class="eyebrow">Riverbed · Confluence · Logo options v2</p>
+  <h1>Fat penstroke, and ember as the bed</h1>
+  <p class="lede">Two fixes from your notes: Option 2 now has a genuinely fat belly tapering to fine points, and the ember reads as the bed (the earthy ground) rather than a crest.</p>
+  <p class="concept"><strong>The concept, clarified:</strong> blue is the water (the river / the waves); ember is the earth (the bed beneath). In the stacked-wave marks the bottom ember wave already <em>is</em> the bed. Option 3 makes that literal, shown as a cross-section and as an island so you can pick the reading.</p>
+
+  <div class="grid">
+    <!-- OPTION 1 -->
+    <section class="opt">
+      <div class="opt-head"><h2 class="opt-name">1 · Edge taper</h2><p class="opt-desc">Your original pick. Even body, tapering at the ends. Bottom ember wave = the bed.</p></div>
+      <div class="stage">
+        <svg width="80" height="80" viewBox="0 0 44 44" aria-label="Edge taper">
+          <path d="M6 15 C13 9,20 9,22 15 C24 21,31 21,38 15 C31 18,24 18,22 15 C20 12,13 12,6 15 Z" fill="#0e4d6e"/>
+          <path d="M6 23 C13 17,20 17,22 23 C24 29,31 29,38 23 C31 26,24 26,22 23 C20 20,13 20,6 23 Z" fill="#0e4d6e"/>
+          <path d="M6 31 C13 25,20 25,22 31 C24 37,31 37,38 31 C31 34,24 34,22 31 C20 28,13 28,6 31 Z" fill="#d5772c"/>
+        </svg>
+      </div>
+      <div class="sizes">
+        <figure><div class="tile"><svg width="32" height="32" viewBox="0 0 44 44"><path d="M6 15 C13 9,20 9,22 15 C24 21,31 21,38 15 C31 18,24 18,22 15 C20 12,13 12,6 15 Z" fill="#fbfcfd"/><path d="M6 23 C13 17,20 17,22 23 C24 29,31 29,38 23 C31 26,24 26,22 23 C20 20,13 20,6 23 Z" fill="#fbfcfd"/><path d="M6 31 C13 25,20 25,22 31 C24 37,31 37,38 31 C31 34,24 34,22 31 C20 28,13 28,6 31 Z" fill="#e68a45"/></svg></div><figcaption class="lab">tile</figcaption></figure>
+        <figure><div class="tile sm"><svg width="17" height="17" viewBox="0 0 44 44"><path d="M6 15 C13 9,20 9,22 15 C24 21,31 21,38 15 C31 18,24 18,22 15 C20 12,13 12,6 15 Z" fill="#fbfcfd"/><path d="M6 23 C13 17,20 17,22 23 C24 29,31 29,38 23 C31 26,24 26,22 23 C20 20,13 20,6 23 Z" fill="#fbfcfd"/><path d="M6 31 C13 25,20 25,22 31 C24 37,31 37,38 31 C31 34,24 34,22 31 C20 28,13 28,6 31 Z" fill="#e68a45"/></svg></div><figcaption class="lab">favicon</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- OPTION 2 -->
+    <section class="opt pick">
+      <div class="opt-head"><h2 class="opt-name">2 · Penstroke <span class="badge">now fat</span></h2><p class="opt-desc">A real calligraphic belly, tapering to fine points. This is the corrected version.</p></div>
+      <div class="stage">
+        <svg width="80" height="80" viewBox="0 0 44 44" aria-label="Penstroke fat">
+          <path d="M5 13 C12 7.5 18 7.5 22 11 C26 14.5 32 14.5 39 13 C32 18.5 26 18.5 22 15 C18 11.5 12 11.5 5 13 Z" fill="#0e4d6e"/>
+          <path d="M5 22 C12 16.5 18 16.5 22 20 C26 23.5 32 23.5 39 22 C32 27.5 26 27.5 22 24 C18 20.5 12 20.5 5 22 Z" fill="#0e4d6e"/>
+          <path d="M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5 22 33 C18 29.5 12 29.5 5 31 Z" fill="#d5772c"/>
+        </svg>
+      </div>
+      <div class="sizes">
+        <figure><div class="tile"><svg width="32" height="32" viewBox="0 0 44 44"><path d="M5 13 C12 7.5 18 7.5 22 11 C26 14.5 32 14.5 39 13 C32 18.5 26 18.5 22 15 C18 11.5 12 11.5 5 13 Z" fill="#fbfcfd"/><path d="M5 22 C12 16.5 18 16.5 22 20 C26 23.5 32 23.5 39 22 C32 27.5 26 27.5 22 24 C18 20.5 12 20.5 5 22 Z" fill="#fbfcfd"/><path d="M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5 22 33 C18 29.5 12 29.5 5 31 Z" fill="#e68a45"/></svg></div><figcaption class="lab">tile</figcaption></figure>
+        <figure><div class="tile sm"><svg width="17" height="17" viewBox="0 0 44 44"><path d="M5 13 C12 7.5 18 7.5 22 11 C26 14.5 32 14.5 39 13 C32 18.5 26 18.5 22 15 C18 11.5 12 11.5 5 13 Z" fill="#fbfcfd"/><path d="M5 22 C12 16.5 18 16.5 22 20 C26 23.5 32 23.5 39 22 C32 27.5 26 27.5 22 24 C18 20.5 12 20.5 5 22 Z" fill="#fbfcfd"/><path d="M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5 22 33 C18 29.5 12 29.5 5 31 Z" fill="#e68a45"/></svg></div><figcaption class="lab">favicon</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- OPTION 3 -->
+    <section class="opt">
+      <div class="opt-head"><h2 class="opt-name">3 · Riverbed</h2><p class="opt-desc">Ember as the bed. Blue water above earthy ground. Two readings:</p></div>
+      <div class="stage">
+        <div class="split">
+          <div>
+            <svg width="72" height="72" viewBox="0 0 44 44" aria-label="Bed cross-section">
+              <path d="M6 12 C12 7.5 18 7.5 22 10 C26 12.5 32 12.5 38 11 C32 15.5 26 15.5 22 13 C18 10.5 12 10.5 6 12 Z" fill="#0e4d6e"/>
+              <path d="M6 19 C12 14.5 18 14.5 22 17 C26 19.5 32 19.5 38 18 C32 22.5 26 22.5 22 20 C18 17.5 12 17.5 6 19 Z" fill="#0e4d6e"/>
+              <path d="M5 30 C12 25 18 32 24 28 C30 24 34 30 39 27 L39 36 C39 37.7 37.7 39 36 39 L8 39 C6.3 39 5 37.7 5 36 Z" fill="#d5772c"/>
+            </svg>
+            <p class="subcap">Bed</p>
+          </div>
+          <div>
+            <svg width="72" height="72" viewBox="0 0 44 44" aria-label="Island">
+              <path d="M5 13 C12 7.5 18 7.5 22 11 C26 14.5 32 14.5 39 13 C32 18.5 26 18.5 22 15 C18 11.5 12 11.5 5 13 Z" fill="#0e4d6e"/>
+              <path d="M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5 22 33 C18 29.5 12 29.5 5 31 Z" fill="#0e4d6e"/>
+              <ellipse cx="22" cy="22" rx="6.5" ry="3.4" fill="#d5772c"/>
+            </svg>
+            <p class="subcap">Island</p>
+          </div>
+        </div>
+      </div>
+      <div class="sizes">
+        <figure><div class="tile"><svg width="32" height="32" viewBox="0 0 44 44"><path d="M6 12 C12 7.5 18 7.5 22 10 C26 12.5 32 12.5 38 11 C32 15.5 26 15.5 22 13 C18 10.5 12 10.5 6 12 Z" fill="#fbfcfd"/><path d="M6 19 C12 14.5 18 14.5 22 17 C26 19.5 32 19.5 38 18 C32 22.5 26 22.5 22 20 C18 17.5 12 17.5 6 19 Z" fill="#fbfcfd"/><path d="M5 30 C12 25 18 32 24 28 C30 24 34 30 39 27 L39 36 C39 37.7 37.7 39 36 39 L8 39 C6.3 39 5 37.7 5 36 Z" fill="#e68a45"/></svg></div><figcaption class="lab">bed · tile</figcaption></figure>
+        <figure><div class="tile sm"><svg width="17" height="17" viewBox="0 0 44 44"><path d="M6 12 C12 7.5 18 7.5 22 10 C26 12.5 32 12.5 38 11 C32 15.5 26 15.5 22 13 C18 10.5 12 10.5 6 12 Z" fill="#fbfcfd"/><path d="M6 19 C12 14.5 18 14.5 22 17 C26 19.5 32 19.5 38 18 C32 22.5 26 22.5 22 20 C18 17.5 12 17.5 6 19 Z" fill="#fbfcfd"/><path d="M5 30 C12 25 18 32 24 28 C30 24 34 30 39 27 L39 36 C39 37.7 37.7 39 36 39 L8 39 C6.3 39 5 37.7 5 36 Z" fill="#e68a45"/></svg></div><figcaption class="lab">bed · favicon</figcaption></figure>
+      </div>
+    </section>
+  </div>
+
+  <p class="note">My vote: <strong>Option 2 (fat penstroke)</strong> for the wordmark mark, with the ember bottom wave as the bed. For a standalone app icon, the Option 3 "Bed" reads clearest small. Tell me your pick (mix and match is fine, e.g. "penstroke waves, bed layout for the icon"), and I'll cut the clean production SVG, then generate <code>favicon</code>, PWA icons, and OG from it.</p>
+</div>

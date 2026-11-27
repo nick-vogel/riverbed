@@ -1,0 +1,315 @@
+name: CI
+
+on:
+  # `push` was removed 2026-08-11. It used to carry `branches: ['project/**']`
+  # so phase commits got CI feedback before the epic's PR existed — reasoned as
+  # "the PR only opens at the end" of the whole project. That premise changed:
+  # under the current phase-loop, review-code pushes a phase's commits and
+  # opens the epic's PR (as a draft) together at the end of PHASE 1, then every
+  # later phase's clean review pushes into that same, already-open PR. From
+  # phase 2 on, a `project/**` push trigger and `pull_request: synchronize`
+  # both fire on the identical commit — double-billing the same commit stage.
+  # `pull_request` alone covers it: `opened` fires the moment phase 1's PR is
+  # created (right after that phase's push), and `synchronize` fires on every
+  # push after. No feedback gap, no double run.
+  #
+  # `main` is still not a push trigger for the reason it never was: every
+  # change reaches main through a PR (branch protection, `strict` required
+  # checks), so the tree the PR tested IS the tree that lands, and re-running
+  # the merging push proves nothing already proven.
+  #
+  # Still unconditional on PATHS, for the reason below: a skipped check reports as
+  # skipped, and if these are ever made required under branch protection, a
+  # doc-only PR whose check never ran cannot be merged. PRs are the review gate;
+  # the push path is where the duplicate spend was.
+  #
+  # DRAFT PRs are the one exception, added 2026-08-06 — see the job-level `if`.
+  #
+  # ⚠ `ready_for_review` IS NOT A DEFAULT TYPE and the draft skip is useless
+  # without it. The default set is [opened, synchronize, reopened], so with the
+  # skip in place and the defaults left alone, marking a draft PR ready fires no
+  # event at all: CI would never run on the finished branch until someone pushed
+  # another commit. Listing the types explicitly means the defaults have to be
+  # restated here — dropping one silently removes a trigger.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Manual runs, and they exist for ONE specific reason: the release gate.
+  #
+  # `release.yml` refuses to build a tag whose commit has no completed `checks`
+  # run, and fails CLOSED when it finds none — correctly, because absence is not
+  # success. Removing `main` from the push triggers above (#27) means a squash
+  # merge produces a commit on `main` that CI has never run against, so from that
+  # change onward EVERY release hit that wall with only the `skip_ci_gate`
+  # override to get past it. Overriding a safety gate as routine practice is how
+  # the gate stops meaning anything.
+  #
+  # So the suite can now be run by hand against any ref. Cutting a release is:
+  # merge the version bump, dispatch this workflow on `main`, then publish the
+  # release once the run is green. The gate is satisfied by a REAL run on the
+  # exact commit being tagged, which is what it was always asking for.
+  #
+  # This costs one run per release, not one per merge — the spend #27 removed
+  # was 15 duplicate runs in a month, and this is nothing like that rate.
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read only. Every step reads the checkout and writes nothing back to GitHub.
+# Without this block the token gets the repository's default workflow permissions,
+# a setting this file cannot see; with it, every scope not listed is `none`.
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    # A DRAFT pull request does not bill a run. Everything else still does.
+    #
+    # The convention here is that a project branch opens its PR as a draft early,
+    # so the PR body accrues while the reasoning is fresh. Without this line that
+    # convention bills a full suite on every push to a branch that is by
+    # definition not finished — GitHub fires `pull_request` for drafts exactly as
+    # it does for ready ones, since draft status gates MERGING and review
+    # requests, never workflow triggers. That is a common and expensive
+    # misreading, and it was believed to be true here before it was checked.
+    #
+    # The first clause keeps `push` and `workflow_dispatch` unaffected by making
+    # the condition short-circuit before `.draft` is ever read. It is written for
+    # legibility, NOT because the second clause would misbehave alone.
+    #
+    # An earlier version of this comment claimed `.draft == false` on its own
+    # would evaluate FALSE for `push` and disable the release gate's manual run.
+    # That is wrong: GitHub Actions does loose equality, coercing null to 0 and
+    # false to 0, so `null == false` is TRUE and the job would have run anyway.
+    # Checked against GitHub's expression docs rather than assumed, after two
+    # earlier rounds of this same review found invented justifications in
+    # comments. The behaviour was right by two independent routes; only the
+    # reasoning was made up.
+    #
+    # Marking the PR ready fires `ready_for_review`, which is why that type had to
+    # be added above. On a draft, this job reports as SKIPPED, which GitHub counts
+    # as satisfying a required check — that is fine here, because a draft PR
+    # cannot be merged anyway, and the real run happens the moment it is readied.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # ⚠ NO `services:` BLOCK. Mongo and Mailpit come from `docker-compose.dev.yml`
+    # in the step below, which is the SAME file every lane runs.
+    #
+    # They were service containers here until #63, described on ports that no
+    # compose file named: Mongo on 27017 where compose publishes 27019. Two
+    # descriptions of one pair is how the local and the CI ports drifted apart in
+    # the first place, and the drift is invisible until a script hardcodes one of
+    # them. One file now, used by both.
+    #
+    # The compose run also gives Mailpit a container name the lane guard can check:
+    # `-p riverbed` makes it `riverbed-mailpit-1`, which is what this checkout
+    # derives, because a checkout with a `.git` DIRECTORY and this project's name is
+    # the main checkout wherever it sits.
+    env:
+      # ⚠ `BASE_URL`, `MAILPIT_URL` AND `MONGODB_URL` ARE ALL OR NONE, and CI is not
+      # exempt. `scripts/lib/lane.mjs` refuses a part-set environment, because a
+      # named database with a derived server is the wiring that wiped a lane's
+      # fixtures and left a stray subscription in a neighbouring project's database.
+      # CI set only the database until this line existed, so it was one of the
+      # part-set environments the rule now rejects.
+      #
+      # 3000, 1025 and 8025 are not guesses: this is a main checkout, and the
+      # resolver pins the main checkout to that block, so these values and the ports
+      # the dev server and compose bind come from the same rule.
+      BASE_URL: http://localhost:3000
+      MAILPIT_URL: http://localhost:8025
+      # 27019, matching the compose file. `riverbed-ci` is a database name no
+      # directory can derive, which is allowed on purpose: the rule is that the
+      # three name ONE lane, never that any of them matches a path.
+      MONGODB_URL: mongodb://localhost:27019/riverbed-ci
+      PAYLOAD_SECRET: ci-only-secret
+      BETTER_AUTH_SECRET: ci-only-ba-secret
+      SMTP_HOST: localhost
+      SMTP_PORT: 1025
+      # Build-time values, not run-time ones. Vite inlines `VITE_*` into the client
+      # bundle at `pnpm build`, so these must be present for the build step below, and
+      # the "Analytics inlined" step is what proves they actually landed. `vars`, not
+      # `secrets` — both are public and ship in the bundle by design.
+      #
+      # ⚠ These MUST stay in step with the build args in release.yml, which builds the
+      # production image from the same two repository variables. This job is the only
+      # place a missing one is ever detected, and the release gate's requirement of a
+      # passing `checks` run on the tagged commit is what turns that detection into a
+      # blocked deploy.
+      VITE_OPENPANEL_CLIENT_ID: ${{ vars.VITE_OPENPANEL_CLIENT_ID }}
+      VITE_OPENPANEL_API_URL: ${{ vars.VITE_OPENPANEL_API_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # ONE description of Mongo and Mailpit, shared with every developer's lane.
+      # `-p riverbed` names the compose project explicitly rather than letting it
+      # fall out of the checkout directory, so the Mailpit container is
+      # `riverbed-mailpit-1` and the lane guard's Docker ownership check can find
+      # it. Both services are started here, unlike in a lane, because CI has no
+      # other Mongo to share.
+      - name: Start Mongo and Mailpit
+        run: |
+          docker compose -f docker-compose.dev.yml -p riverbed up -d
+          # Compose reports the containers STARTED, not that they answer, and the
+          # two are asked separately because neither one answering says anything
+          # about the other. Mailpit publishes an info endpoint; Mongo is asked for
+          # a TCP connection, which is all the driver needs.
+          for _ in $(seq 1 30); do
+            mail=$(curl -sf http://localhost:8025/api/v1/info > /dev/null && echo yes || echo no)
+            db=$(nc -z localhost 27019 && echo yes || echo no)
+            if [ "$mail" = yes ] && [ "$db" = yes ]; then exit 0; fi
+            sleep 2
+          done
+          echo "Mongo and Mailpit did not become ready (mailpit=$mail mongo=$db)" >&2
+          docker compose -f docker-compose.dev.yml -p riverbed ps >&2
+          exit 1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --ignore-workspace --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      # After Typecheck on purpose (#169). The lint is type-aware, so it builds a
+      # full TypeScript program of its own, and a type error makes its findings
+      # nonsense. The compiler fails first, with the real message. Before Unit
+      # tests so the static checks sit together ahead of the runtime ones. A step
+      # in this job rather than a parallel job, and the reason plus the cost
+      # budget are in docs/specs/riverbed-71-typed-lint.md under "CI". The
+      # measured cost is recorded on #169.
+      - name: Lint
+        run: pnpm lint
+      # NOT `pnpm test`, which runs through `scripts/with-env.mjs` and checks the
+      # names in `.env.example` (eng-pipeline#53). CI holds no age key and no
+      # `.env`: the unit tests read no app value, and the job env above supplies
+      # what the boot needs.
+      - name: Unit tests
+        run: pnpm exec vitest run
+      - name: Production build
+        run: pnpm build
+      # The two gate scripts this repo runs in CI, and the exception is
+      # deliberate: every other gate-*.mjs needs a seeded database and a browser,
+      # which do not belong in a commit stage. Both of these read source or build
+      # output only, so they cost seconds — and both catch failures that are
+      # silent, which no human reviewer detects. See each script's own header.
+      - name: Analytics inlined
+        run: node scripts/gate-analytics-inlined.mjs
+      # The reader's module boundary (AC 1, AC 3, AC 4(a), AC 27). Browserless,
+      # database-free and server-free: it shells out to measure-module-graph.mjs
+      # and asserts the manifest against the measured import graph.
+      #
+      # ⚠ `--ac27-only` IS GONE, DROPPED AT PHASE 3 (AC 26(a)), and the comment it
+      # replaces said to drop it here. That flag skipped the AC 26 half, which
+      # asks whether `demo.tsx` reaches every manifest module. It could not pass
+      # while `/demo` was hand-built, so running the full gate would have put a
+      # permanently red check on every push, which is a broken build by
+      # definition.
+      #
+      # It passes now: `/demo` was rebuilt on the shared modules in phase 2, and
+      # `measure-module-graph.mjs` reports `demo.tsx reaches 22/22` from
+      # 2026-08-10. Leaving the flag on would mean CI never checks the half this
+      # project exists to protect, so a PR that inlines a module's markup and
+      # drops its import would go green on every check.
+      - name: Reader module boundary
+        run: node scripts/gate-module-boundary.mjs
+      # The em-dash oracle, proven by being MADE TO ANSWER WRONG. AC 22 of
+      # `gate-optimistic-sources.mjs` asks whether this branch added a string
+      # literal carrying an em-dash, and an empty diff used to fail flat, which
+      # could not tell a broken oracle from a branch that genuinely changed no
+      # application source. This builds nine throwaway repositories whose branch
+      # shape is known (documentation only, no base ref, an unrelated history, a
+      # branch with nothing on it, an offending literal, an unstaged offender,
+      # clean copy, the base branch itself, and every added literal inside a
+      # comment) and reads the verdict back from each. Its tenth leg runs
+      # `gate-optimistic-sources.mjs` for real and
+      # asserts the AC 22 lines it printed are the verdicts the oracle reports, so
+      # a gate that stopped delegating fails here.
+      #
+      # ⚠ This checkout is SHALLOW and single-branch, so neither `main` nor
+      # `origin/main` resolves on a feature-branch run and AC 22 cannot compute a
+      # base here. That is why `gate-optimistic-sources.mjs` is not a CI step of
+      # its own, and why leg 10 checks AGREEMENT between the gate and the oracle
+      # rather than demanding a clean verdict from it. Legs 1 to 9 carry their own
+      # history and are unaffected.
+      #
+      # Browserless, server-free and database-free: git and temporary directories
+      # only, about a second.
+      - name: Em-dash oracle proves its own diff
+        run: node scripts/gate-emdash-oracle.mjs
+      - name: Boot dev server
+        run: |
+          # Probe /login, NOT /. The homepage is database-driven since the UI
+          # overhaul (src/app/_frontend/index.tsx loads the `home` marketing
+          # page and throws notFound() when it is missing), and CI's Mongo is
+          # ephemeral and never seeded, so `/` is a guaranteed 404 here and this
+          # step could never pass. /login has no loader and no content
+          # dependency, so it answers the question this step actually asks: is
+          # the server up and serving? Homepage RENDERING stays covered by
+          # gate-pages-render.mjs and gate-content.mjs, which seed the pages
+          # themselves.
+          # The launcher, NOT `pnpm dev`: that script runs through the env
+          # wrapper, and CI holds no age key (eng-pipeline#51, #53). The job env
+          # above names every value the server needs.
+          node scripts/dev.mjs > /tmp/dev.log 2>&1 &
+          for _ in $(seq 1 45); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/login || true)
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 2
+          done
+          echo "server did not become ready (last status: $code)" >&2
+          # Dump the WHOLE dev log, not a tail. The failure that matters is the
+          # FIRST error during environment startup; a 50-line tail only ever
+          # showed the last request's downstream 503, which hid the cause.
+          cat /tmp/dev.log >&2
+          exit 1
+      # The lane guard, proven by being MADE TO FAIL. It points BASE_URL and
+      # MONGODB_URL at different lanes on purpose and asserts the refusal, which is
+      # the only way a guard is ever shown to work: a guard that has never failed
+      # has not been tested. It also points MAILPIT_URL at a container that is not
+      # this lane's Mailpit and asserts the ownership refusal, which is why the
+      # compose step above starts Mongo too: the gate needs some OTHER published
+      # container to aim at.
+      #
+      # Browserless and seeds nothing, so it belongs in the commit stage beside the
+      # two gates above; it needs the server, Mongo and Mailpit, which the compose
+      # and boot steps have just proven are up.
+      - name: Lane mismatch refused
+        run: node scripts/gate-lane-mismatch.mjs
+
+      # `gate-content.mjs` rewrites the seeded `home`, `privacy` and `faq` marketing
+      # pages as its own fixture, and owes them a restore that neither cleanup tool
+      # could ever supply: cleaning deletes rows, and this is a mutation of rows
+      # that must stay. The gate's own header holds the full account.
+      #
+      # This one reads the three page layouts before and after a child run of
+      # `gate-content.mjs`, including a run forced to throw part-way, so the verdict
+      # comes from the database rather than from an exit code. Where the approved
+      # copy is absent, which it is in a fresh CI database, it seeds the copy after
+      # bootstrapping the admin. It REFUSES only where the pages already hold the
+      # placeholder, which is the residue itself and not a state to paper over.
+      # Browserless, and about twenty seconds.
+      - name: Content gate restores the copy it rewrites
+        run: node scripts/gate-content-restore.mjs
+      - name: Access matrix
+        run: node scripts/access-matrix.mjs
+      - name: Index enforcement
+        run: node scripts/check-indexes.mjs
+      # THE LAST TWO, AND THAT POSITION IS DELIBERATE. Both gates run
+      # `purge-gate-residue.mjs --apply` against the CI database, which deletes
+      # every fixture row in it. That is the operation under test and it cannot
+      # be avoided, so they go after every step that has rows to lose. Each one
+      # seeds its own marked rows and takes them back in a `finally`, so the
+      # order between the two does not matter.
+      - name: Version history for a deleted parent is removed
+        run: node scripts/gate-version-orphans.mjs
+      # riverbed#153. Browserless, needs no dev server and no Mailpit, about ten
+      # seconds. It proves the loopback and stamped-subreddit rules delete real
+      # rows through the real purge, and that the real subscription seeded beside
+      # each fixture survives the same run.
+      - name: A loopback or real-host fixture is purged, and a real feed is not
+        run: node scripts/gate-fixture-widening.mjs

@@ -1,0 +1,182 @@
+import { betterAuth } from 'better-auth'
+import { mongodbAdapter } from 'better-auth/adapters/mongodb'
+import { passkey } from '@better-auth/passkey'
+import { emailOTP, magicLink } from 'better-auth/plugins'
+import { randomBytes } from 'node:crypto'
+import { MongoClient } from 'mongodb'
+
+import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
+import { sendAuthEmail } from './authEmail'
+import { devTrustedOrigins } from './devTrustedOrigins'
+import { resolveMongoUrl } from './mongoUrl'
+
+// Better Auth is the credential + session layer ONLY. The Payload `users` doc
+// stays the single identity record (phase-2 identity invariant): every Better
+// Auth signup fans into a hook-firing payload.create below so
+// assignRoleOnCreate keeps deciding admin/reader.
+
+const client = new MongoClient(resolveMongoUrl())
+
+// Per-ACCOUNT OTP throttle (spec AC 8: 5 OTP requests / 15 min / account) in a
+// Mongo TTL collection so counters survive restarts. IP-scoped limits are
+// handled by Better Auth's database-backed rateLimit below.
+const OTP_WINDOW_SECONDS = 15 * 60
+const OTP_MAX_PER_ACCOUNT = 5
+const otpCounters = client.db().collection('authOtpCounters')
+let ttlEnsured = false
+const assertOtpAllowance = async (rawEmail: string): Promise<void> => {
+  const email = rawEmail.toLowerCase()
+  if (!ttlEnsured) {
+    await otpCounters.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+    await otpCounters.createIndex({ email: 1 }, { unique: true })
+    ttlEnsured = true
+  }
+  const doc = await otpCounters.findOneAndUpdate(
+    { email },
+    {
+      $inc: { count: 1 },
+      $setOnInsert: { expiresAt: new Date(Date.now() + OTP_WINDOW_SECONDS * 1000) },
+    },
+    { upsert: true, returnDocument: 'after' },
+  )
+  if ((doc?.count ?? 0) > OTP_MAX_PER_ACCOUNT) {
+    const { APIError } = await import('better-auth')
+    throw new APIError('TOO_MANY_REQUESTS', {
+      message: 'Too many codes requested for this address. Try again in a few minutes.',
+    })
+  }
+}
+
+// Ensure the Payload users doc exists for a Better Auth identity. The local
+// strategy stays enabled for the admin panel, so the doc needs a password;
+// it is random, never disclosed, and never usable from the app front-end.
+export const ensurePayloadUser = async (user: { email: string; name?: string | null }): Promise<void> => {
+  const email = user.email.toLowerCase()
+  const { getPayload } = await import('payload')
+  const config = (await import('@payload-config')).default
+  const payload = await getPayload({ config })
+  const existing = await payload.find({
+    collection: 'users',
+    where: { email: { equals: email } },
+    limit: 1,
+    overrideAccess: true,
+  })
+  if (existing.totalDocs === 0) {
+    try {
+      await payload.create({
+        collection: 'users',
+        data: {
+          email,
+          name: user.name || email.split('@')[0],
+          password: randomBytes(24).toString('hex'),
+          // assignRoleOnCreate overrides this on create (first user becomes
+          // admin); the literal only satisfies the required-field type.
+          role: 'reader',
+        },
+        overrideAccess: true,
+      })
+    } catch (err) {
+      // Race-safe: a concurrent signup for the same address may have created
+      // the doc between our find and create; that outcome is success. Any
+      // other failure is left to the strategy-side self-heal on next session.
+      const again = await payload.find({
+        collection: 'users',
+        where: { email: { equals: email } },
+        limit: 1,
+        overrideAccess: true,
+      })
+      if (again.totalDocs === 0) throw err
+    }
+  }
+}
+
+export const auth = betterAuth({
+  database: mongodbAdapter(client.db()),
+  baseURL: process.env.APP_URL || 'http://localhost:3000',
+  trustedOrigins: devTrustedOrigins(),
+  basePath: '/auth',
+  secret: (() => {
+    if (process.env.BETTER_AUTH_SECRET) return process.env.BETTER_AUTH_SECRET
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('BETTER_AUTH_SECRET must be set in production (no PAYLOAD_SECRET reuse)')
+    }
+    return process.env.PAYLOAD_SECRET
+  })(),
+  emailAndPassword: { enabled: false },
+  user: {
+    // Account deletion (spec AC11-AC15). Both callbacks stay THIN: they
+    // resolve handles and delegate to accountDelete.ts, which keeps the
+    // deletion logic unit-addressable and gives AC11 a scoped audit target.
+    deleteUser: {
+      enabled: true,
+      sendDeleteAccountVerification: async ({ user, url }) => {
+        await sendAuthEmail(user.email, 'account-delete', url)
+      },
+      // Runs before Better Auth deletes the user/session/account rows, so the
+      // owned Payload data goes first (spec D2's crash-biased ordering).
+      beforeDelete: async (user) => {
+        const { getPayload } = await import('payload')
+        const config = (await import('@payload-config')).default
+        const payload = await getPayload({ config })
+        const actingUser = await resolvePayloadUserForDeletion(payload, user.email)
+        if (actingUser) await cascadeDelete(payload, actingUser)
+      },
+      // The BA user row is already gone when this fires, so the sweep takes
+      // the callback's user object whole (it still carries id and email).
+      afterDelete: async (user) => {
+        await sweepAuthArtifacts(client.db(), user)
+      },
+    },
+  },
+  // IP-scoped limits, persisted in Mongo (restart-surviving). The magic-link
+  // send path is signup-capable, so its 5/hour rule IS the spec's
+  // "5 signups/hour/IP". The OTP send path gets a WIDER IP allowance (15/15min)
+  // so the per-ACCOUNT counter above (5/15min, the spec's second clause) is the
+  // binding limit for a single mailbox while the IP rule still caps volume.
+  // Both signup-capable endpoints (magic-link send, OTP sign-in) sit at 5/hour
+  // per IP, matching the spec's signups/IP clause exactly.
+  rateLimit: {
+    enabled: true,
+    storage: 'database',
+    customRules: {
+      '/sign-in/magic-link': { window: 3600, max: 5 },
+      '/email-otp/send-verification-otp': { window: 900, max: 15 },
+      '/sign-in/email-otp': { window: 3600, max: 5 },
+    },
+  },
+  plugins: [
+    passkey(),
+    magicLink({
+      sendMagicLink: async ({ email, url }) => {
+        // disableSignUp blocks the VERIFY step for unknown addresses, but the
+        // mail would still send; suppress it server-side so closed-mode
+        // behavior matches the OTP path (uniform 200, no mail, no leak).
+        if (process.env.REGISTRATION_OPEN === 'false') {
+          const known = await client
+            .db()
+            .collection('user')
+            .countDocuments({ email: email.toLowerCase() })
+          if (known === 0) return
+        }
+        await sendAuthEmail(email, 'magic-link', url)
+      },
+      disableSignUp: process.env.REGISTRATION_OPEN === 'false',
+    }),
+    emailOTP({
+      sendVerificationOTP: async ({ email, otp }) => {
+        await assertOtpAllowance(email)
+        await sendAuthEmail(email, 'otp', otp)
+      },
+      disableSignUp: process.env.REGISTRATION_OPEN === 'false',
+    }),
+  ],
+  databaseHooks: {
+    user: {
+      create: {
+        after: async (user) => {
+          await ensurePayloadUser(user)
+        },
+      },
+    },
+  },
+})

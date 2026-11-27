@@ -1,0 +1,125 @@
+<!-- @dsCard group="Foundation" -->
+<title>Riverbed — Foundation specimen</title>
+<style>
+  :root{ --pbg:#f6f7f9;--pink:#16212a;--pmut:#52606c;--pbd:#e2e7ec;--pcard:#fff;
+         --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --serif:Georgia,"Iowan Old Style",serif; --mono:ui-monospace,Menlo,monospace; }
+  @media(prefers-color-scheme:dark){ :root{ --pbg:#0e1216;--pink:#e9edf1;--pmut:#96a2ae;--pbd:#262d35;--pcard:#161b21; } }
+  :root[data-theme="light"]{ --pbg:#f6f7f9;--pink:#16212a;--pmut:#52606c;--pbd:#e2e7ec;--pcard:#fff; }
+  :root[data-theme="dark"]{ --pbg:#0e1216;--pink:#e9edf1;--pmut:#96a2ae;--pbd:#262d35;--pcard:#161b21; }
+  *{box-sizing:border-box;} body{margin:0;background:var(--pbg);color:var(--pink);font-family:var(--sans);line-height:1.5;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1080px;margin:0 auto;padding:48px 24px 96px;}
+  .eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--pmut);font-weight:600;margin:0 0 12px;}
+  h1{font-size:clamp(28px,4.5vw,40px);margin:0 0 12px;letter-spacing:-0.02em;}
+  .lede{font-size:16px;color:var(--pmut);max-width:66ch;margin:0 0 8px;}
+  .cols{display:grid;gap:20px;margin-top:28px;} @media(width>=880px){.cols{grid-template-columns:1fr 1fr;}}
+
+  /* a themed surface renders the ACTUAL Confluence tokens */
+  .surface{border-radius:16px;overflow:hidden;border:1px solid var(--c-border);background:var(--c-bg);color:var(--c-fg);}
+  .surface .cap{font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;color:var(--c-mut);padding:14px 18px 0;}
+  .sec{padding:16px 18px;border-bottom:1px solid var(--c-border);}
+  .sec:last-child{border-bottom:0;}
+  .brandrow{display:flex;align-items:center;gap:12px;}
+  .wm{font-size:26px;font-weight:800;letter-spacing:-0.02em;}
+  .sw{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;}
+  .chip{border-radius:8px;border:1px solid var(--c-border);overflow:hidden;font-size:9.5px;font-family:var(--mono);color:var(--c-mut);}
+  .chip .c{height:34px;} .chip .l{padding:4px 6px;} .chip .l b{display:block;font-family:var(--sans);color:var(--c-fg);font-size:10px;text-transform:uppercase;}
+  .type .d{font-family:var(--serif);font-size:26px;line-height:1.1;margin:0;color:var(--c-fg);}
+  .type .h{font-weight:700;font-size:16px;margin:8px 0 0;}
+  .type .b{font-family:var(--serif);font-size:14px;line-height:1.6;color:var(--c-read);margin:6px 0 0;max-width:52ch;}
+  .type .by{font-size:12px;color:var(--c-byline);font-weight:600;margin:6px 0 0;}
+  .type .mut{font-size:12px;color:var(--c-mut);margin:2px 0 0;}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  .btn{font:inherit;font-size:12.5px;font-weight:600;border-radius:8px;padding:8px 14px;border:1px solid transparent;cursor:pointer;}
+  .btn-primary{background:var(--c-primary);color:var(--c-primary-fg);}
+  .btn-ember{background:var(--c-ember-strong);color:#fff;}
+  .btn-ghost{background:transparent;color:var(--c-mut);border-color:var(--c-border);}
+  .btn-dest{background:var(--c-dest);color:var(--c-dest-fg);}
+  .inp{font:inherit;font-size:12.5px;padding:8px 10px;border-radius:8px;border:1px solid var(--c-input);background:var(--c-bg);color:var(--c-fg);width:100%;}
+  .mini{display:flex;gap:10px;align-items:flex-start;}
+  .mini .dot{width:8px;height:8px;border-radius:50%;background:var(--c-primary);margin-top:5px;flex:none;}
+  .kept{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--c-ember-strong);background:color-mix(in oklab,var(--c-ember) 14%,transparent);border:1px solid color-mix(in oklab,var(--c-ember) 34%,transparent);padding:2px 8px;border-radius:999px;font-weight:600;margin-top:6px;}
+  .note{font-size:13px;color:var(--pmut);max-width:70ch;margin:26px 0 0;} .note code{font-family:var(--mono);font-size:12px;}
+
+  /* LIGHT token surface */
+  .light{ --c-bg:#fbfcfd;--c-fg:#14232b;--c-mut:#5a6b73;--c-read:#22313a;--c-byline:#3c4c54;--c-border:#dbe4e8;
+    --c-primary:#0e4d6e;--c-primary-fg:#ffffff;--c-ember:#d5772c;--c-ember-strong:#a85517;--c-dest:#b4402e;--c-dest-fg:#ffffff;--c-input:#dbe4e8; }
+  /* DARK token surface */
+  .dark{ --c-bg:#0c1417;--c-fg:#e7eef1;--c-mut:#8497a0;--c-read:#c6d3da;--c-byline:#a9bcc4;--c-border:#213139;
+    --c-primary:#58a6c9;--c-primary-fg:#06121a;--c-ember:#e68a45;--c-ember-strong:#b4601c;--c-dest:#e0644e;--c-dest-fg:#1a0906;--c-input:#213139; }
+</style>
+
+<div class="wrap">
+  <p class="eyebrow">Riverbed · Confluence · Foundation specimen</p>
+  <h1>Tokens + logo, both themes</h1>
+  <p class="lede">The approved Confluence foundation assembled: the Option 2 mark, the full palette, the type pairing (Geist sans chrome, serif reading), and the components on the real tokens now written into <code>globals.css</code>. Sign off on this and Phase 2 rebuilds the app surfaces on it.</p>
+
+  <div class="cols">
+    <!-- LIGHT -->
+    <section class="surface light">
+      <div class="cap">Light</div>
+      <div class="sec brandrow">
+        <svg width="40" height="40" viewBox="0 0 44 44"><path d="M5 13 C12 7.5 18 7.5 22 11 C26 14.5 32 14.5 39 13 C32 18.5 26 18.5 22 15 C18 11.5 12 11.5 5 13 Z" fill="#0e4d6e"/><path d="M5 22 C12 16.5 18 16.5 22 20 C26 23.5 32 23.5 39 22 C32 27.5 26 27.5 22 24 C18 20.5 12 20.5 5 22 Z" fill="#0e4d6e"/><path d="M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5 22 33 C18 29.5 12 29.5 5 31 Z" fill="#d5772c"/></svg>
+        <span class="wm"><span style="color:#0e4d6e">River</span><span style="color:#14232b">bed</span></span>
+      </div>
+      <div class="sec sw">
+        <div class="chip"><div class="c" style="background:#0e4d6e"></div><div class="l"><b>Primary</b>0E4D6E</div></div>
+        <div class="chip"><div class="c" style="background:#d5772c"></div><div class="l"><b>Ember</b>D5772C</div></div>
+        <div class="chip"><div class="c" style="background:#f1f5f7"></div><div class="l"><b>Card</b>F1F5F7</div></div>
+        <div class="chip"><div class="c" style="background:#14232b"></div><div class="l"><b>Ink</b>14232B</div></div>
+      </div>
+      <div class="sec type">
+        <p class="d">The great unbundling of the newsreader</p>
+        <p class="by">Ben Thompson · Stratechery</p>
+        <p class="b">Reading is the hero surface: a serif body at a calm measure. The author line uses the byline token for stronger contrast.</p>
+        <p class="h">Feeds &amp; chrome (Geist sans)</p>
+        <p class="mut">Muted meta, timestamps, counts.</p>
+      </div>
+      <div class="sec btns">
+        <button class="btn btn-primary">Add a feed</button>
+        <button class="btn btn-ember">Save to vault</button>
+        <button class="btn btn-ghost">Mark read</button>
+        <button class="btn btn-dest">Unsubscribe</button>
+      </div>
+      <div class="sec"><input class="inp" value="Why keep this? the vault angle is the wedge"></div>
+      <div class="sec mini">
+        <span class="dot"></span>
+        <div><div style="font-weight:600;font-size:13px">The feed is a place, not a timeline</div><span class="kept">◆ kept · "the vault angle is the wedge"</span></div>
+      </div>
+    </section>
+
+    <!-- DARK -->
+    <section class="surface dark">
+      <div class="cap">Dark</div>
+      <div class="sec brandrow">
+        <svg width="40" height="40" viewBox="0 0 44 44"><path d="M5 13 C12 7.5 18 7.5 22 11 C26 14.5 32 14.5 39 13 C32 18.5 26 18.5 22 15 C18 11.5 12 11.5 5 13 Z" fill="#58a6c9"/><path d="M5 22 C12 16.5 18 16.5 22 20 C26 23.5 32 23.5 39 22 C32 27.5 26 27.5 22 24 C18 20.5 12 20.5 5 22 Z" fill="#58a6c9"/><path d="M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5 22 33 C18 29.5 12 29.5 5 31 Z" fill="#e68a45"/></svg>
+        <span class="wm"><span style="color:#58a6c9">River</span><span style="color:#e7eef1">bed</span></span>
+      </div>
+      <div class="sec sw">
+        <div class="chip"><div class="c" style="background:#58a6c9"></div><div class="l"><b>Primary</b>58A6C9</div></div>
+        <div class="chip"><div class="c" style="background:#e68a45"></div><div class="l"><b>Ember</b>E68A45</div></div>
+        <div class="chip"><div class="c" style="background:#111c22"></div><div class="l"><b>Card</b>111C22</div></div>
+        <div class="chip"><div class="c" style="background:#e7eef1"></div><div class="l"><b>Text</b>E7EEF1</div></div>
+      </div>
+      <div class="sec type">
+        <p class="d">The great unbundling of the newsreader</p>
+        <p class="by">Ben Thompson · Stratechery</p>
+        <p class="b">Reading is the hero surface: a serif body at a calm measure. The author line uses the byline token for stronger contrast.</p>
+        <p class="h">Feeds &amp; chrome (Geist sans)</p>
+        <p class="mut">Muted meta, timestamps, counts.</p>
+      </div>
+      <div class="sec btns">
+        <button class="btn btn-primary">Add a feed</button>
+        <button class="btn btn-ember">Save to vault</button>
+        <button class="btn btn-ghost">Mark read</button>
+        <button class="btn btn-dest">Unsubscribe</button>
+      </div>
+      <div class="sec"><input class="inp" value="Why keep this? the vault angle is the wedge"></div>
+      <div class="sec mini">
+        <span class="dot"></span>
+        <div><div style="font-weight:600;font-size:13px">The feed is a place, not a timeline</div><span class="kept">◆ kept · "the vault angle is the wedge"</span></div>
+      </div>
+    </section>
+  </div>
+
+  <p class="note">Accessibility fix: the "Save to vault" button now uses white text on a deeper ember (<code>--ember-strong</code>, #A85517 light / #B4601C dark, ~5.2:1) instead of dark-on-bright-ember. The bright ember (#D5772C) stays for the bed and decorative fills; the kept-pill label uses the readable ember too. All values are the exact tokens in <code>globals.css</code>. Approve and I close Phase 1, then reopen the spec for the six new reader features before Phase 2.</p>
+</div>

@@ -1,0 +1,15 @@
+# A static file (this route's list is fixed, unlike sitemap.xml which is
+# dynamic — see src/app/sitemap[.]xml.ts). Sitemap: below is hardcoded to
+# the confirmed production domain, not a relative path — the sitemaps
+# protocol and most crawlers require an absolute URL there, a review caught
+# a relative version passing its own gate while being invalid in practice.
+# If riverbedfeed.com ever changes, update this line by hand.
+User-agent: *
+Allow: /
+Allow: /demo
+Disallow: /admin
+Disallow: /reader
+Disallow: /feeds
+Disallow: /account
+
+Sitemap: https://riverbedfeed.com/sitemap.xml

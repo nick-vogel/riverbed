@@ -1,0 +1,193 @@
+import { createFileRoute } from '@tanstack/react-router'
+import React, { useEffect, useState } from 'react'
+
+import { MarketingLayout } from '../../components/MarketingLayout'
+import { authClient } from '../../lib/authClient'
+import { friendlyError } from '../../lib/authErrors'
+import { authPost } from '../../lib/authPost'
+import { asVoidHandler } from '../../lib/asVoidHandler'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+
+// RVBD-106: `/login` is reachable by a crawler (robots.txt allows `/`, and
+// disallows only `/admin`, `/reader`, `/feeds` and `/account`), so it needs an
+// explicit decision, not silence. A login form has no search value and should
+// not compete with the marketing pages for ranking, so it gets a robots
+// noindex meta tag rather than a canonical: there is exactly one correct
+// address for this page already, and a canonical would imply it is content
+// worth indexing under some URL.
+export const Route = createFileRoute('/_frontend/login')({
+  head: () => ({
+    meta: [{ name: 'robots', content: 'noindex' }],
+  }),
+  component: Login,
+})
+
+type Stage = 'email' | 'link-sent' | 'code-entry' | 'done'
+
+// Where a signed-in user lands. This used to be `/`, which made every sign-in
+// route through the marketing homepage: `/` renders its content for everyone
+// (the no-JS SSR gate depends on that), then a client-side effect notices the
+// session and bounces to `/reader`. The result was a visible flash of
+// marketing copy on the way in. Going straight to `/reader` skips the hop;
+// that route runs its own unauthenticated-visitor check, so it stays the
+// single authority on whether the session is good.
+const POST_AUTH_DESTINATION = '/reader'
+
+function Login() {
+  const [email, setEmail] = useState('')
+  const [otp, setOtp] = useState('')
+  const [stage, setStage] = useState<Stage>('email')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [registrationOpen, setRegistrationOpen] = useState(true)
+
+  useEffect(() => {
+    fetch('/auth-meta')
+      .then((r) => r.json())
+      .then((j) => setRegistrationOpen(Boolean(j.registrationOpen)))
+      .catch(() => {})
+  }, [])
+
+  const sendMagicLink = async () => {
+    setBusy(true)
+    setError(null)
+    const r = await authPost('/sign-in/magic-link', { email, callbackURL: POST_AUTH_DESTINATION })
+    setBusy(false)
+    if (r.ok) setStage('link-sent')
+    else setError(friendlyError(r.status, r.message))
+  }
+
+  const sendCode = async () => {
+    setBusy(true)
+    setError(null)
+    const r = await authPost('/email-otp/send-verification-otp', { email, type: 'sign-in' })
+    setBusy(false)
+    if (r.ok) setStage('code-entry')
+    else setError(friendlyError(r.status, r.message))
+  }
+
+  const submitCode = async () => {
+    setBusy(true)
+    setError(null)
+    const r = await authPost('/sign-in/email-otp', { email, otp })
+    setBusy(false)
+    if (r.ok) {
+      setStage('done')
+      window.location.href = POST_AUTH_DESTINATION
+    } else setError(friendlyError(r.status, r.message))
+  }
+
+  return (
+    // Wrapped in `MarketingLayout` so the site nav and footer persist through
+    // sign-in, instead of the page dropping the visitor onto a bare card with
+    // no way back to the marketing site. The layout renders the page's one
+    // `<main>`, so this route must NOT render its own: `gate-registration-closed`
+    // reads `page.locator('main')`, which throws in strict mode on two matches.
+    <MarketingLayout>
+      <div className="flex flex-col items-center justify-center px-4 py-12">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle className="text-xl">Sign in to Riverbed</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            {!registrationOpen && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Registration is currently closed. Existing account holders can still sign in.
+              </p>
+            )}
+
+            {stage === 'email' && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    autoComplete="email webauthn"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Button
+                    type="button"
+                    disabled={busy || !email}
+                    onClick={asVoidHandler(sendMagicLink)}
+                  >
+                    Email me a sign-in link
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || !email}
+                    onClick={asVoidHandler(sendCode)}
+                  >
+                    Email me a code
+                  </Button>
+                </div>
+
+                <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                  <span className="h-px flex-1 bg-border" />
+                  or
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={asVoidHandler(async () => {
+                    setError(null)
+                    // CAUGHT: the auth client answers an HTTP error as
+                    // `res.error`, and a dropped request as a rejection. Both
+                    // are the same failure to the user.
+                    const res = await authClient.signIn.passkey().catch(() => ({ error: true }))
+                    if (res?.error) setError('Passkey sign-in did not complete. Use email instead.')
+                    else window.location.href = POST_AUTH_DESTINATION
+                  })}
+                >
+                  Sign in with a passkey
+                </Button>
+              </>
+            )}
+
+            {stage === 'link-sent' && (
+              <p className="text-sm text-foreground">Check your email for the sign-in link.</p>
+            )}
+
+            {stage === 'code-entry' && (
+              <>
+                <p className="text-sm text-foreground">Enter the code we emailed to {email}.</p>
+                <Input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value)}
+                  className="text-center tracking-[0.4em]"
+                />
+                <Button
+                  type="button"
+                  disabled={busy || otp.length < 4}
+                  onClick={asVoidHandler(submitCode)}
+                >
+                  Sign in
+                </Button>
+              </>
+            )}
+
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </MarketingLayout>
+  )
+}

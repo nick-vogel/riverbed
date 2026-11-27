@@ -1,0 +1,289 @@
+<!-- @dsCard group="Brand" -->
+<title>Riverbed — Confluence (refined)</title>
+<style>
+  :root {
+    --page-bg: #f6f7f9; --page-card: #ffffff; --page-ink: #16212a;
+    --page-muted: #52606c; --page-border: #e2e7ec; --page-accent: #0e4d6e;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --serif: Georgia, "Iowan Old Style", Palatino, serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --page-bg: #0e1216; --page-card: #161b21; --page-ink: #e9edf1; --page-muted: #96a2ae; --page-border: #262d35; --page-accent: #5aa6c8; }
+  }
+  :root[data-theme="light"] { --page-bg:#f6f7f9;--page-card:#fff;--page-ink:#16212a;--page-muted:#52606c;--page-border:#e2e7ec;--page-accent:#0e4d6e; }
+  :root[data-theme="dark"] { --page-bg:#0e1216;--page-card:#161b21;--page-ink:#e9edf1;--page-muted:#96a2ae;--page-border:#262d35;--page-accent:#5aa6c8; }
+
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--page-bg); color:var(--page-ink); font-family:var(--sans); line-height:1.5; -webkit-font-smoothing:antialiased; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 48px 24px 96px; }
+  .eyebrow { font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--page-muted); font-weight:600; margin:0 0 12px; }
+  h1 { font-size: clamp(28px,4.5vw,42px); line-height:1.05; margin:0 0 14px; letter-spacing:-0.02em; text-wrap:balance; }
+  .lede { font-size:17px; color:var(--page-muted); max-width:66ch; margin:0 0 6px; }
+  .brandline { display:flex; align-items:center; gap:12px; margin:22px 0 8px; }
+  .brandline .name { font-size:26px; font-weight:800; letter-spacing:-0.02em; }
+  .brandline .name .-b { color:#0e4d6e; }
+  .note { font-size:14px; color:var(--page-muted); max-width:70ch; }
+  .note code { font-family:var(--mono); font-size:12.5px; background: color-mix(in oklab, var(--page-accent) 12%, transparent); padding:1px 5px; border-radius:4px; }
+
+  .cols { display:grid; gap:22px; margin-top:26px; }
+  @media (width >= 940px){ .cols { grid-template-columns: 1fr 1fr; } }
+  .panel-label { font-size:11px; letter-spacing:.12em; text-transform:uppercase; font-weight:700; color:var(--page-muted); margin:0 0 10px; display:flex; align-items:center; gap:8px; }
+  .modepill { font-size:10px; letter-spacing:.06em; padding:2px 7px; border-radius:999px; border:1px solid var(--page-border); color:var(--page-muted); }
+
+  .swatches { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:18px; }
+  .sw { border-radius:9px; border:1px solid var(--page-border); overflow:hidden; }
+  .sw .chip { height:40px; } .sw .meta { padding:6px 8px; font-size:10.5px; font-family:var(--mono); color:var(--page-muted); background:var(--page-card); }
+  .sw .meta b { display:block; color:var(--page-ink); font-family:var(--sans); font-size:11px; text-transform:uppercase; letter-spacing:.02em; }
+
+  .scopebox { margin-top:34px; border:1px solid var(--page-border); border-radius:14px; overflow:hidden; }
+  .scopebox h3 { margin:0; padding:16px 20px; font-size:15px; border-bottom:1px solid var(--page-border); background:var(--page-card); }
+  .scopebox .grid2 { display:grid; grid-template-columns:1fr; } @media (width>=760px){ .scopebox .grid2 { grid-template-columns:1fr 1fr; } }
+  .scopecol { padding:16px 20px; }
+  .scopecol + .scopecol { border-top:1px solid var(--page-border); }
+  @media (width>=760px){ .scopecol + .scopecol { border-top:0; border-left:1px solid var(--page-border); } }
+  .scopecol h4 { margin:0 0 10px; font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
+  .scopecol.in h4 { color:#1a7a4e; } .scopecol.new h4 { color:#b06a12; }
+  .scopecol ul { margin:0; padding-left:18px; font-size:13.5px; color:var(--page-ink); }
+  .scopecol li { margin:5px 0; } .scopecol li span { color:var(--page-muted); }
+
+  /* ---------------- reader mock ---------------- */
+  .reader-scroll { overflow-x:auto; }
+  .reader {
+    min-width: 500px; display:grid; grid-template-columns: 178px 1fr; border-radius:14px; overflow:hidden;
+    border:1px solid var(--rb-border); background:var(--rb-bg); color:var(--rb-text); font-family:var(--sans); font-size:13px;
+  }
+  .reader.dark { }
+  .rail { background:var(--rb-rail); border-right:1px solid var(--rb-border); padding:12px 10px; display:flex; flex-direction:column; gap:12px; }
+  .rail-head { display:flex; align-items:center; justify-content:space-between; }
+  .brand { display:flex; align-items:center; gap:7px; font-weight:800; font-size:14px; letter-spacing:-0.01em; }
+  .collapse { border:0; background:transparent; color:var(--rb-muted); cursor:pointer; padding:3px; border-radius:6px; display:flex; }
+  .modes { display:flex; background:var(--rb-chip); border-radius:8px; padding:3px; gap:3px; }
+  .modes button { flex:1; border:0; background:transparent; color:var(--rb-muted); font:inherit; font-size:11.5px; font-weight:600; padding:4px; border-radius:6px; cursor:pointer; }
+  .modes button.on { background:var(--rb-bg); color:var(--rb-text); box-shadow:0 1px 2px rgba(0,0,0,.16); }
+  .grp { display:flex; flex-direction:column; gap:1px; }
+  .grp .glabel { display:flex; align-items:center; gap:6px; font-size:10px; letter-spacing:.09em; text-transform:uppercase; color:var(--rb-muted); font-weight:700; margin:6px 4px 4px; }
+  .grp .glabel .chev { margin-left:auto; }
+  .feed { display:flex; align-items:center; gap:8px; padding:5px 7px; border-radius:7px; position:relative; }
+  .fav { width:15px; height:15px; border-radius:4px; flex:none; display:grid; place-items:center; font-size:9px; font-weight:800; color:#fff; }
+  .feed .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .feed .ct { margin-left:auto; font-size:10.5px; color:var(--rb-muted); font-variant-numeric:tabular-nums; }
+  .feed.active { background:var(--rb-chip); font-weight:600; }
+  .feed.active::before { content:""; position:absolute; left:0; top:6px; bottom:6px; width:3px; border-radius:2px; background:linear-gradient(180deg,var(--rb-brand),var(--rb-accent)); }
+
+  .main { display:flex; flex-direction:column; min-width:0; }
+  .toolbar { display:flex; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid var(--rb-border); }
+  .toolbar h3 { margin:0; font-size:13px; font-weight:700; }
+  .toolbar .sub { font-size:11px; color:var(--rb-muted); }
+  .toolbar .spring { margin-left:auto; }
+  .seg { display:flex; background:var(--rb-chip); border-radius:7px; padding:2px; gap:2px; }
+  .seg button { border:0; background:transparent; color:var(--rb-muted); cursor:pointer; padding:4px 8px; border-radius:5px; font:inherit; font-size:11px; font-weight:600; display:flex; align-items:center; gap:4px; }
+  .seg button.on { background:var(--rb-bg); color:var(--rb-text); box-shadow:0 1px 2px rgba(0,0,0,.14); }
+  .iconbtn { border:1px solid var(--rb-border); background:var(--rb-bg); color:var(--rb-muted); cursor:pointer; padding:5px; border-radius:7px; display:flex; }
+
+  .listwrap { position:relative; }
+  .row { padding:10px 13px; border-bottom:1px solid var(--rb-border); display:grid; grid-template-columns:9px 1fr auto; gap:9px; align-items:start; }
+  .row .unread { width:7px; height:7px; border-radius:50%; background:var(--rb-brand); margin-top:5px; }
+  .row.read .unread { background:transparent; border:1px solid var(--rb-border); }
+  .row .rt { font-size:12.5px; font-weight:600; line-height:1.35; margin:0 0 2px; }
+  .row .rm { font-size:11px; color:var(--rb-muted); }
+  .row .rtime { font-size:10.5px; color:var(--rb-muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .row.sel { background:var(--rb-sel); } .row.sel .rt { color:var(--rb-sel-ink); }
+  .kept { display:inline-flex; align-items:center; gap:5px; margin-top:6px; font-size:10.5px; color:var(--rb-accent-ink); background:var(--rb-accent-soft); border:1px solid var(--rb-accent-line); padding:2px 8px; border-radius:999px; font-weight:600; }
+  .kbd-hint { padding:8px 13px; font-size:11px; color:var(--rb-muted); display:flex; gap:10px; align-items:center; border-top:1px solid var(--rb-border); }
+  .kbd { font-family:var(--mono); font-size:10px; border:1px solid var(--rb-border); border-bottom-width:2px; border-radius:4px; padding:1px 5px; color:var(--rb-text); }
+
+  /* article sheet overlay */
+  .sheet { position:relative; margin: 10px; border:1px solid var(--rb-border); border-radius:12px; background:var(--rb-read-bg); box-shadow:0 14px 40px rgba(6,20,28,.16); padding:16px 18px; display:flex; flex-direction:column; gap:10px; }
+  .sheet-bar { display:flex; align-items:center; gap:8px; color:var(--rb-muted); font-size:11px; }
+  .sheet-bar .x { margin-left:auto; cursor:pointer; }
+  .read-src { font-size:11.5px; color:var(--rb-brand); font-weight:700; letter-spacing:.02em; }
+  .read-h { font-family:var(--serif); font-size:21px; line-height:1.18; margin:0; letter-spacing:-0.01em; text-wrap:balance; }
+  .read-by { font-size:11.5px; color:var(--rb-byline); font-weight:600; }
+  .read-body { font-family:var(--serif); font-size:14px; line-height:1.6; color:var(--rb-read-ink); margin:0; max-width:58ch; }
+  .compose { border:1px solid var(--rb-border); border-radius:10px; padding:11px; background:var(--rb-chip); }
+  .compose .q { font-size:11.5px; font-weight:700; margin:0 0 7px; }
+  .compose .why { font-family:var(--serif); font-style:italic; font-size:12.5px; color:var(--rb-muted); border-left:2px solid var(--rb-accent); padding-left:9px; margin:0 0 10px; }
+  .row-actions { display:flex; gap:7px; }
+  .btn { font:inherit; font-size:12px; font-weight:600; border-radius:8px; padding:7px 13px; cursor:pointer; border:1px solid transparent; }
+  .btn-save { background:var(--rb-accent); color:var(--rb-accent-fg); }
+  .btn-ghost { background:transparent; color:var(--rb-muted); border-color:var(--rb-border); }
+
+  /* Confluence tokens — LIGHT */
+  .light {
+    --rb-bg:#fbfcfd; --rb-rail:#eef3f6; --rb-read-bg:#ffffff;
+    --rb-text:#14232b; --rb-muted:#5a6b73; --rb-read-ink:#22313a; --rb-byline:#3c4c54;
+    --rb-border:#dbe4e8; --rb-chip:#e8eff3;
+    --rb-brand:#0e4d6e; --rb-accent:#d5772c; --rb-accent-fg:#fff;
+    --rb-accent-ink:#8f470f; --rb-accent-soft:#fbeede; --rb-accent-line:#efd0ac;
+    --rb-sel:#0e4d6e; --rb-sel-ink:#ffffff;
+  }
+  /* Confluence tokens — DARK */
+  .dark {
+    --rb-bg:#0c1417; --rb-rail:#0a1013; --rb-read-bg:#111c22;
+    --rb-text:#e7eef1; --rb-muted:#8497a0; --rb-read-ink:#c6d3da; --rb-byline:#a9bcc4;
+    --rb-border:#213139; --rb-chip:#152229;
+    --rb-brand:#58a6c9; --rb-accent:#e68a45; --rb-accent-fg:#241206;
+    --rb-accent-ink:#eb9c60; --rb-accent-soft:#2a1a0e; --rb-accent-line:#5c3a1f;
+    --rb-sel:#123c50; --rb-sel-ink:#eaf6fb;
+  }
+
+  .icon { width:15px; height:15px; display:block; }
+</style>
+
+<div class="wrap">
+  <p class="eyebrow">Riverbed · Direction locked · Confluence</p>
+  <h1>Confluence, refined</h1>
+  <p class="lede">You picked direction 1. Here it is with your corrections: shown in both light and dark, a tapered-edge wave mark, a stronger author line, and the sidebar carrying feed favicons and folders. The chrome you asked about (collapse, theme toggle, layout switch, article sheet, keyboard nav) is mocked below so you can see it, but read the scope note first: some of it is new functionality this overhaul did not plan to build.</p>
+
+  <div class="brandline">
+    <svg width="40" height="40" viewBox="0 0 44 44" aria-label="Riverbed mark">
+      <path d="M6 15 C13 9, 20 9, 22 15 C24 21, 31 21, 38 15 C31 18, 24 18, 22 15 C20 12, 13 12, 6 15 Z" fill="#0e4d6e"/>
+      <path d="M6 23 C13 17, 20 17, 22 23 C24 29, 31 29, 38 23 C31 26, 24 26, 22 23 C20 20, 13 20, 6 23 Z" fill="#0e4d6e"/>
+      <path d="M6 31 C13 25, 20 25, 22 31 C24 37, 31 37, 38 31 C31 34, 24 34, 22 31 C20 28, 13 28, 6 31 Z" fill="#d5772c"/>
+    </svg>
+    <span class="name"><span class="-b">River</span>bed</span>
+  </div>
+  <p class="note">Tapered waves: each stroke narrows to a point at both ends (a brushstroke, not a blunt cap). The bottom wave carries the ember accent. This is a preview; the final mark gets pixel work at the logo step. Favicons in the sidebar are shown as colored tiles here (a real build fetches each feed's icon).</p>
+
+  <div class="cols">
+    <div>
+      <p class="panel-label">Reader <span class="modepill">Light</span></p>
+      <div class="reader-scroll">
+        <div class="reader light">
+          <div class="rail">
+            <div class="rail-head">
+              <span class="brand"><svg width="18" height="18" viewBox="0 0 44 44"><path d="M6 15 C13 9,20 9,22 15 C24 21,31 21,38 15 C31 18,24 18,22 15 C20 12,13 12,6 15 Z" fill="#0e4d6e"/><path d="M6 23 C13 17,20 17,22 23 C24 29,31 29,38 23 C31 26,24 26,22 23 C20 20,13 20,6 23 Z" fill="#0e4d6e"/><path d="M6 31 C13 25,20 25,22 31 C24 37,31 37,38 31 C31 34,24 34,22 31 C20 28,13 28,6 31 Z" fill="#d5772c"/></svg> Riverbed</span>
+              <button class="collapse" title="Collapse sidebar"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button>
+            </div>
+            <div class="modes"><button class="on">River</button><button>Triage</button></div>
+            <div class="grp">
+              <span class="glabel">Tech <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+              <div class="feed active"><span class="fav" style="background:#1c1c1c">S</span><span class="nm">Stratechery</span><span class="ct">3</span></div>
+              <div class="feed"><span class="fav" style="background:#5a3ec8">V</span><span class="nm">The Verge</span><span class="ct">12</span></div>
+              <div class="feed"><span class="fav" style="background:#2e8f6b">S</span><span class="nm">Simon Willison</span><span class="ct">2</span></div>
+            </div>
+            <div class="grp">
+              <span class="glabel">News <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+              <div class="feed"><span class="fav" style="background:#c0473a">A</span><span class="nm">Ars Technica</span><span class="ct">8</span></div>
+            </div>
+          </div>
+          <div class="main">
+            <div class="toolbar">
+              <div><h3>River</h3><div class="sub">Marks read as you flow past</div></div>
+              <span class="spring"></span>
+              <div class="seg" title="Layout (exists today: list / grid)"><button class="on">List</button><button>Grid</button></div>
+              <button class="iconbtn" title="Theme (exists today)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M6 6 4.5 4.5M19.5 19.5 18 18M18 6l1.5-1.5M4.5 19.5 6 18"/></svg></button>
+            </div>
+            <div class="listwrap">
+              <div class="row read"><span class="unread"></span><div><p class="rt">Why RSS quietly outlived its obituaries</p><div class="rm">The Verge · 8:40</div></div><span class="rtime"></span></div>
+              <div class="row"><span class="unread"></span><div><p class="rt">Building a personal search index over your reading</p><div class="rm">Simon Willison · Tue</div></div></div>
+              <div class="row"><span class="unread"></span><div><p class="rt">The feed is a place, not a timeline</p><div class="rm">Ars Technica · Mon</div><span class="kept">◆ kept · "the vault angle is the wedge"</span></div></div>
+            </div>
+            <div class="sheet">
+              <div class="sheet-bar"><span>Article</span><span class="x">✕ close</span></div>
+              <div class="read-src">Stratechery</div>
+              <h2 class="read-h">The great unbundling of the newsreader</h2>
+              <div class="read-by">Ben Thompson · Jul 16, 2026</div>
+              <p class="read-body">For a decade the reader was a place you visited and left empty-handed. The shift is not aggregation, which is solved, but retention: what happens to the three paragraphs that change your mind.</p>
+              <div class="compose">
+                <p class="q">Why keep this?</p>
+                <p class="why">the vault angle is the wedge</p>
+                <div class="row-actions"><button class="btn btn-save">Save to vault</button><button class="btn btn-ghost">Cancel</button></div>
+              </div>
+            </div>
+            <div class="kbd-hint"><span class="kbd">j</span><span class="kbd">k</span> move · <span class="kbd">o</span> open sheet · <span class="kbd">s</span> save <span style="margin-left:auto;color:var(--rb-accent-ink)">proposed</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <p class="panel-label">Reader <span class="modepill">Dark</span></p>
+      <div class="reader-scroll">
+        <div class="reader dark">
+          <div class="rail">
+            <div class="rail-head">
+              <span class="brand"><svg width="18" height="18" viewBox="0 0 44 44"><path d="M6 15 C13 9,20 9,22 15 C24 21,31 21,38 15 C31 18,24 18,22 15 C20 12,13 12,6 15 Z" fill="#58a6c9"/><path d="M6 23 C13 17,20 17,22 23 C24 29,31 29,38 23 C31 26,24 26,22 23 C20 20,13 20,6 23 Z" fill="#58a6c9"/><path d="M6 31 C13 25,20 25,22 31 C24 37,31 37,38 31 C31 34,24 34,22 31 C20 28,13 28,6 31 Z" fill="#e68a45"/></svg> Riverbed</span>
+              <button class="collapse" title="Collapse sidebar"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button>
+            </div>
+            <div class="modes"><button class="on">River</button><button>Triage</button></div>
+            <div class="grp">
+              <span class="glabel">Tech <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+              <div class="feed active"><span class="fav" style="background:#e8e8e8;color:#111">S</span><span class="nm">Stratechery</span><span class="ct">3</span></div>
+              <div class="feed"><span class="fav" style="background:#7c5ee8">V</span><span class="nm">The Verge</span><span class="ct">12</span></div>
+              <div class="feed"><span class="fav" style="background:#3fae86">S</span><span class="nm">Simon Willison</span><span class="ct">2</span></div>
+            </div>
+            <div class="grp">
+              <span class="glabel">News <svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+              <div class="feed"><span class="fav" style="background:#d65a4d">A</span><span class="nm">Ars Technica</span><span class="ct">8</span></div>
+            </div>
+          </div>
+          <div class="main">
+            <div class="toolbar">
+              <div><h3>River</h3><div class="sub">Marks read as you flow past</div></div>
+              <span class="spring"></span>
+              <div class="seg"><button class="on">List</button><button>Grid</button></div>
+              <button class="iconbtn" title="Theme"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg></button>
+            </div>
+            <div class="listwrap">
+              <div class="row read"><span class="unread"></span><div><p class="rt">Why RSS quietly outlived its obituaries</p><div class="rm">The Verge · 8:40</div></div></div>
+              <div class="row"><span class="unread"></span><div><p class="rt">Building a personal search index over your reading</p><div class="rm">Simon Willison · Tue</div></div></div>
+              <div class="row"><span class="unread"></span><div><p class="rt">The feed is a place, not a timeline</p><div class="rm">Ars Technica · Mon</div><span class="kept">◆ kept · "the vault angle is the wedge"</span></div></div>
+            </div>
+            <div class="sheet">
+              <div class="sheet-bar"><span>Article</span><span class="x">✕ close</span></div>
+              <div class="read-src">Stratechery</div>
+              <h2 class="read-h">The great unbundling of the newsreader</h2>
+              <div class="read-by">Ben Thompson · Jul 16, 2026</div>
+              <p class="read-body">For a decade the reader was a place you visited and left empty-handed. The shift is not aggregation, which is solved, but retention: what happens to the three paragraphs that change your mind.</p>
+              <div class="compose">
+                <p class="q">Why keep this?</p>
+                <p class="why">the vault angle is the wedge</p>
+                <div class="row-actions"><button class="btn btn-save">Save to vault</button><button class="btn btn-ghost">Cancel</button></div>
+              </div>
+            </div>
+            <div class="kbd-hint"><span class="kbd">j</span><span class="kbd">k</span> move · <span class="kbd">o</span> open sheet · <span class="kbd">s</span> save <span style="margin-left:auto;color:var(--rb-accent-ink)">proposed</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="panel-label" style="margin-top:34px">Palette</p>
+  <div class="swatches">
+    <div class="sw"><div class="chip" style="background:#0e4d6e"></div><div class="meta"><b>River</b>#0E4D6E · dark #58A6C9</div></div>
+    <div class="sw"><div class="chip" style="background:#d5772c"></div><div class="meta"><b>Ember</b>#D5772C · dark #E68A45</div></div>
+    <div class="sw"><div class="chip" style="background:#fbfcfd;border-bottom:1px solid #dbe4e8"></div><div class="meta"><b>Ground</b>#FBFCFD · dark #0C1417</div></div>
+    <div class="sw"><div class="chip" style="background:#14232b"></div><div class="meta"><b>Ink</b>#14232B · dark #E7EEF1</div></div>
+  </div>
+
+  <div class="scopebox">
+    <h3>What this overhaul builds vs. what would be new work</h3>
+    <div class="grid2">
+      <div class="scopecol in">
+        <h4>In scope now (re-skin of what exists)</h4>
+        <ul>
+          <li>Folders / feed groups <span>— already in the app</span></li>
+          <li>List + Grid layout toggle <span>— already in the app (persisted)</span></li>
+          <li>Theme toggle: system / light / dark <span>— already in the app</span></li>
+          <li>River / Triage modes, article view, save-with-why <span>— restyled, behavior kept</span></li>
+          <li>Dark mode, tapered logo, stronger author line <span>— this board</span></li>
+        </ul>
+      </div>
+      <div class="scopecol new">
+        <h4>New features (spec deferred these)</h4>
+        <ul>
+          <li>Keyboard navigation (j / k / o / s) <span>— none today</span></li>
+          <li>Feed favicons in the sidebar <span>— needs fetch + storage</span></li>
+          <li>Collapsible sidebar <span>— new UI state</span></li>
+          <li>Article opens in a sheet <span>— new presentation</span></li>
+          <li>Density tiers: condensed / comfortable / full <span>— only list/grid today</span></li>
+          <li>An "article" third layout <span>— view-switcher parity, explicitly deferred</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <p class="note" style="margin-top:24px">Tell me: keep the overhaul a pure re-skin and log these as a follow-on feature spec, or fold a chosen subset in now (that reopens the spec for a quick re-review and adds Phase 2 work). Either way, Confluence is the visual direction.</p>
+</div>

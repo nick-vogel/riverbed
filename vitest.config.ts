@@ -1,0 +1,59 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { defineConfig } from 'vitest/config'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+
+export default defineConfig({
+  // ⚠ NOT INHERITED FROM `vite.config.ts`. When a `vitest.config.*` exists,
+  // vitest loads it INSTEAD of the vite config rather than merging the two, so
+  // the project's `@/` → `src/` alias is absent here unless it is restated. The
+  // 67 pure-unit test files never noticed, because every one of them imports by
+  // relative path; the first render test mounts real components, and
+  // `ReaderShell.tsx` imports `@/components/ui/sidebar`, which failed to resolve.
+  //
+  // ⚠ THE SAME MAPPING IS NOW DECLARED IN THREE PLACES: here, `vite.config.ts`
+  // for the build, and `tsconfig.json`'s `paths` for the type checker. They must
+  // agree. Changing one without the others makes a module resolve for the build
+  // and not for the tests, or the reverse.
+  resolve: {
+    alias: [{ find: /^@\//, replacement: path.resolve(here, 'src') + '/' }],
+  },
+  test: {
+    // `video/` is included alongside `src/` because the Remotion composition
+    // has no other automated gate: tsc type-checks it without ever evaluating
+    // it, and nothing bundles it outside `pnpm video:render`. Its test asserts
+    // the capture frame renders the article body exactly once.
+    // ⚠ `.test.tsx` IS INCLUDED, and it was not until the phase-1 review.
+    // AC 1's manifest exclusion rule was widened to `*.test.ts` AND `*.test.tsx`
+    // in anticipation of a component test, while this pattern still matched only
+    // `.ts`. The two together were a trap: a `reader/ReaderRow.test.tsx` would be
+    // excluded from the manifest as a test — correctly — and never collected by
+    // vitest, so the file count would look healthy over a test that has never
+    // executed once. The jsdom environment this same work added is what makes
+    // such a file writable at all.
+    // `scripts/**/*.test.mjs` is included for the same reason `video/` is: nothing
+    // else executes that code. tsc does not look at `.mjs`, the gates are run by
+    // hand, and `scripts/lib/mongo-url.mjs` decides which database ~90 destructive
+    // scripts target. A wrong answer there deletes the wrong rows and exits 0, so
+    // it is the last place in this repo that should have been untested, and it was.
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'video/**/*.test.ts', 'scripts/**/*.test.mjs'],
+    environment: 'node',
+    // Applied only to files that opt into jsdom with a `@vitest-environment`
+    // docblock; every other file stays on the fast node environment above.
+    //
+    // ⚠ THE URL IS REQUIRED, NOT COSMETIC. jsdom defaults to `about:blank`,
+    // which is an OPAQUE origin, and an opaque origin has NO `localStorage` —
+    // `window.localStorage` is `undefined` there rather than empty. Without
+    // this, a test of anything storage-backed fails in its `beforeEach` and
+    // reads as "the module under test is broken" when the module has not been
+    // reached yet. Found exactly that way by
+    // `src/app/_frontend/readerFixtureAdapter.test.ts`, the first test in this
+    // repo to need a DOM.
+    environmentOptions: { jsdom: { url: 'http://localhost' } },
+    // One guarded fix-up for jsdom's localStorage; see the file's own note. It
+    // is a no-op in the node environment, which is every file but one.
+    setupFiles: ['./vitest.setup.ts'],
+  },
+})

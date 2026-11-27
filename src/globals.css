@@ -1,0 +1,507 @@
+@import 'tailwindcss/theme';
+@import 'tailwindcss/utilities';
+@import 'tw-animate-css';
+
+@config '../tailwind.config.mjs';
+
+@font-face {
+  font-family: 'Geist Sans';
+  src: url('/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@custom-variant dark (&:is([data-theme='dark'] *));
+@custom-variant sm (@media (width >= theme(--breakpoint-sm)));
+@custom-variant md (@media (width >= theme(--breakpoint-md)));
+@custom-variant lg (@media (width >= theme(--breakpoint-lg)));
+@custom-variant xl (@media (width >= theme(--breakpoint-xl)));
+@custom-variant 2xl (@media (width >= theme(--breakpoint-2xl)));
+
+@layer base {
+  [data-frontend] *,
+  [data-frontend] *::before,
+  [data-frontend] *::after {
+    box-sizing: border-box;
+    border-width: 0;
+    border-style: solid;
+    border-color: currentColor;
+  }
+  [data-frontend] h1,
+  [data-frontend] h2,
+  [data-frontend] h3,
+  [data-frontend] h4,
+  [data-frontend] h5,
+  [data-frontend] h6 {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+  [data-frontend] a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+  [data-frontend] img,
+  [data-frontend] svg,
+  [data-frontend] video {
+    display: block;
+    max-width: 100%;
+  }
+  [data-frontend] button,
+  [data-frontend] input,
+  [data-frontend] optgroup,
+  [data-frontend] select,
+  [data-frontend] textarea {
+    font-family: inherit;
+    font-feature-settings: inherit;
+    font-variation-settings: inherit;
+    font-size: 100%;
+    font-weight: inherit;
+    line-height: inherit;
+    color: inherit;
+    margin: 0;
+    padding: 0;
+  }
+  [data-frontend] ol,
+  [data-frontend] ul,
+  [data-frontend] menu {
+    list-style: none;
+  }
+  [data-frontend] hr {
+    height: 0;
+    color: inherit;
+    border-top-width: 1px;
+  }
+}
+
+@plugin "@tailwindcss/typography";
+
+@source inline("lg:col-span-4");
+@source inline("lg:col-span-6");
+@source inline("lg:col-span-8");
+@source inline("lg:col-span-12");
+@source inline("border-border");
+@source inline("bg-card");
+@source inline("border-error");
+@source inline("bg-error/30");
+@source inline("border-success");
+@source inline("bg-success/30");
+@source inline("border-warning");
+@source inline("bg-warning/30");
+
+@theme {
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+  --breakpoint-2xl: 86rem;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  --font-sans: 'Geist Sans', ui-sans-serif, system-ui, sans-serif;
+  /* Reading identity (brief): a serif, ONLY in the article view + why-line, not
+     chrome. Production face Source Serif 4 (self-host later); Georgia is the
+     brief-accepted fallback + system stand-in. */
+  --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+}
+
+@layer utilities {
+  .container {
+    width: 100%;
+    margin-inline: auto;
+    padding-inline: 1rem;
+  }
+
+  @variant sm {
+    .container {
+      max-width: var(--breakpoint-sm);
+    }
+  }
+
+  @variant md {
+    .container {
+      max-width: var(--breakpoint-md);
+      padding-inline: 2rem;
+    }
+  }
+
+  @variant lg {
+    .container {
+      max-width: var(--breakpoint-lg);
+    }
+  }
+
+  @variant xl {
+    .container {
+      max-width: var(--breakpoint-xl);
+    }
+  }
+
+  @variant 2xl {
+    .container {
+      max-width: var(--breakpoint-2xl);
+    }
+  }
+}
+
+/* Confluence tokens — see docs/design/brief.md (approved 2026-07-18). Blue = water,
+   ember = earth/bed + the save-with-why action only. */
+/* `[data-theme='light']` re-asserts the light values so an explicit light override
+   nested under a dark ancestor (e.g. the reader's own data-theme div under a dark
+   html) resolves to light — light was previously only on :root (Step 4, AC 7). */
+:root,
+[data-theme='light'] {
+  --background: #fbfcfd;
+  --foreground: #14232b;
+  --card: #f1f5f7;
+  --card-foreground: #14232b;
+  --popover: #ffffff;
+  --popover-foreground: #14232b;
+  --primary: #0e4d6e;
+  --primary-foreground: #ffffff;
+  --secondary: #e8eff3;
+  --secondary-foreground: #143038;
+  --muted: #eef3f6;
+  --muted-foreground: #5a6b73;
+  --accent: #e1eaef;
+  --accent-foreground: #14232b;
+  --destructive: #b4402e;
+  --destructive-foreground: #ffffff;
+  --border: #dbe4e8;
+  --input: #dbe4e8;
+  --ring: #0e4d6e;
+  --chart-1: #0e4d6e;
+  --chart-2: #2e8f8a;
+  --chart-3: #d5772c;
+  --chart-4: #6b8cae;
+  --chart-5: #b99a46;
+  --radius: 0.625rem;
+  --sidebar: #eef3f6;
+  --sidebar-foreground: #14232b;
+  --sidebar-primary: #0e4d6e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e1eaef;
+  --sidebar-accent-foreground: #14232b;
+  --sidebar-border: #dbe4e8;
+  --sidebar-ring: #0e4d6e;
+  --success: #2e7d57;
+  --warning: #c98a2b;
+  /* --warning-strong is warning WHERE IT HAS TO CARRY MEANING — the same split
+     --ember/--ember-strong already makes, for the same reason: the decorative
+     value is not readable when it is the signal rather than the trim.
+     Measured against every background it renders on, --warning scores 2.63:1 on
+     --sidebar, 2.41:1 on --sidebar-accent and 2.86:1 on --background — all
+     under the 3:1 a non-text indicator needs. This value clears all three, at
+     5.29:1, 4.85:1 and 5.76:1. Darkened within the hue family on purpose: a
+     warning that changes hue stops reading as a warning.
+
+     THREE SURFACES NOW, not "the row's two". The 2026-08-02 amendment added the
+     kick's warning TOAST, whose icon is coloured with this token against
+     --background, and AC 38's mark gained a third surface in the main pane on
+     the same background. The dark theme aliases this to --warning, so a dark
+     contrast check cannot tell the two tokens apart and the LIGHT measurement is
+     what discriminates them. */
+  --warning-strong: #8a5a10;
+  --error: #b4402e;
+  /* Riverbed brand additions. --ember is the decorative accent (the bed, pill fills);
+     --ember-strong is the readable ember for interactive fills + ember text, with white
+     foreground (white on --ember fails AA, so the Save button uses --ember-strong). */
+  --ember: #d5772c;
+  --ember-strong: #a85517;
+  --ember-foreground: #ffffff;
+  /* --ember-text is ember used as TEXT (kicker, source links). Separate from
+     --ember-strong (a FILL that must stay dark enough for white foreground):
+     one value can't be both dark-enough-for-white AND light-enough as text on a
+     dark background, so text gets its own token. Light: same readable ember. */
+  --ember-text: #a85517;
+  --byline: #3c4c54;
+}
+
+[data-theme='dark'] {
+  --background: #0c1417;
+  --foreground: #e7eef1;
+  --card: #111c22;
+  --card-foreground: #e7eef1;
+  --popover: #111c22;
+  --popover-foreground: #e7eef1;
+  --primary: #58a6c9;
+  --primary-foreground: #06121a;
+  --secondary: #17262e;
+  --secondary-foreground: #e7eef1;
+  --muted: #152229;
+  --muted-foreground: #8497a0;
+  --accent: #17262e;
+  --accent-foreground: #e7eef1;
+  --destructive: #e0644e;
+  --destructive-foreground: #1a0906;
+  --border: #213139;
+  --input: #213139;
+  --ring: #58a6c9;
+  --chart-1: #58a6c9;
+  --chart-2: #57c4bc;
+  --chart-3: #e68a45;
+  --chart-4: #8fb0ce;
+  --chart-5: #d8b863;
+  --sidebar: #0a1013;
+  --sidebar-foreground: #e7eef1;
+  --sidebar-primary: #58a6c9;
+  --sidebar-primary-foreground: #06121a;
+  --sidebar-accent: #17262e;
+  --sidebar-accent-foreground: #e7eef1;
+  --sidebar-border: #213139;
+  --sidebar-ring: #58a6c9;
+  --success: #4fb07e;
+  --warning: #e0a94a;
+  /* Dark theme needs no separate value: --warning already scores 9.07:1 and
+     7.35:1 against this theme's two sidebar backgrounds. Aliased rather than
+     duplicated so one class serves both themes and there is nothing to keep in
+     sync by hand. */
+  --warning-strong: var(--warning);
+  --error: #e0644e;
+  /* Riverbed brand additions (see :root note) */
+  --ember: #e68a45;
+  --ember-strong: #b4601c;
+  --ember-foreground: #ffffff;
+  /* Lightened for AA text contrast on the dark background (#0c1417); the dark
+     --ember-strong fill stays #b4601c for white-foreground buttons. */
+  --ember-text: #ec9b5e;
+  --byline: #a9bcc4;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-warning-strong: var(--warning-strong);
+  --color-error: var(--error);
+  --color-ember: var(--ember);
+  --color-ember-strong: var(--ember-strong);
+  --color-ember-text: var(--ember-text);
+  --color-ember-foreground: var(--ember-foreground);
+  --color-byline: var(--byline);
+}
+
+@layer base {
+  [data-frontend] * {
+    @apply border-border outline-ring/50;
+  }
+  [data-frontend] {
+    @apply bg-background text-foreground min-h-[100vh] flex flex-col;
+  }
+}
+
+[data-frontend] {
+  opacity: 0;
+}
+
+html[data-theme='dark'] [data-frontend],
+html[data-theme='light'] [data-frontend] {
+  opacity: initial;
+}
+
+/* ── Phase 3 marketing geometry + motion (docs/design/brief.md) ──────────────
+   Water over the bed: layered waves (the river) and the river-to-ember current
+   are the brand's expressive moments. Everything here is reduced-motion-safe:
+   motion only runs under `prefers-reduced-motion: no-preference`; the static
+   look (waves present, current a plain gradient, content visible) is the base. */
+
+/* Ambient wave field: the logo's three waves, tiled and tinted with the river
+   token (so it re-tints in dark) via a mask, kept faint. Sits behind the hero. */
+.rb-wave-field {
+  color: var(--primary);
+  background-color: currentColor;
+  -webkit-mask: url('/brand/waves.svg') repeat;
+  mask: url('/brand/waves.svg') repeat;
+  -webkit-mask-size: 160px 165px;
+  mask-size: 160px 165px;
+  opacity: 0.055;
+}
+
+/* The river-to-ember current: a flowing gradient line, the connective signature. */
+.rb-current {
+  background-image: linear-gradient(
+    90deg,
+    var(--primary) 0%,
+    var(--primary) 35%,
+    var(--ember) 55%,
+    var(--primary) 75%,
+    var(--primary) 100%
+  );
+  background-size: 200% 100%;
+  background-position: 0% 50%;
+}
+
+/* Scroll-reveal: sections rise and fade in as they enter. The `.is-visible`
+   class is toggled by an IntersectionObserver in the component. */
+.rb-reveal {
+  opacity: 1;
+}
+
+/* v3 Phase 3 [reader-v3 AC 19]: article-sheet loading skeleton. Base is a static
+   gradient bar so reduced-motion users still get a placeholder; the shimmer
+   animation is added only under prefers-reduced-motion: no-preference below. */
+.rb-skel {
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--muted) 0%, var(--accent) 50%, var(--muted) 100%);
+  background-size: 200% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes rb-shimmer {
+    to {
+      background-position: -200% 0;
+    }
+  }
+  .rb-skel {
+    animation: rb-shimmer 1.3s ease-in-out infinite;
+  }
+  @keyframes rb-drift {
+    from {
+      -webkit-mask-position: 0 0;
+      mask-position: 0 0;
+    }
+    to {
+      -webkit-mask-position: 160px 0;
+      mask-position: 160px 0;
+    }
+  }
+  @keyframes rb-flow {
+    from {
+      background-position: 200% 50%;
+    }
+    to {
+      background-position: 0% 50%;
+    }
+  }
+  .rb-wave-field {
+    animation: rb-drift 40s linear infinite;
+  }
+  .rb-current {
+    animation: rb-flow 9s linear infinite;
+  }
+  .rb-reveal {
+    opacity: 0;
+    transform: translateY(16px);
+    transition:
+      opacity 0.7s ease,
+      transform 0.7s ease;
+  }
+  .rb-reveal.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Waitlist success confetti (v1.5 backlog): a one-shot burst on the join moment.
+   Base is invisible + inert; the burst animation and per-piece trajectories are
+   added only under prefers-reduced-motion: no-preference below (and the form
+   additionally mounts no particles for reduced-motion visitors, so this is doubly
+   safe). River + ember palette, clipped to the CTA card's own overflow-hidden. */
+/* No overflow clip of its own: it anchors to the CTA card's content block but the
+   card itself is overflow-hidden, so pieces spread to the card edges (the fuller
+   burst) and are clipped only there. */
+.rb-confetti {
+  position: absolute;
+  inset: 0;
+}
+.rb-confetti-piece {
+  position: absolute;
+  top: 52%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  opacity: 0;
+  background: var(--primary);
+}
+/* Every other piece is a taller ember shard, for a two-tone, two-shape burst. */
+.rb-confetti-piece:nth-child(even) {
+  width: 7px;
+  height: 14px;
+  background: var(--ember);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes rb-confetti-burst {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, -50%) rotate(0deg) scale(0.3);
+    }
+    10% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translate(calc(-50% + var(--rb-tx, 0px)), calc(-50% + var(--rb-ty, 0px)))
+        rotate(var(--rb-rot, 180deg)) scale(1);
+    }
+  }
+  .rb-confetti-piece {
+    animation: rb-confetti-burst 1.2s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+    will-change: transform, opacity;
+  }
+  /* Fixed, hand-tuned trajectories (no inline styles: the fan is expressed
+     entirely here). tx/ty are the endpoint offset from the burst origin, rot the
+     spin, delay the stagger. Roughly a fountain: up-and-out, then clipped. */
+  .rb-confetti-piece:nth-child(1) { --rb-tx: -210px; --rb-ty: -120px; --rb-rot: 300deg; animation-delay: 0ms; }
+  .rb-confetti-piece:nth-child(2) { --rb-tx: -150px; --rb-ty: -170px; --rb-rot: -220deg; animation-delay: 20ms; }
+  .rb-confetti-piece:nth-child(3) { --rb-tx: -90px; --rb-ty: -140px; --rb-rot: 180deg; animation-delay: 40ms; }
+  .rb-confetti-piece:nth-child(4) { --rb-tx: -40px; --rb-ty: -185px; --rb-rot: 260deg; animation-delay: 10ms; }
+  .rb-confetti-piece:nth-child(5) { --rb-tx: 30px; --rb-ty: -175px; --rb-rot: -300deg; animation-delay: 30ms; }
+  .rb-confetti-piece:nth-child(6) { --rb-tx: 90px; --rb-ty: -150px; --rb-rot: 200deg; animation-delay: 0ms; }
+  .rb-confetti-piece:nth-child(7) { --rb-tx: 150px; --rb-ty: -165px; --rb-rot: -160deg; animation-delay: 50ms; }
+  .rb-confetti-piece:nth-child(8) { --rb-tx: 210px; --rb-ty: -110px; --rb-rot: 340deg; animation-delay: 20ms; }
+  .rb-confetti-piece:nth-child(9) { --rb-tx: -230px; --rb-ty: -40px; --rb-rot: -260deg; animation-delay: 60ms; }
+  .rb-confetti-piece:nth-child(10) { --rb-tx: -170px; --rb-ty: 30px; --rb-rot: 220deg; animation-delay: 40ms; }
+  .rb-confetti-piece:nth-child(11) { --rb-tx: -110px; --rb-ty: 75px; --rb-rot: -180deg; animation-delay: 80ms; }
+  .rb-confetti-piece:nth-child(12) { --rb-tx: 110px; --rb-ty: 60px; --rb-rot: 300deg; animation-delay: 70ms; }
+  .rb-confetti-piece:nth-child(13) { --rb-tx: 170px; --rb-ty: 20px; --rb-rot: -240deg; animation-delay: 50ms; }
+  .rb-confetti-piece:nth-child(14) { --rb-tx: 230px; --rb-ty: -30px; --rb-rot: 160deg; animation-delay: 30ms; }
+  .rb-confetti-piece:nth-child(15) { --rb-tx: -70px; --rb-ty: 95px; --rb-rot: 280deg; animation-delay: 100ms; }
+  .rb-confetti-piece:nth-child(16) { --rb-tx: 0px; --rb-ty: 105px; --rb-rot: -200deg; animation-delay: 90ms; }
+  .rb-confetti-piece:nth-child(17) { --rb-tx: 70px; --rb-ty: 85px; --rb-rot: 240deg; animation-delay: 110ms; }
+  .rb-confetti-piece:nth-child(18) { --rb-tx: -190px; --rb-ty: -80px; --rb-rot: 200deg; animation-delay: 15ms; }
+  .rb-confetti-piece:nth-child(19) { --rb-tx: 190px; --rb-ty: -70px; --rb-rot: -280deg; animation-delay: 25ms; }
+  .rb-confetti-piece:nth-child(20) { --rb-tx: 20px; --rb-ty: -100px; --rb-rot: 320deg; animation-delay: 5ms; }
+}
