@@ -55,5 +55,6 @@ export default defineConfig({
     // One guarded fix-up for jsdom's localStorage; see the file's own note. It
     // is a no-op in the node environment, which is every file but one.
     setupFiles: ['./vitest.setup.ts'],
+    maxWorkers: 2,
   },
 })
