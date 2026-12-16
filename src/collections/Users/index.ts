@@ -6,7 +6,16 @@ import { adminOrSelf, isAdminUser } from '../../access/roles'
 // admin may hand out roles; a non-admin's submitted role is always overridden.
 const assignRoleOnCreate: CollectionBeforeChangeHook = async ({ data, operation, req }) => {
   if (operation !== 'create') return data
-  const { totalDocs } = await req.payload.count({ collection: 'users' })
+  // `count` enforces read access unless told not to. `users` read is
+  // admin-or-self, and first-register (and a Better Auth signup) has no user
+  // yet, so a scoped count throws Forbidden and the create never commits.
+  // The decision here is "is this the first user", which only the real row
+  // count can answer. `req` keeps the count inside the create's transaction.
+  const { totalDocs } = await req.payload.count({
+    collection: 'users',
+    overrideAccess: true,
+    req,
+  })
   if (totalDocs === 0) {
     data.role = 'admin'
   } else if (!isAdminUser(req)) {
