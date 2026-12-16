@@ -44,40 +44,7 @@ export const Media: CollectionConfig = {
     // rather than `import.meta.url`, which moves into `dist/` once the config is bundled and would
     // otherwise resolve to a non-existent `dist/server/public/media`.
     staticDir: path.resolve(process.cwd(), 'public/media'),
+    // `thumbnail` is a variant name declared on `sharpTransformer` in payload.config.ts.
     adminThumbnail: 'thumbnail',
-    focalPoint: true,
-    imageSizes: [
-      {
-        name: 'thumbnail',
-        width: 300,
-      },
-      {
-        name: 'square',
-        width: 500,
-        height: 500,
-      },
-      {
-        name: 'small',
-        width: 600,
-      },
-      {
-        name: 'medium',
-        width: 900,
-      },
-      {
-        name: 'large',
-        width: 1400,
-      },
-      {
-        name: 'xlarge',
-        width: 1920,
-      },
-      {
-        name: 'og',
-        width: 1200,
-        height: 630,
-        crop: 'center',
-      },
-    ],
   },
 }

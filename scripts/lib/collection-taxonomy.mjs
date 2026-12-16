@@ -197,6 +197,12 @@ export const COLLECTIONS = Object.freeze({
     reason: 'kept-on-purpose',
     note: 'The record of which migrations have run. Deleting a row here re-runs a migration against data that already has it applied.',
   },
+  'payload-llm-instructions': {
+    slug: 'payload-llm-instructions',
+    versions: false,
+    reason: 'kept-on-purpose',
+    note: 'Payload 4.0.0-beta.15 adds this collection for per-entity LLM instructions. Create is reserved for Payload\'s own sync, and delete is refused, so a cleanup cannot reclaim the rows. An admin can still write additional instructions here, and those are operator content.',
+  },
 
   // --- seeded content, re-seeded rather than deleted -------------------------
   posts: {

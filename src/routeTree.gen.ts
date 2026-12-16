@@ -9,73 +9,51 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './app/__root'
-import { Route as SitemapDotxmlRouteImport } from './app/sitemap[.]xml'
-import { Route as AuthMetaRouteImport } from './app/auth-meta'
-import { Route as AppWaitlistRouteImport } from './app/app-waitlist'
-import { Route as AppTokensRouteImport } from './app/app-tokens'
-import { Route as AppSaveRouteImport } from './app/app-save'
-import { Route as AppOutboxRouteImport } from './app/app-outbox'
-import { Route as AppFaviconsRouteImport } from './app/app-favicons'
-import { Route as PayloadRouteImport } from './app/_payload'
 import { Route as FrontendRouteImport } from './app/_frontend'
+import { Route as PayloadRouteImport } from './app/_payload'
+import { Route as AppFaviconsRouteImport } from './app/app-favicons'
+import { Route as AppOutboxRouteImport } from './app/app-outbox'
+import { Route as AppSaveRouteImport } from './app/app-save'
+import { Route as AppTokensRouteImport } from './app/app-tokens'
+import { Route as AppWaitlistRouteImport } from './app/app-waitlist'
+import { Route as AuthMetaRouteImport } from './app/auth-meta'
+import { Route as SitemapDotxmlRouteImport } from './app/sitemap[.]xml'
 import { Route as FrontendIndexRouteImport } from './app/_frontend/index'
-import { Route as BlogRssDotxmlRouteImport } from './app/blog.rss[.]xml'
-import { Route as AuthSplatRouteImport } from './app/auth.$'
-import { Route as AppReaderUnreadRouteImport } from './app/app-reader.unread'
-import { Route as AppReaderRecentlyReadRouteImport } from './app/app-reader.recently-read'
-import { Route as AppReaderProbeRouteImport } from './app/app-reader.probe'
-import { Route as AppReaderOutboxRouteImport } from './app/app-reader.outbox'
-import { Route as AppItemsMarkAllRouteImport } from './app/app-items.mark-all'
-import { Route as AppItemsMarkRouteImport } from './app/app-items.mark'
-import { Route as AppFeedsKickRefreshRouteImport } from './app/app-feeds.kick-refresh'
-import { Route as AppFeedsImportOpmlRouteImport } from './app/app-feeds.import-opml'
-import { Route as AppFeedsExportOpmlRouteImport } from './app/app-feeds.export-opml'
-import { Route as AppFeedsAddRouteImport } from './app/app-feeds.add'
-import { Route as FrontendReaderRouteImport } from './app/_frontend/reader'
-import { Route as FrontendLoginRouteImport } from './app/_frontend/login'
-import { Route as FrontendFeedsRouteImport } from './app/_frontend/feeds'
-import { Route as FrontendFeaturesRouteImport } from './app/_frontend/features'
-import { Route as FrontendDemoRouteImport } from './app/_frontend/demo'
-import { Route as FrontendAccountRouteImport } from './app/_frontend/account'
 import { Route as FrontendSlugRouteImport } from './app/_frontend/$slug'
-import { Route as PayloadAdminIndexRouteImport } from './app/_payload/admin.index'
+import { Route as FrontendAccountRouteImport } from './app/_frontend/account'
+import { Route as FrontendDemoRouteImport } from './app/_frontend/demo'
+import { Route as FrontendFeaturesRouteImport } from './app/_frontend/features'
+import { Route as FrontendFeedsRouteImport } from './app/_frontend/feeds'
+import { Route as FrontendLoginRouteImport } from './app/_frontend/login'
+import { Route as FrontendReaderRouteImport } from './app/_frontend/reader'
+import { Route as AppFeedsAddRouteImport } from './app/app-feeds.add'
+import { Route as AppFeedsExportOpmlRouteImport } from './app/app-feeds.export-opml'
+import { Route as AppFeedsImportOpmlRouteImport } from './app/app-feeds.import-opml'
+import { Route as AppFeedsKickRefreshRouteImport } from './app/app-feeds.kick-refresh'
+import { Route as AppItemsMarkRouteImport } from './app/app-items.mark'
+import { Route as AppItemsMarkAllRouteImport } from './app/app-items.mark-all'
+import { Route as AppReaderOutboxRouteImport } from './app/app-reader.outbox'
+import { Route as AppReaderProbeRouteImport } from './app/app-reader.probe'
+import { Route as AppReaderRecentlyReadRouteImport } from './app/app-reader.recently-read'
+import { Route as AppReaderUnreadRouteImport } from './app/app-reader.unread'
+import { Route as AuthSplatRouteImport } from './app/auth.$'
+import { Route as BlogRssDotxmlRouteImport } from './app/blog.rss[.]xml'
 import { Route as FrontendBlogIndexRouteImport } from './app/_frontend/blog.index'
-import { Route as AppOutboxIdErrorRouteImport } from './app/app-outbox.$id.error'
-import { Route as AppOutboxIdAckRouteImport } from './app/app-outbox.$id.ack'
-import { Route as AppItemsIdOpenRouteImport } from './app/app-items.$id.open'
-import { Route as AppFeedsIdRefreshRouteImport } from './app/app-feeds.$id.refresh'
-import { Route as PayloadApiSplatRouteImport } from './app/_payload/api.$'
-import { Route as PayloadAdminSplatRouteImport } from './app/_payload/admin.$'
 import { Route as FrontendBlogSlugRouteImport } from './app/_frontend/blog.$slug'
+import { Route as PayloadAdminIndexRouteImport } from './app/_payload/admin.index'
+import { Route as PayloadAdminSplatRouteImport } from './app/_payload/admin.$'
+import { Route as PayloadApiSplatRouteImport } from './app/_payload/api.$'
+import { Route as AppFeedsIdRefreshRouteImport } from './app/app-feeds.$id.refresh'
+import { Route as AppItemsIdOpenRouteImport } from './app/app-items.$id.open'
+import { Route as AppOutboxIdAckRouteImport } from './app/app-outbox.$id.ack'
+import { Route as AppOutboxIdErrorRouteImport } from './app/app-outbox.$id.error'
 
-const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
-  id: '/sitemap.xml',
-  path: '/sitemap.xml',
+const FrontendRoute = FrontendRouteImport.update({
+  id: '/_frontend',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AuthMetaRoute = AuthMetaRouteImport.update({
-  id: '/auth-meta',
-  path: '/auth-meta',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppWaitlistRoute = AppWaitlistRouteImport.update({
-  id: '/app-waitlist',
-  path: '/app-waitlist',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppTokensRoute = AppTokensRouteImport.update({
-  id: '/app-tokens',
-  path: '/app-tokens',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppSaveRoute = AppSaveRouteImport.update({
-  id: '/app-save',
-  path: '/app-save',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppOutboxRoute = AppOutboxRouteImport.update({
-  id: '/app-outbox',
-  path: '/app-outbox',
+const PayloadRoute = PayloadRouteImport.update({
+  id: '/_payload',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppFaviconsRoute = AppFaviconsRouteImport.update({
@@ -83,12 +61,34 @@ const AppFaviconsRoute = AppFaviconsRouteImport.update({
   path: '/app-favicons',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PayloadRoute = PayloadRouteImport.update({
-  id: '/_payload',
+const AppOutboxRoute = AppOutboxRouteImport.update({
+  id: '/app-outbox',
+  path: '/app-outbox',
   getParentRoute: () => rootRouteImport,
 } as any)
-const FrontendRoute = FrontendRouteImport.update({
-  id: '/_frontend',
+const AppSaveRoute = AppSaveRouteImport.update({
+  id: '/app-save',
+  path: '/app-save',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppTokensRoute = AppTokensRouteImport.update({
+  id: '/app-tokens',
+  path: '/app-tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppWaitlistRoute = AppWaitlistRouteImport.update({
+  id: '/app-waitlist',
+  path: '/app-waitlist',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthMetaRoute = AuthMetaRouteImport.update({
+  id: '/auth-meta',
+  path: '/auth-meta',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FrontendIndexRoute = FrontendIndexRouteImport.update({
@@ -96,89 +96,9 @@ const FrontendIndexRoute = FrontendIndexRouteImport.update({
   path: '/',
   getParentRoute: () => FrontendRoute,
 } as any)
-const BlogRssDotxmlRoute = BlogRssDotxmlRouteImport.update({
-  id: '/blog/rss.xml',
-  path: '/blog/rss.xml',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthSplatRoute = AuthSplatRouteImport.update({
-  id: '/auth/$',
-  path: '/auth/$',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppReaderUnreadRoute = AppReaderUnreadRouteImport.update({
-  id: '/app-reader/unread',
-  path: '/app-reader/unread',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppReaderRecentlyReadRoute = AppReaderRecentlyReadRouteImport.update({
-  id: '/app-reader/recently-read',
-  path: '/app-reader/recently-read',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppReaderProbeRoute = AppReaderProbeRouteImport.update({
-  id: '/app-reader/probe',
-  path: '/app-reader/probe',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppReaderOutboxRoute = AppReaderOutboxRouteImport.update({
-  id: '/app-reader/outbox',
-  path: '/app-reader/outbox',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppItemsMarkAllRoute = AppItemsMarkAllRouteImport.update({
-  id: '/app-items/mark-all',
-  path: '/app-items/mark-all',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppItemsMarkRoute = AppItemsMarkRouteImport.update({
-  id: '/app-items/mark',
-  path: '/app-items/mark',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppFeedsKickRefreshRoute = AppFeedsKickRefreshRouteImport.update({
-  id: '/app-feeds/kick-refresh',
-  path: '/app-feeds/kick-refresh',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppFeedsImportOpmlRoute = AppFeedsImportOpmlRouteImport.update({
-  id: '/app-feeds/import-opml',
-  path: '/app-feeds/import-opml',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppFeedsExportOpmlRoute = AppFeedsExportOpmlRouteImport.update({
-  id: '/app-feeds/export-opml',
-  path: '/app-feeds/export-opml',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppFeedsAddRoute = AppFeedsAddRouteImport.update({
-  id: '/app-feeds/add',
-  path: '/app-feeds/add',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const FrontendReaderRoute = FrontendReaderRouteImport.update({
-  id: '/reader',
-  path: '/reader',
-  getParentRoute: () => FrontendRoute,
-} as any)
-const FrontendLoginRoute = FrontendLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => FrontendRoute,
-} as any)
-const FrontendFeedsRoute = FrontendFeedsRouteImport.update({
-  id: '/feeds',
-  path: '/feeds',
-  getParentRoute: () => FrontendRoute,
-} as any)
-const FrontendFeaturesRoute = FrontendFeaturesRouteImport.update({
-  id: '/features',
-  path: '/features',
-  getParentRoute: () => FrontendRoute,
-} as any)
-const FrontendDemoRoute = FrontendDemoRouteImport.update({
-  id: '/demo',
-  path: '/demo',
+const FrontendSlugRoute = FrontendSlugRouteImport.update({
+  id: '/$slug',
+  path: '/$slug',
   getParentRoute: () => FrontendRoute,
 } as any)
 const FrontendAccountRoute = FrontendAccountRouteImport.update({
@@ -186,9 +106,99 @@ const FrontendAccountRoute = FrontendAccountRouteImport.update({
   path: '/account',
   getParentRoute: () => FrontendRoute,
 } as any)
-const FrontendSlugRoute = FrontendSlugRouteImport.update({
-  id: '/$slug',
-  path: '/$slug',
+const FrontendDemoRoute = FrontendDemoRouteImport.update({
+  id: '/demo',
+  path: '/demo',
+  getParentRoute: () => FrontendRoute,
+} as any)
+const FrontendFeaturesRoute = FrontendFeaturesRouteImport.update({
+  id: '/features',
+  path: '/features',
+  getParentRoute: () => FrontendRoute,
+} as any)
+const FrontendFeedsRoute = FrontendFeedsRouteImport.update({
+  id: '/feeds',
+  path: '/feeds',
+  getParentRoute: () => FrontendRoute,
+} as any)
+const FrontendLoginRoute = FrontendLoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => FrontendRoute,
+} as any)
+const FrontendReaderRoute = FrontendReaderRouteImport.update({
+  id: '/reader',
+  path: '/reader',
+  getParentRoute: () => FrontendRoute,
+} as any)
+const AppFeedsAddRoute = AppFeedsAddRouteImport.update({
+  id: '/app-feeds/add',
+  path: '/app-feeds/add',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppFeedsExportOpmlRoute = AppFeedsExportOpmlRouteImport.update({
+  id: '/app-feeds/export-opml',
+  path: '/app-feeds/export-opml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppFeedsImportOpmlRoute = AppFeedsImportOpmlRouteImport.update({
+  id: '/app-feeds/import-opml',
+  path: '/app-feeds/import-opml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppFeedsKickRefreshRoute = AppFeedsKickRefreshRouteImport.update({
+  id: '/app-feeds/kick-refresh',
+  path: '/app-feeds/kick-refresh',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppItemsMarkRoute = AppItemsMarkRouteImport.update({
+  id: '/app-items/mark',
+  path: '/app-items/mark',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppItemsMarkAllRoute = AppItemsMarkAllRouteImport.update({
+  id: '/app-items/mark-all',
+  path: '/app-items/mark-all',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppReaderOutboxRoute = AppReaderOutboxRouteImport.update({
+  id: '/app-reader/outbox',
+  path: '/app-reader/outbox',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppReaderProbeRoute = AppReaderProbeRouteImport.update({
+  id: '/app-reader/probe',
+  path: '/app-reader/probe',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppReaderRecentlyReadRoute = AppReaderRecentlyReadRouteImport.update({
+  id: '/app-reader/recently-read',
+  path: '/app-reader/recently-read',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppReaderUnreadRoute = AppReaderUnreadRouteImport.update({
+  id: '/app-reader/unread',
+  path: '/app-reader/unread',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthSplatRoute = AuthSplatRouteImport.update({
+  id: '/auth/$',
+  path: '/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BlogRssDotxmlRoute = BlogRssDotxmlRouteImport.update({
+  id: '/blog/rss.xml',
+  path: '/blog/rss.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FrontendBlogIndexRoute = FrontendBlogIndexRouteImport.update({
+  id: '/blog/',
+  path: '/blog/',
+  getParentRoute: () => FrontendRoute,
+} as any)
+const FrontendBlogSlugRoute = FrontendBlogSlugRouteImport.update({
+  id: '/blog/$slug',
+  path: '/blog/$slug',
   getParentRoute: () => FrontendRoute,
 } as any)
 const PayloadAdminIndexRoute = PayloadAdminIndexRouteImport.update({
@@ -196,45 +206,35 @@ const PayloadAdminIndexRoute = PayloadAdminIndexRouteImport.update({
   path: '/admin/',
   getParentRoute: () => PayloadRoute,
 } as any)
-const FrontendBlogIndexRoute = FrontendBlogIndexRouteImport.update({
-  id: '/blog/',
-  path: '/blog/',
-  getParentRoute: () => FrontendRoute,
-} as any)
-const AppOutboxIdErrorRoute = AppOutboxIdErrorRouteImport.update({
-  id: '/$id/error',
-  path: '/$id/error',
-  getParentRoute: () => AppOutboxRoute,
-} as any)
-const AppOutboxIdAckRoute = AppOutboxIdAckRouteImport.update({
-  id: '/$id/ack',
-  path: '/$id/ack',
-  getParentRoute: () => AppOutboxRoute,
-} as any)
-const AppItemsIdOpenRoute = AppItemsIdOpenRouteImport.update({
-  id: '/app-items/$id/open',
-  path: '/app-items/$id/open',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppFeedsIdRefreshRoute = AppFeedsIdRefreshRouteImport.update({
-  id: '/app-feeds/$id/refresh',
-  path: '/app-feeds/$id/refresh',
-  getParentRoute: () => rootRouteImport,
+const PayloadAdminSplatRoute = PayloadAdminSplatRouteImport.update({
+  id: '/admin/$',
+  path: '/admin/$',
+  getParentRoute: () => PayloadRoute,
 } as any)
 const PayloadApiSplatRoute = PayloadApiSplatRouteImport.update({
   id: '/api/$',
   path: '/api/$',
   getParentRoute: () => PayloadRoute,
 } as any)
-const PayloadAdminSplatRoute = PayloadAdminSplatRouteImport.update({
-  id: '/admin/$',
-  path: '/admin/$',
-  getParentRoute: () => PayloadRoute,
+const AppFeedsIdRefreshRoute = AppFeedsIdRefreshRouteImport.update({
+  id: '/app-feeds/$id/refresh',
+  path: '/app-feeds/$id/refresh',
+  getParentRoute: () => rootRouteImport,
 } as any)
-const FrontendBlogSlugRoute = FrontendBlogSlugRouteImport.update({
-  id: '/blog/$slug',
-  path: '/blog/$slug',
-  getParentRoute: () => FrontendRoute,
+const AppItemsIdOpenRoute = AppItemsIdOpenRouteImport.update({
+  id: '/app-items/$id/open',
+  path: '/app-items/$id/open',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppOutboxIdAckRoute = AppOutboxIdAckRouteImport.update({
+  id: '/$id/ack',
+  path: '/$id/ack',
+  getParentRoute: () => AppOutboxRoute,
+} as any)
+const AppOutboxIdErrorRoute = AppOutboxIdErrorRouteImport.update({
+  id: '/$id/error',
+  path: '/$id/error',
+  getParentRoute: () => AppOutboxRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -501,53 +501,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/sitemap.xml': {
-      id: '/sitemap.xml'
-      path: '/sitemap.xml'
-      fullPath: '/sitemap.xml'
-      preLoaderRoute: typeof SitemapDotxmlRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/auth-meta': {
-      id: '/auth-meta'
-      path: '/auth-meta'
-      fullPath: '/auth-meta'
-      preLoaderRoute: typeof AuthMetaRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-waitlist': {
-      id: '/app-waitlist'
-      path: '/app-waitlist'
-      fullPath: '/app-waitlist'
-      preLoaderRoute: typeof AppWaitlistRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-tokens': {
-      id: '/app-tokens'
-      path: '/app-tokens'
-      fullPath: '/app-tokens'
-      preLoaderRoute: typeof AppTokensRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-save': {
-      id: '/app-save'
-      path: '/app-save'
-      fullPath: '/app-save'
-      preLoaderRoute: typeof AppSaveRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-outbox': {
-      id: '/app-outbox'
-      path: '/app-outbox'
-      fullPath: '/app-outbox'
-      preLoaderRoute: typeof AppOutboxRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-favicons': {
-      id: '/app-favicons'
-      path: '/app-favicons'
-      fullPath: '/app-favicons'
-      preLoaderRoute: typeof AppFaviconsRouteImport
+    '/_frontend': {
+      id: '/_frontend'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof FrontendRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_payload': {
@@ -557,11 +515,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PayloadRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_frontend': {
-      id: '/_frontend'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof FrontendRouteImport
+    '/app-favicons': {
+      id: '/app-favicons'
+      path: '/app-favicons'
+      fullPath: '/app-favicons'
+      preLoaderRoute: typeof AppFaviconsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-outbox': {
+      id: '/app-outbox'
+      path: '/app-outbox'
+      fullPath: '/app-outbox'
+      preLoaderRoute: typeof AppOutboxRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-save': {
+      id: '/app-save'
+      path: '/app-save'
+      fullPath: '/app-save'
+      preLoaderRoute: typeof AppSaveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-tokens': {
+      id: '/app-tokens'
+      path: '/app-tokens'
+      fullPath: '/app-tokens'
+      preLoaderRoute: typeof AppTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-waitlist': {
+      id: '/app-waitlist'
+      path: '/app-waitlist'
+      fullPath: '/app-waitlist'
+      preLoaderRoute: typeof AppWaitlistRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth-meta': {
+      id: '/auth-meta'
+      path: '/auth-meta'
+      fullPath: '/auth-meta'
+      preLoaderRoute: typeof AuthMetaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_frontend/': {
@@ -571,123 +571,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FrontendIndexRouteImport
       parentRoute: typeof FrontendRoute
     }
-    '/blog/rss.xml': {
-      id: '/blog/rss.xml'
-      path: '/blog/rss.xml'
-      fullPath: '/blog/rss.xml'
-      preLoaderRoute: typeof BlogRssDotxmlRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/auth/$': {
-      id: '/auth/$'
-      path: '/auth/$'
-      fullPath: '/auth/$'
-      preLoaderRoute: typeof AuthSplatRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-reader/unread': {
-      id: '/app-reader/unread'
-      path: '/app-reader/unread'
-      fullPath: '/app-reader/unread'
-      preLoaderRoute: typeof AppReaderUnreadRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-reader/recently-read': {
-      id: '/app-reader/recently-read'
-      path: '/app-reader/recently-read'
-      fullPath: '/app-reader/recently-read'
-      preLoaderRoute: typeof AppReaderRecentlyReadRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-reader/probe': {
-      id: '/app-reader/probe'
-      path: '/app-reader/probe'
-      fullPath: '/app-reader/probe'
-      preLoaderRoute: typeof AppReaderProbeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-reader/outbox': {
-      id: '/app-reader/outbox'
-      path: '/app-reader/outbox'
-      fullPath: '/app-reader/outbox'
-      preLoaderRoute: typeof AppReaderOutboxRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-items/mark-all': {
-      id: '/app-items/mark-all'
-      path: '/app-items/mark-all'
-      fullPath: '/app-items/mark-all'
-      preLoaderRoute: typeof AppItemsMarkAllRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-items/mark': {
-      id: '/app-items/mark'
-      path: '/app-items/mark'
-      fullPath: '/app-items/mark'
-      preLoaderRoute: typeof AppItemsMarkRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-feeds/kick-refresh': {
-      id: '/app-feeds/kick-refresh'
-      path: '/app-feeds/kick-refresh'
-      fullPath: '/app-feeds/kick-refresh'
-      preLoaderRoute: typeof AppFeedsKickRefreshRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-feeds/import-opml': {
-      id: '/app-feeds/import-opml'
-      path: '/app-feeds/import-opml'
-      fullPath: '/app-feeds/import-opml'
-      preLoaderRoute: typeof AppFeedsImportOpmlRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-feeds/export-opml': {
-      id: '/app-feeds/export-opml'
-      path: '/app-feeds/export-opml'
-      fullPath: '/app-feeds/export-opml'
-      preLoaderRoute: typeof AppFeedsExportOpmlRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-feeds/add': {
-      id: '/app-feeds/add'
-      path: '/app-feeds/add'
-      fullPath: '/app-feeds/add'
-      preLoaderRoute: typeof AppFeedsAddRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_frontend/reader': {
-      id: '/_frontend/reader'
-      path: '/reader'
-      fullPath: '/reader'
-      preLoaderRoute: typeof FrontendReaderRouteImport
-      parentRoute: typeof FrontendRoute
-    }
-    '/_frontend/login': {
-      id: '/_frontend/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof FrontendLoginRouteImport
-      parentRoute: typeof FrontendRoute
-    }
-    '/_frontend/feeds': {
-      id: '/_frontend/feeds'
-      path: '/feeds'
-      fullPath: '/feeds'
-      preLoaderRoute: typeof FrontendFeedsRouteImport
-      parentRoute: typeof FrontendRoute
-    }
-    '/_frontend/features': {
-      id: '/_frontend/features'
-      path: '/features'
-      fullPath: '/features'
-      preLoaderRoute: typeof FrontendFeaturesRouteImport
-      parentRoute: typeof FrontendRoute
-    }
-    '/_frontend/demo': {
-      id: '/_frontend/demo'
-      path: '/demo'
-      fullPath: '/demo'
-      preLoaderRoute: typeof FrontendDemoRouteImport
+    '/_frontend/$slug': {
+      id: '/_frontend/$slug'
+      path: '/$slug'
+      fullPath: '/$slug'
+      preLoaderRoute: typeof FrontendSlugRouteImport
       parentRoute: typeof FrontendRoute
     }
     '/_frontend/account': {
@@ -697,11 +585,137 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FrontendAccountRouteImport
       parentRoute: typeof FrontendRoute
     }
-    '/_frontend/$slug': {
-      id: '/_frontend/$slug'
-      path: '/$slug'
-      fullPath: '/$slug'
-      preLoaderRoute: typeof FrontendSlugRouteImport
+    '/_frontend/demo': {
+      id: '/_frontend/demo'
+      path: '/demo'
+      fullPath: '/demo'
+      preLoaderRoute: typeof FrontendDemoRouteImport
+      parentRoute: typeof FrontendRoute
+    }
+    '/_frontend/features': {
+      id: '/_frontend/features'
+      path: '/features'
+      fullPath: '/features'
+      preLoaderRoute: typeof FrontendFeaturesRouteImport
+      parentRoute: typeof FrontendRoute
+    }
+    '/_frontend/feeds': {
+      id: '/_frontend/feeds'
+      path: '/feeds'
+      fullPath: '/feeds'
+      preLoaderRoute: typeof FrontendFeedsRouteImport
+      parentRoute: typeof FrontendRoute
+    }
+    '/_frontend/login': {
+      id: '/_frontend/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof FrontendLoginRouteImport
+      parentRoute: typeof FrontendRoute
+    }
+    '/_frontend/reader': {
+      id: '/_frontend/reader'
+      path: '/reader'
+      fullPath: '/reader'
+      preLoaderRoute: typeof FrontendReaderRouteImport
+      parentRoute: typeof FrontendRoute
+    }
+    '/app-feeds/add': {
+      id: '/app-feeds/add'
+      path: '/app-feeds/add'
+      fullPath: '/app-feeds/add'
+      preLoaderRoute: typeof AppFeedsAddRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-feeds/export-opml': {
+      id: '/app-feeds/export-opml'
+      path: '/app-feeds/export-opml'
+      fullPath: '/app-feeds/export-opml'
+      preLoaderRoute: typeof AppFeedsExportOpmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-feeds/import-opml': {
+      id: '/app-feeds/import-opml'
+      path: '/app-feeds/import-opml'
+      fullPath: '/app-feeds/import-opml'
+      preLoaderRoute: typeof AppFeedsImportOpmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-feeds/kick-refresh': {
+      id: '/app-feeds/kick-refresh'
+      path: '/app-feeds/kick-refresh'
+      fullPath: '/app-feeds/kick-refresh'
+      preLoaderRoute: typeof AppFeedsKickRefreshRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-items/mark': {
+      id: '/app-items/mark'
+      path: '/app-items/mark'
+      fullPath: '/app-items/mark'
+      preLoaderRoute: typeof AppItemsMarkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-items/mark-all': {
+      id: '/app-items/mark-all'
+      path: '/app-items/mark-all'
+      fullPath: '/app-items/mark-all'
+      preLoaderRoute: typeof AppItemsMarkAllRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-reader/outbox': {
+      id: '/app-reader/outbox'
+      path: '/app-reader/outbox'
+      fullPath: '/app-reader/outbox'
+      preLoaderRoute: typeof AppReaderOutboxRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-reader/probe': {
+      id: '/app-reader/probe'
+      path: '/app-reader/probe'
+      fullPath: '/app-reader/probe'
+      preLoaderRoute: typeof AppReaderProbeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-reader/recently-read': {
+      id: '/app-reader/recently-read'
+      path: '/app-reader/recently-read'
+      fullPath: '/app-reader/recently-read'
+      preLoaderRoute: typeof AppReaderRecentlyReadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-reader/unread': {
+      id: '/app-reader/unread'
+      path: '/app-reader/unread'
+      fullPath: '/app-reader/unread'
+      preLoaderRoute: typeof AppReaderUnreadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/$': {
+      id: '/auth/$'
+      path: '/auth/$'
+      fullPath: '/auth/$'
+      preLoaderRoute: typeof AuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/blog/rss.xml': {
+      id: '/blog/rss.xml'
+      path: '/blog/rss.xml'
+      fullPath: '/blog/rss.xml'
+      preLoaderRoute: typeof BlogRssDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_frontend/blog/': {
+      id: '/_frontend/blog/'
+      path: '/blog'
+      fullPath: '/blog/'
+      preLoaderRoute: typeof FrontendBlogIndexRouteImport
+      parentRoute: typeof FrontendRoute
+    }
+    '/_frontend/blog/$slug': {
+      id: '/_frontend/blog/$slug'
+      path: '/blog/$slug'
+      fullPath: '/blog/$slug'
+      preLoaderRoute: typeof FrontendBlogSlugRouteImport
       parentRoute: typeof FrontendRoute
     }
     '/_payload/admin/': {
@@ -711,40 +725,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PayloadAdminIndexRouteImport
       parentRoute: typeof PayloadRoute
     }
-    '/_frontend/blog/': {
-      id: '/_frontend/blog/'
-      path: '/blog'
-      fullPath: '/blog/'
-      preLoaderRoute: typeof FrontendBlogIndexRouteImport
-      parentRoute: typeof FrontendRoute
-    }
-    '/app-outbox/$id/error': {
-      id: '/app-outbox/$id/error'
-      path: '/$id/error'
-      fullPath: '/app-outbox/$id/error'
-      preLoaderRoute: typeof AppOutboxIdErrorRouteImport
-      parentRoute: typeof AppOutboxRoute
-    }
-    '/app-outbox/$id/ack': {
-      id: '/app-outbox/$id/ack'
-      path: '/$id/ack'
-      fullPath: '/app-outbox/$id/ack'
-      preLoaderRoute: typeof AppOutboxIdAckRouteImport
-      parentRoute: typeof AppOutboxRoute
-    }
-    '/app-items/$id/open': {
-      id: '/app-items/$id/open'
-      path: '/app-items/$id/open'
-      fullPath: '/app-items/$id/open'
-      preLoaderRoute: typeof AppItemsIdOpenRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app-feeds/$id/refresh': {
-      id: '/app-feeds/$id/refresh'
-      path: '/app-feeds/$id/refresh'
-      fullPath: '/app-feeds/$id/refresh'
-      preLoaderRoute: typeof AppFeedsIdRefreshRouteImport
-      parentRoute: typeof rootRouteImport
+    '/_payload/admin/$': {
+      id: '/_payload/admin/$'
+      path: '/admin/$'
+      fullPath: '/admin/$'
+      preLoaderRoute: typeof PayloadAdminSplatRouteImport
+      parentRoute: typeof PayloadRoute
     }
     '/_payload/api/$': {
       id: '/_payload/api/$'
@@ -753,19 +739,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PayloadApiSplatRouteImport
       parentRoute: typeof PayloadRoute
     }
-    '/_payload/admin/$': {
-      id: '/_payload/admin/$'
-      path: '/admin/$'
-      fullPath: '/admin/$'
-      preLoaderRoute: typeof PayloadAdminSplatRouteImport
-      parentRoute: typeof PayloadRoute
+    '/app-feeds/$id/refresh': {
+      id: '/app-feeds/$id/refresh'
+      path: '/app-feeds/$id/refresh'
+      fullPath: '/app-feeds/$id/refresh'
+      preLoaderRoute: typeof AppFeedsIdRefreshRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_frontend/blog/$slug': {
-      id: '/_frontend/blog/$slug'
-      path: '/blog/$slug'
-      fullPath: '/blog/$slug'
-      preLoaderRoute: typeof FrontendBlogSlugRouteImport
-      parentRoute: typeof FrontendRoute
+    '/app-items/$id/open': {
+      id: '/app-items/$id/open'
+      path: '/app-items/$id/open'
+      fullPath: '/app-items/$id/open'
+      preLoaderRoute: typeof AppItemsIdOpenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-outbox/$id/ack': {
+      id: '/app-outbox/$id/ack'
+      path: '/$id/ack'
+      fullPath: '/app-outbox/$id/ack'
+      preLoaderRoute: typeof AppOutboxIdAckRouteImport
+      parentRoute: typeof AppOutboxRoute
+    }
+    '/app-outbox/$id/error': {
+      id: '/app-outbox/$id/error'
+      path: '/$id/error'
+      fullPath: '/app-outbox/$id/error'
+      preLoaderRoute: typeof AppOutboxIdErrorRouteImport
+      parentRoute: typeof AppOutboxRoute
     }
   }
 }

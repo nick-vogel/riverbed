@@ -221,7 +221,7 @@ export const scopeRefreshHandler = async ({ input, job, req }: TaskArgs<'scopeRe
 export const addFeedHandler = async ({ input, job, req }: TaskArgs<'addFeed'>) => {
   const { addFeedForUser } = await import('./feedActions')
   const { coercePostLimit } = await import('./feedSeedLimit')
-  const { createLocalReq } = await import('payload')
+  const { createPayloadRequest } = await import('payload')
 
   const payload = req.payload
   const addId = input.addId
@@ -279,7 +279,7 @@ export const addFeedHandler = async ({ input, job, req }: TaskArgs<'addFeed'>) =
   try {
     const userId = typeof doc.user === 'object' && doc.user ? doc.user.id : doc.user
     const user = (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true })) as User
-    const localReq = await createLocalReq({ user: user as never }, payload)
+    const localReq = await createPayloadRequest({ payload, user })
 
     // `postLimit` is coerced rather than trusted: `defaultValue` applies at row
     // creation only, so a doc written before that field existed carries none.

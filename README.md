@@ -19,7 +19,7 @@ whole application, and you can run your own copy under the license below.
 
 ## Stack
 
-- [Payload](https://payloadcms.com) 4 (a canary build) on [TanStack Start](https://tanstack.com/start)
+- [Payload](https://payloadcms.com) 4.0.0-beta.15 on [TanStack Start](https://tanstack.com/start)
   and Vite. Payload 4 on TanStack Start is experimental upstream, so expect rough edges.
 - MongoDB for storage.
 - [Better Auth](https://www.better-auth.com) for sign-in. Readers sign in with an email magic link,
@@ -29,7 +29,7 @@ whole application, and you can run your own copy under the license below.
 
 ## Run it locally
 
-You need Node.js 24.22.1 or later, pnpm 9 or 10, and Docker.
+You need Node.js 24.22.3 or later on the 24 release line, or Node.js 26.13.1 or later, plus pnpm 9 or 10, and Docker.
 
 1. Install the dependencies:
 

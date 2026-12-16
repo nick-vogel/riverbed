@@ -9,7 +9,7 @@ import { isAdmin } from '../access/roles'
 // first-party upload, so every feed on the same domain shares a single icon and
 // nothing is fetched or stored twice (AC 24). Writes are system/admin only (the
 // resolver runs with overrideAccess); read is public so the sidebar <img> loads
-// it same-origin. Deliberately NO imageSizes: a 16-32px favicon must not be
+// it same-origin. Deliberately no Sharp variants: a 16-32px favicon must not be
 // re-encoded into derivative sizes the way Media does.
 export const Domains: CollectionConfig = {
   slug: 'domains',
