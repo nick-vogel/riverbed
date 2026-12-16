@@ -15,6 +15,12 @@ const run = (totalDocs: number, user: { role?: string } | null = null) => {
   }
 }
 
+describe('users auth', () => {
+  it('keeps JWT sessions off, so a stateless Authorization token still authenticates', () => {
+    expect(Users.auth).toMatchObject({ useSessions: false })
+  })
+})
+
 describe('assignRoleOnCreate', () => {
   it('counts every user, because an anonymous first-register cannot read the collection', async () => {
     const { count, req, result } = run(0)

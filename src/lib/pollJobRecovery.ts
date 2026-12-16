@@ -95,7 +95,7 @@ export const ensurePollJobQueued = async (payload: Payload, req?: PayloadRequest
   })
 
   if (pending.totalDocs === 0) {
-    await payload.jobs.queue({ task: 'pollFeeds', input: {}, req } as never)
+    await payload.jobs.queue({ task: 'pollFeeds', input: {}, req, overrideAccess: true } as never)
   }
 }
 

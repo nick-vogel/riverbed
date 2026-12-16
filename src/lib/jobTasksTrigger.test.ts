@@ -59,7 +59,8 @@ describe('triggerJobNow', () => {
     const id = await triggerJobNow(payload, 'pollFeeds', {} as never)
 
     expect(id).toBe('job-1')
-    expect(runByID).toHaveBeenCalledWith({ id: 'job-1' })
+    expect(queue).toHaveBeenCalledWith(expect.objectContaining({ overrideAccess: true }))
+    expect(runByID).toHaveBeenCalledWith({ id: 'job-1', overrideAccess: true })
     expect(run).not.toHaveBeenCalled()
   })
 

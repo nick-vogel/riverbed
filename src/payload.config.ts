@@ -179,8 +179,9 @@ export default buildConfig({
       // 403 was never reached, because the attacker never called it.
       //
       // Nothing legitimate regresses: every internal caller goes through the
-      // Local API (`payload.jobs.queue`, `runByID`, the runner itself), which
-      // sets `overrideAccess: true` and is unaffected by these rules. This
+      // Local API (`payload.jobs.queue`, `runByID`, the runner itself) with
+      // `overrideAccess: true`. Payload 4 defaults that flag to false, so the
+      // callers pass it themselves. This
       // only closes the REST surface.
       //
       // `read` is admin-only for the same reason — the table exposed every

@@ -45,6 +45,12 @@ export const Users: CollectionConfig = {
     // Local (password) strategy retained for the admin panel + system/test
     // bootstrap per the phase-2 stance; app users authenticate via the Better
     // Auth session strategy below, which resolves to this same users doc.
+    //
+    // Payload 4 defaults `useSessions` to true. A JWT is then accepted only when
+    // its `sid` matches a row on the user. The gates, the outbox client and the
+    // admin bootstrap all send a stateless `Authorization: JWT` token, which is
+    // the contract from when this default was off. Leave it off.
+    useSessions: false,
     strategies: [
       {
         name: 'better-auth',
