@@ -19,8 +19,11 @@ type PollOutcomeWrite = Partial<Omit<PollOutcome, 'id' | 'status' | 'createdAt' 
   status: PollOutcome['status']
 }
 
-/** Everything on the row that is a COUNT: the whole doc minus its identity and lifecycle fields. */
-type CountField = Exclude<keyof PollOutcome, 'id' | 'status' | 'jobId' | 'startedAt' | 'createdAt' | 'updatedAt'>
+/** Everything on the row that is a COUNT: the whole doc minus its identity, lifecycle, and authorship fields. */
+type CountField = Exclude<
+  keyof PollOutcome,
+  'id' | 'status' | 'jobId' | 'startedAt' | 'createdAt' | 'updatedAt' | 'createdBy' | 'updatedBy'
+>
 
 /**
  * The seven counts, as an EXHAUSTIVE registry rather than a loose array.

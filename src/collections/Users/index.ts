@@ -6,7 +6,16 @@ import { adminOrSelf, isAdminUser } from '../../access/roles'
 // admin may hand out roles; a non-admin's submitted role is always overridden.
 const assignRoleOnCreate: CollectionBeforeChangeHook = async ({ data, operation, req }) => {
   if (operation !== 'create') return data
-  const { totalDocs } = await req.payload.count({ collection: 'users' })
+  // `count` enforces read access unless told not to. `users` read is
+  // admin-or-self, and first-register (and a Better Auth signup) has no user
+  // yet, so a scoped count throws Forbidden and the create never commits.
+  // The decision here is "is this the first user", which only the real row
+  // count can answer. `req` keeps the count inside the create's transaction.
+  const { totalDocs } = await req.payload.count({
+    collection: 'users',
+    overrideAccess: true,
+    req,
+  })
   if (totalDocs === 0) {
     data.role = 'admin'
   } else if (!isAdminUser(req)) {
@@ -36,6 +45,12 @@ export const Users: CollectionConfig = {
     // Local (password) strategy retained for the admin panel + system/test
     // bootstrap per the phase-2 stance; app users authenticate via the Better
     // Auth session strategy below, which resolves to this same users doc.
+    //
+    // Payload 4 defaults `useSessions` to true. A JWT is then accepted only when
+    // its `sid` matches a row on the user. The gates, the outbox client and the
+    // admin bootstrap all send a stateless `Authorization: JWT` token, which is
+    // the contract from when this default was off. Leave it off.
+    useSessions: false,
     strategies: [
       {
         name: 'better-auth',

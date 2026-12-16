@@ -38,7 +38,7 @@ const findByID = vi.fn()
 
 vi.mock('payload', () => ({
   getPayload: vi.fn(async () => ({ auth, find, findByID })),
-  createLocalReq: vi.fn(async () => ({})),
+  createPayloadRequest: vi.fn(async () => ({})),
 }))
 
 // The route imports the real Payload config purely to build the client. Nothing

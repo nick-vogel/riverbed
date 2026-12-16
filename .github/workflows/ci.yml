@@ -150,6 +150,14 @@ jobs:
       # other Mongo to share.
       - name: Start Mongo and Mailpit
         run: |
+          # The hosted runner ships a Docker Hub credential. On 2026-12-16 that
+          # credential was rejected ("authentication required - incorrect username
+          # or password") while pulling the public mongo and mailpit images, and
+          # Docker does not fall back to anonymous once it has sent one. The same
+          # images pulled on 2026-12-04. Drop the login first so the pull is
+          # anonymous. These two images are public.
+          docker logout https://index.docker.io || true
+          rm -f "$HOME/.docker/config.json"
           docker compose -f docker-compose.dev.yml -p riverbed up -d
           # Compose reports the containers STARTED, not that they answer, and the
           # two are asked separately because neither one answering says anything

@@ -36,10 +36,10 @@
 # repository *variables* and not secrets. Anything genuinely secret still must not
 # come in this way.
 
-# Node 24, not 22: payload@4.0.0-canary.27 declares `engines.node >= 24.15.0`.
-# npm/pnpm only WARN on an engines mismatch, so a 22 base image builds and boots
-# and then fails on whatever newer runtime API Payload actually uses.
-FROM node:24.22.1-bookworm-slim AS base
+# payload@4.0.0-beta.15 declares `engines.node` as `^24.22.3 || >=26.13.1`.
+# npm/pnpm only WARN on an engines mismatch, so an older base image builds and
+# boots and then fails on whatever newer runtime API Payload actually uses.
+FROM node:24.24.0-bookworm-slim AS base
 WORKDIR /app
 
 # pnpm lives in its own stage so the RUNNER does not inherit it — the production

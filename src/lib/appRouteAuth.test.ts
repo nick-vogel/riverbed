@@ -32,7 +32,7 @@ describe('the auth preamble lives in exactly one place', () => {
     // `lib/jobTasks.ts` build a req for a JOB's owner, which is a different
     // thing from authenticating a caller and is not what this rule governs.
     const offenders = sourceFiles(join(SRC, 'app'))
-      .filter(({ source }) => source.includes('createLocalReq'))
+      .filter(({ source }) => source.includes('createPayloadRequest'))
       .map(({ file }) => file)
     expect(offenders).toEqual([])
   })
@@ -54,13 +54,13 @@ describe('authenticateRoute', () => {
     vi.resetModules()
   })
 
-  // A fake `createLocalReq` that behaves like the real one: it DERIVES the req
+  // A fake `createPayloadRequest` that behaves like the real one: it DERIVES the req
   // from what the code under test passed it, so the assertions below observe a
   // choice the code made rather than a value this test planted.
   const mockPayload = (authUser: unknown) => {
     vi.doMock('payload', () => ({
       getPayload: async () => ({ auth: async () => ({ user: authUser }), tag: 'payload-instance' }),
-      createLocalReq: async ({ user }: { user: unknown }, payload: unknown) => ({ user, payload }),
+      createPayloadRequest: async ({ user, payload }: { user: unknown; payload: unknown }) => ({ user, payload }),
     }))
     vi.doMock('@payload-config', () => ({ default: {} }))
   }

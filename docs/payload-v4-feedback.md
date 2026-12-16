@@ -1279,6 +1279,35 @@ package that actually imports it.
 file imports it. Recorded in this repo's `package.json` under `dependencyNotes` so it does not get
 removed again by the next dead-dependency pass.
 
+### 24. The production build externalizes `zod`, and pnpm does not hoist Payload's copy
+
+**Versions:** `payload@4.0.0-beta.15` (declares `zod` `^4.6.0`), `better-auth@1.6.23` (declares
+`zod` `^4.3.6`), `nitro@3.0.260610-beta`, `vite@8.1.5`, `rolldown@1.1.5`, Node v24.24.0, pnpm 10.33.4.
+
+**Repro:**
+
+1. Start from this app on `4.0.0-beta.15` with no direct `zod` dependency.
+2. `pnpm --ignore-workspace install`
+3. `pnpm build`
+
+**Expected:** a green build. `payload` lists `zod` in its own `dependencies`, and pnpm installs
+`zod@4.6.7` next to that package.
+
+**Actual:** Rolldown fails while building the Nitro SSR service:
+
+```
+Error: [vite]: Rolldown failed to resolve import "zod" from
+  "node_modules/.nitro/vite/services/ssr/assets/auth-w2cFdjSF.js".
+```
+
+That generated file contains `import * as z from "zod"`. Resolution starts there and walks up to
+the project root. pnpm does not hoist a transitive dependency, so `node_modules/zod` does not
+exist and the import does not resolve.
+
+**Workaround:** declare `zod` `^4.6.0` in the application's `package.json`, recorded under
+`dependencyNotes`. That is the same hoist the `pg` workaround uses (item 23), for a package
+Payload does declare.
+
 ## Not yet tested (flagging so silence isn't read as "works")
 
 - Containerized production deploy on a real host. The image half is now verified: a multi-stage

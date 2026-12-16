@@ -10,7 +10,7 @@ Second brain: /Users/nick/Library/Mobile Documents/iCloud~md~obsidian/Documents/
 
 ## Stack
 
-- **Payload v4 (canary build `4.0.0-canary.27`) on TanStack Start** — scaffolded
+- **Payload v4 (`4.0.0-beta.15`) on TanStack Start** — scaffolded
   from `payloadcms/payload-tanstack-demo` (the framework-adapter experiment, PR payloadcms/payload#16139).
   This is EXPERIMENTAL. Fallback, if a blocker is validated: Payload 3 + Next (config ports).
 - DB: MongoDB via `mongooseAdapter` (local dev: `docker compose -f docker-compose.dev.yml up -d`
@@ -39,7 +39,7 @@ Second brain: /Users/nick/Library/Mobile Documents/iCloud~md~obsidian/Documents/
   longer has a `processing` field; it has `processingUntil` and `processingToken`.
 - **CJS in a TanStack server route still crashes** with `__cjs_module_runner_transform`. Load such
   packages with `createRequire(import.meta.url)`. Not fixed on canary.27.
-- `payload@4.0.0-canary.27` requires Node `>=24.15.0`.
+- `payload@4.0.0-beta.15` requires Node `^24.22.3 || >=26.13.1`.
 - Jobs queue works (queue/run + REST `/api/payload-jobs/run` with the CRON_SECRET pattern).
 - Full spike evidence: docs/spike-report.md.
 

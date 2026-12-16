@@ -37,14 +37,14 @@ vi.mock('./feedActions', async (importOriginal) => ({
   addFeedForUser: vi.fn(),
 }))
 
-// `runOpmlImport` reaches for `createLocalReq` through a dynamic import. Every
+// `runOpmlImport` reaches for `createPayloadRequest` through a dynamic import. Every
 // other `payload` import in this dependency graph is type-only today, but the
 // original module is spread in rather than replaced wholesale: without it, the
 // next runtime import from `payload` anywhere in this graph would silently
 // become `undefined` instead of failing loudly.
 vi.mock('payload', async (importOriginal) => ({
   ...(await importOriginal<typeof import('payload')>()),
-  createLocalReq: vi.fn(async () => ({})),
+  createPayloadRequest: vi.fn(async () => ({})),
 }))
 
 // A small in-memory Payload stand-in, with a real `where` evaluator rather than
