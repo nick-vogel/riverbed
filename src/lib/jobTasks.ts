@@ -51,10 +51,16 @@ export const triggerJobNow = async <TTask extends keyof TypedJobs['tasks']>(
   // its own constraint, so it widens the conditional to include `'inline'` and
   // rejects it. The cast is the price of the derived slug union; the caller's
   // `task` and `input` are still checked against each other on the way in.
-  const job = await payload.jobs.queue({ task, input } as never)
+  // `overrideAccess` now defaults to false. This collection's create/update
+  // rules are closed, and `jobs.access.run` rejects a request with no user and
+  // no CRON_SECRET, so a caller that omits the flag queues nothing and runs
+  // nothing. These are internal callers.
+  const job = await payload.jobs.queue({ task, input, overrideAccess: true } as never)
   const jobId = String(job.id)
   await beforeRun?.(jobId)
-  void payload.jobs.runByID({ id: job.id }).catch(() => {})
+  // Fire-and-forget: awaiting the run would hold the request open for the job,
+  // and a failed job must not fail the request that queued it.
+  void payload.jobs.runByID({ id: job.id, overrideAccess: true }).catch(() => {})
   return jobId
 }
 
@@ -221,7 +227,7 @@ export const scopeRefreshHandler = async ({ input, job, req }: TaskArgs<'scopeRe
 export const addFeedHandler = async ({ input, job, req }: TaskArgs<'addFeed'>) => {
   const { addFeedForUser } = await import('./feedActions')
   const { coercePostLimit } = await import('./feedSeedLimit')
-  const { createLocalReq } = await import('payload')
+  const { createPayloadRequest } = await import('payload')
 
   const payload = req.payload
   const addId = input.addId
@@ -279,7 +285,7 @@ export const addFeedHandler = async ({ input, job, req }: TaskArgs<'addFeed'>) =
   try {
     const userId = typeof doc.user === 'object' && doc.user ? doc.user.id : doc.user
     const user = (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true })) as User
-    const localReq = await createLocalReq({ user: user as never }, payload)
+    const localReq = await createPayloadRequest({ payload, user })
 
     // `postLimit` is coerced rather than trusted: `defaultValue` applies at row
     // creation only, so a doc written before that field existed carries none.

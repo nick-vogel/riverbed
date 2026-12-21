@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 
 import type { User } from '../payload-types'
 
@@ -59,7 +59,7 @@ type OpmlRowReport = { url: string; status: 'created' | 'reused' | 'skipped'; re
 // so a folder repeated across many entries costs one lookup/create, not N.
 const resolveFolderId = async (
   payload: Payload,
-  req: Awaited<ReturnType<typeof import('payload').createLocalReq>>,
+  req: PayloadRequest,
   user: User,
   name: string,
   cache: Map<string, string>,
@@ -135,8 +135,8 @@ export const runOpmlImport = async (
 
   const userId = typeof doc.user === 'object' && doc.user ? doc.user.id : doc.user
   const user = (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true })) as User
-  const { createLocalReq } = await import('payload')
-  const req = await createLocalReq({ user: user as never }, payload)
+  const { createPayloadRequest } = await import('payload')
+  const req = await createPayloadRequest({ payload, user })
 
   await payload.update({ collection: 'opml-imports', id: importId, data: { status: 'running' }, overrideAccess: true })
 

@@ -32,14 +32,14 @@ vi.mock('./feedActions', async (importOriginal) => ({
   })),
 }))
 
-// The handler reaches for `createLocalReq` through a dynamic import. The
+// The handler reaches for `createPayloadRequest` through a dynamic import. The
 // original module is spread in rather than replaced wholesale, so any OTHER
 // runtime import from `payload` in this graph still fails loudly instead of
 // silently becoming `undefined` (the shape `pollJobRecovery.test.ts` uses).
 const LOCAL_REQ = { marker: 'local-req' }
 vi.mock('payload', async (importOriginal) => ({
   ...(await importOriginal<typeof import('payload')>()),
-  createLocalReq: vi.fn(async () => LOCAL_REQ),
+  createPayloadRequest: vi.fn(async () => LOCAL_REQ),
 }))
 
 type FeedAddDoc = {

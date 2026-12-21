@@ -1,6 +1,7 @@
 import { vercelPostgresAdapter } from '@payloadcms/db-vercel-postgres'
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { s3Storage } from '@payloadcms/storage-s3'
+import { sharpTransformer } from '@payloadcms/transformer-sharp'
 import sharp from 'sharp'
 import path from 'path'
 import { buildConfig, PayloadRequest } from 'payload'
@@ -69,21 +70,44 @@ export default buildConfig({
   // for why it is registered here rather than as a route file.
   endpoints: [health],
   secret: process.env.PAYLOAD_SECRET || 'supersecretkey',
-  sharp,
+  // Image resizing left Payload core. The same Sharp build is passed in, and the
+  // media sizes that used to live on the collection's `imageSizes` are `variants`
+  // here. Request-time resizing stays off, so a file is still the original plus
+  // these pre-generated sizes.
+  upload: {
+    transformers: [
+      sharpTransformer({
+        sharp,
+        collections: {
+          media: {
+            focalPoint: true,
+            variants: [
+              { name: 'thumbnail', width: 300 },
+              { name: 'square', width: 500, height: 500 },
+              { name: 'small', width: 600 },
+              { name: 'medium', width: 900 },
+              { name: 'large', width: 1400 },
+              { name: 'xlarge', width: 1920 },
+              { name: 'og', width: 1200, height: 630, position: 'center' },
+            ],
+          },
+        },
+      }),
+    ],
+  },
   // This internal Payload v4 build registers storage adapters on the top-level
   // `storage` config field, not `plugins` (they run before plugins; there's a
   // `migrate-storage-adapters-to-config` codemod for the old shape).
   //
   // The adapter is ALWAYS registered, gated by `enabled` rather than by presence in
-  // the array: with `alwaysInsertFields`, its injected `prefix` field stays in the
-  // schema in every environment, so `generate:types` produces the same output with
-  // or without S3 creds (no env-dependent type drift in CI / fresh clones). When
-  // `enabled` is false (no S3_BUCKET, i.e. dev) the adapter is inert and uploads
-  // stay on each collection's local `staticDir`.
+  // the array. The hidden `prefix` field is inserted on every configured upload
+  // collection whether or not the adapter is enabled, so `generate:types` produces
+  // the same output with or without S3 creds (no env-dependent type drift in CI /
+  // fresh clones). When `enabled` is false (no S3_BUCKET, i.e. dev) the adapter is
+  // inert and uploads stay on each collection's local `staticDir`.
   storage: [
     s3Storage({
       enabled: isCloudStorageEnabled,
-      alwaysInsertFields: true,
       collections: {
         // Public, browser-loaded uploads: read is `anyone` on both, so files are
         // served straight from the public bucket base (no Payload access gate on
@@ -155,8 +179,9 @@ export default buildConfig({
       // 403 was never reached, because the attacker never called it.
       //
       // Nothing legitimate regresses: every internal caller goes through the
-      // Local API (`payload.jobs.queue`, `runByID`, the runner itself), which
-      // sets `overrideAccess: true` and is unaffected by these rules. This
+      // Local API (`payload.jobs.queue`, `runByID`, the runner itself) with
+      // `overrideAccess: true`. Payload 4 defaults that flag to false, so the
+      // callers pass it themselves. This
       // only closes the REST surface.
       //
       // `read` is admin-only for the same reason — the table exposed every

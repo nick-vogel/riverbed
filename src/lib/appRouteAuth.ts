@@ -33,14 +33,14 @@ export const authenticateRoute = async (
   resolveCaller: CallerResolver,
   request: Request,
 ): Promise<RouteAuth | Response> => {
-  const { getPayload, createLocalReq } = await import('payload')
+  const { getPayload, createPayloadRequest } = await import('payload')
   const config = (await import('@payload-config')).default
   const payload = await getPayload({ config })
 
   const user = await resolveCaller(payload, request)
   if (!user) return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 })
 
-  const req = await createLocalReq({ user }, payload)
+  const req = await createPayloadRequest({ payload, user })
   return { payload, user, req }
 }
 

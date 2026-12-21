@@ -12,7 +12,7 @@ const toStaticURL = (url: unknown): unknown =>
 
 // Dev (local disk) serves files from the static /media path, since Payload's own
 // /api/media/file route 404s in this Vite/Nitro setup. In prod the S3/R2 storage
-// adapter is active and already rewrites `url` + every `sizes[].url` to the public
+// adapter is active and already rewrites `url` + every `variants[].url` to the public
 // bucket URL — but it leaves `thumbnailURL` on the /api/media/file route, so we
 // point that at the already-rewritten thumbnail size (falling back to the main
 // url). The two branches never both apply: both gate on the same shared flag the
@@ -30,8 +30,8 @@ export const rewriteMediaURLs: CollectionAfterReadHook = ({ doc }) => {
 
   if (isCloudStorageEnabled) {
     if (typeof doc.thumbnailURL === 'string' && doc.thumbnailURL.startsWith(API_FILE_PREFIX)) {
-      const sizes = doc.sizes as Record<string, { url?: unknown }> | undefined
-      const thumb = sizes?.thumbnail?.url
+      const variants = doc.variants as Record<string, { url?: unknown }> | undefined
+      const thumb = variants?.thumbnail?.url
       doc.thumbnailURL = typeof thumb === 'string' ? thumb : (doc.url ?? doc.thumbnailURL)
     }
     return doc
@@ -40,8 +40,8 @@ export const rewriteMediaURLs: CollectionAfterReadHook = ({ doc }) => {
   doc.url = toStaticURL(doc.url)
   doc.thumbnailURL = toStaticURL(doc.thumbnailURL)
 
-  if (doc.sizes && typeof doc.sizes === 'object') {
-    for (const size of Object.values(doc.sizes as Record<string, { url?: unknown }>)) {
+  if (doc.variants && typeof doc.variants === 'object') {
+    for (const size of Object.values(doc.variants as Record<string, { url?: unknown }>)) {
       if (size && typeof size === 'object') {
         size.url = toStaticURL(size.url)
       }

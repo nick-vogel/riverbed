@@ -29,8 +29,9 @@ export const Route = createRootRoute({
       // gets Geist from `src/payload-overrides.css`, loaded by
       // src/app/_payload.tsx. That route loads two other sheets first, and BOTH
       // matter: `src/payload-foundation.css` is ours (a barrel of @imports into
-      // @payloadcms/ui, and the file through which `typography.css` and its
-      // `'Inter'` token actually enter), then `@payloadcms/ui/css/app.css`.
+      // @payloadcms/ui, and the file through which `tokens.css` (and
+      // `typography.css` with its `'Inter'` token) actually enter), then
+      // `@payloadcms/ui/css/app.css`.
       // `src/lib/adminFonts.test.ts` pins the override sheet, its import, and
       // the order. Do not "clean up" a font load from this file, or an @import
       // from that barrel, without checking /admin first.
