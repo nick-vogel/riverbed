@@ -7,12 +7,11 @@
 // entirely, so the mark was invisible for the whole time you were looking at the
 // feed.
 //
-// ABOVE THE ACTION BAR, on Nick's call at the second walkthrough ("feed at the
-// top of the buttons"). Order in this pane is scope name → actions → list.
+// The scope comes before its actions. They share a row when there is space.
 //
 // ALWAYS RENDERED, for every scope, and that is deliberate. A strip appearing
 // only on failure would shove the action bar down at the moment a feed breaks; a
-// permanent title above its own action bar is a stable shape.
+// permanent title keeps the layout stable.
 //
 // The MARK is feed-scope only. Strip presence and mark presence are two separate
 // conditions, and `gate-feed-health` asserts them separately so neither can turn
@@ -33,26 +32,28 @@ type ReaderScopeStripProps = {
    * screen, say — would be a second source of truth and would drift the moment
    * the list and the counts stopped matching, which they do whenever a row is
    * auto-read and left in place, and whenever the river's cap is reached.
-   *
-   * OPTIONAL, and only because `/demo` is the other call site. `demo.tsx`
-   * renders this component from the fixture adapter and is outside this
-   * change; an omitted count renders no suffix there, exactly as a zero does.
    */
-  unread?: number
+  unread: number
   /** True when the scope is a single feed whose polls are failing. */
   failing: boolean
 }
 
-export function ReaderScopeStrip({ label, unread = 0, failing }: ReaderScopeStripProps) {
+export function ReaderScopeStrip({ label, unread, failing }: ReaderScopeStripProps) {
   return (
     <div
       data-testid="scope-strip"
-      className="flex shrink-0 items-center gap-1.5 border-b border-border px-5 py-2 font-sans text-[0.8rem] font-semibold text-foreground"
+      className="flex min-w-0 max-w-full items-baseline gap-x-2 text-foreground"
     >
       {/* Title, count, then mark, matching the sidebar row and Manage feeds.
           One component, three call sites, so the three cannot drift into
           different-looking warnings for the same condition. */}
-      <span data-testid="scope-strip-label">{label}</span>
+      <h2
+        data-testid="scope-strip-label"
+        title={label}
+        className="min-w-0 line-clamp-2 wrap-anywhere font-serif text-[1.5rem] font-semibold leading-tight tracking-[-0.015em] sm:text-[1.9rem]"
+      >
+        {label}
+      </h2>
       {/* ⚠ A SIBLING OF THE LABEL, NEVER INSIDE IT. `gate-feed-health.mjs`
           asserts the label's own text exactly (`=== 'All'`), and that
           assertion is committed and stays as it is. A count nested inside
@@ -60,7 +61,7 @@ export function ReaderScopeStrip({ label, unread = 0, failing }: ReaderScopeStri
           that is not wrong. The strip's own innerText still reads "All (5)",
           which is what `gate-demo-reading.mjs` matches against. */}
       {unread > 0 && (
-        <span data-testid="scope-strip-count" className="font-normal text-muted-foreground">
+        <span data-testid="scope-strip-count" className="shrink-0 font-sans text-[0.9rem] tabular-nums text-muted-foreground">
           ({unread})
         </span>
       )}

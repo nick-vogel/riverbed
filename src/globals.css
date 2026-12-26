@@ -378,6 +378,39 @@ html[data-theme='light'] [data-frontend] {
   opacity: 1;
 }
 
+/* A reading-list row is a FIXED height (the virtualizer never measures), so the
+   summary gets whatever the title leaves. This shows the whole lines that fit
+   and hides the summary when none does, which is how a long headline takes the
+   summary's space on a phone without cutting a line of text in half. The box is
+   a size container so the paragraph can ask how tall its own slot is. */
+.rb-summary-fit {
+  container-type: size;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.rb-summary-fit > p {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.25rem;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+@container (height >= 2.5rem) {
+  .rb-summary-fit > p {
+    -webkit-line-clamp: 2;
+  }
+}
+@container (height >= 3.75rem) {
+  .rb-summary-fit > p {
+    -webkit-line-clamp: 3;
+  }
+}
+@container (height < 1.25rem) {
+  .rb-summary-fit > p {
+    display: none;
+  }
+}
+
 /* v3 Phase 3 [reader-v3 AC 19]: article-sheet loading skeleton. Base is a static
    gradient bar so reduced-motion users still get a placeholder; the shimmer
    animation is added only under prefers-reduced-motion: no-preference below. */

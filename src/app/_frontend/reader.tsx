@@ -33,6 +33,7 @@ import { ReaderActionBar } from './reader/ReaderActionBar'
 import { ReaderArticleSheet } from './reader/ReaderArticleSheet'
 import { ReaderHistoryView } from './reader/ReaderHistoryView'
 import { ReaderItemList } from './reader/ReaderItemList'
+import { useSavePrompt } from './reader/SavePrompt'
 import { ReaderOutboxView } from './reader/ReaderOutboxView'
 import { ReaderScopeStrip } from './reader/ReaderScopeStrip'
 import { ReaderShell } from './reader/ReaderShell'
@@ -950,9 +951,6 @@ function ReaderPage() {
   // "Try again" is clicked (AC 4). Set only by that retry and cleared on close,
   // so an ordinary open from `add-feed-button` still starts with a blank field.
   const [addFeedPrefill, setAddFeedPrefill] = useState<string | null>(null)
-  // Feeds whose favicon URL exists but fails to load (e.g. a 404'd favicon) —
-  // they fall back to the RSS glyph just like feeds with no icon at all.
-  const [faviconErrorIds, setFaviconErrorIds] = useState<Set<string>>(new Set())
   // Collapsed folders (AC 15 + approved design): a folder is OPEN unless its
   // key is in this set, so newly created folders default open. Persisted so the
   // tree remembers what you folded.
@@ -1217,24 +1215,11 @@ function ReaderPage() {
     setKickStatus(null)
   }
 
-  // Save-with-why: a per-row inline prompt, not a modal — Save opens it,
-  // Cancel closes it without saving, Confirm requires non-empty why (AC 21).
-  const [savingItemId, setSavingItemId] = useState<string | null>(null)
-  const [whyDraft, setWhyDraft] = useState('')
-  const [saveError, setSaveError] = useState<string | null>(null)
-  // Focus the why-input the moment a save prompt opens (whether triggered by the
-  // Save button, s in the list, or s while reading in the sheet) — otherwise
-  // focus stays on whatever the sheet had (its Back pill), and you have to click
-  // the field before typing. The list row for the open item still renders behind
-  // the sheet, so both prompts can mount at once; two refs keep them distinct and
-  // the effect focuses the sheet's when reading, the list's otherwise.
-  const whyInputListRef = useRef<HTMLInputElement>(null)
-  const whyInputSheetRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!savingItemId) return
-    const el = openItem && savingItemId === openItem.id ? whyInputSheetRef.current : whyInputListRef.current
-    el?.focus()
-  }, [savingItemId, openItem])
+  const {
+    savingItemId, setSavingItemId, whyDraft, setWhyDraft, saveError, setSaveError,
+    failedSaves, setFailedSaves, interruptedDraft, settleSaved, pendingSaveItemIds,
+    whyInputListRef, whyInputSheetRef, startSave,
+  } = useSavePrompt(openItem?.id, outbox)
   // AC 23's "visible warning" — the item row disappears once a save
   // succeeds, so this can't live in the row; it's a dismissible banner.
   const [templateFallbackWarning, setTemplateFallbackWarning] = useState<string | null>(null)
@@ -3503,26 +3488,6 @@ function ReaderPage() {
     fireLoadUnread()
   }
 
-  // A failed save's why-line, kept per item so the SHEET can offer its own
-  // Retry.
-  //
-  // ⚠ This exists for KEYBOARD REACH, not for redundancy. The toast is a
-  // sibling of the sheet's portal, so Radix's `hideOthers` stamps it
-  // `aria-hidden` and its focus trap trims it out of the Tab order — meaning
-  // that while an article sheet is open the toast's Retry is mouse-only, and
-  // unreachable to a keyboard or screen-reader user (WCAG 2.1.1). Raising the
-  // toast's z-index cannot fix that; it was never a paint-order problem. So the
-  // failure gets a second home INSIDE the sheet's own focus scope, where the
-  // trap can reach it.
-  const [failedSaves, setFailedSaves] = useState<Record<string, string>>({})
-  const clearFailedSave = (itemId: string) =>
-    setFailedSaves((prev) => {
-      if (!(itemId in prev)) return prev
-      const next = { ...prev }
-      delete next[itemId]
-      return next
-    })
-
   // ONE definition of the no-chaining rule. It had three literal copies, which
   // is the shape that drifts, and they already differed in surface (an inline
   // error, a bare return, a toast) even while agreeing on the predicate.
@@ -3576,6 +3541,7 @@ function ReaderPage() {
     // directly and bypasses `doSave`. A double-clicked Retry would otherwise
     // build exactly the chain the guard above exists to prevent.
     if (saveBusy(itemId)) return
+    const draftAtStart = interruptedDraft(itemId)
     // Captured by `apply` at call time, so the rollback never reads a closure
     // that has since moved on.
     let savedFeedId: string | undefined
@@ -3766,7 +3732,7 @@ function ReaderPage() {
     // succeeded — losing the text the user actually meant, through the very
     // affordance offered to protect it.
     toast.dismiss(`save-${itemId}`)
-    clearFailedSave(itemId)
+    settleSaved(itemId, draftAtStart)
     if (inFlightToken) settleInFlightSave(inFlightToken, json.save?.id ?? null)
     void loadOutbox()
     // ⚠ `save_created`, never `demo_save`. Fired only past the `outcome.ok`
@@ -4148,52 +4114,12 @@ function ReaderPage() {
     [mergedFolders, selectedFolder],
   )
 
-  // Per-feed favicon lookup for the list-row leading mark (favicons are carried
-  // on the sidebar feed rows; the flat unread items only know their feedId).
-  const faviconByFeed = useMemo(
-    () => new Map(folders.flatMap((f) => f.feeds.map((x) => [x.feedId, x.faviconUrl ?? null] as const))),
-    [folders],
-  )
-
   // The outbox holds only not-yet-synced saves, so its whole length is the
   // "waiting to sync" count the sidebar badge and the header report.
   // AC 15: the real unsynced rows plus the saves whose requests are still
   // outstanding. `Map#size`, so the arithmetic does not care what the entries
   // hold.
   const outboxPending = outbox.length + inFlightSaves.size
-
-  // AC 26: the items a row can KNOW have a save waiting, so the save prompt can
-  // say a commit will amend that save rather than add a second one.
-  //
-  // ⚠ `OutboxSave.itemId` is `string | null`, so the nulls are DROPPED rather
-  // than carried. A save whose item is gone still lists in the outbox, and a
-  // `null` in a `Set<string>` matches no row while quietly widening the set's
-  // type — the filter is a type predicate so the compiler holds the narrowing.
-  //
-  // ⚠ THIS IS "HAS AN UNSYNCED SAVE", NOT "EVER SAVED", and the two are not the
-  // same set. The outbox lists unsynced saves only, so a save a bridge client
-  // has already drained leaves it and the item reads as never-saved here. There
-  // is deliberately no server surface for the stronger question: the spec
-  // rejects one, because `app-save.ts` amends on a unique `(user, item)` index,
-  // so a second save is already correct without the client knowing. Only the
-  // NOTE is keyed on this set; the gesture and the commit never are, which is
-  // AC 26's fail-open rule.
-  //
-  // ⚠ THE SHEET IS THE ONLY SURFACE WHERE THIS SET IS EVER NON-EMPTY FOR A
-  // VISIBLE ITEM, and that was measured rather than reasoned. A save is terminal
-  // (AC 21) — see the save mutation's optimistic `apply` below — so a row saved
-  // from the LIST leaves the unread view immediately, in River as much as in
-  // Triage: River's exemption covers `'auto'`-source marks and a save is a
-  // manual one. No listed row can therefore be in this set. A save made from the
-  // OPEN SHEET defers its removal to the next article change or close, so that
-  // article stays open, stays in the outbox, and a second save on it is
-  // reachable. Both `ReaderItemList` and `ReaderArticleSheet` take the set; the
-  // row's copy earns its keep as the negative case (a never-saved row must show
-  // no note), the sheet's is what shows the note.
-  const pendingSaveItemIds = useMemo(
-    () => new Set(outbox.map((s) => s.itemId).filter((id): id is string => id != null)),
-    [outbox],
-  )
 
   const scrollRef = useRef<HTMLDivElement>(null)
   // The OUTBOX's scroll container. A second container, because the outbox is a
@@ -5401,6 +5327,7 @@ function ReaderPage() {
   // arrows were never bound, not a focus/target-guard problem).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return
       const t = e.target as HTMLElement | null
       const inField = Boolean(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable))
       if (e.key === 'Escape') {
@@ -5455,12 +5382,10 @@ function ReaderPage() {
         // shortcuts the sheet's hint advertises. Everything else defers to the
         // sheet. Both are inert while the save-with-why prompt is open (the input
         // owns the keystrokes then).
-        if (!savingItemId && e.key.toLowerCase() === 's') {
+        if (savingItemId !== openItem.id && e.key.toLowerCase() === 's') {
           e.preventDefault()
-          setSavingItemId(openItem.id)
-          setWhyDraft('')
-          setSaveError(null)
-        } else if (!savingItemId && e.key.toLowerCase() === 'm') {
+          startSave(openItem.id)
+        } else if (savingItemId !== openItem.id && e.key.toLowerCase() === 'm') {
           // reader-v4: m was previously swallowed here, so it never toggled the
           // open article despite the hint. In a Recently Read sheet it un-reads
           // and advances (same as the toggle button); otherwise it flips state.
@@ -5503,16 +5428,14 @@ function ReaderPage() {
             void mark(it.id, st?.readAt ? 'unread' : 'read')
           } else if (key === 's') {
             e.preventDefault()
-            setSavingItemId(it.id)
-            setWhyDraft('')
-            setSaveError(null)
+            startSave(it.id)
           }
         }
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [visibleItems, history, view, selectedId, openItem, savingItemId, stateById, virtualizer, isGrid])
+  }, [visibleItems, history, view, selectedId, openItem, savingItemId, startSave, stateById, virtualizer, isGrid])
 
   // The reader controls (mode / view / layout / density / theme) moved to
   // `./reader/ReaderToolbar`, which owns the main column's toolbar now. Per the
@@ -5768,8 +5691,6 @@ function ReaderPage() {
           newFolderDraft={newFolderDraft}
           setNewFolderDraft={setNewFolderDraft}
           createFolderAndMove={createFolderAndMove}
-          faviconErrorIds={faviconErrorIds}
-          setFaviconErrorIds={setFaviconErrorIds}
           feedMenuOpenId={feedMenuOpenId}
           setFeedMenuOpenId={setFeedMenuOpenId}
           moveFeed={moveFeed}
@@ -5872,6 +5793,7 @@ function ReaderPage() {
             setWhyDraft={setWhyDraft}
             saveError={saveError}
             setSaveError={setSaveError}
+            startSave={startSave}
             whyInputSheetRef={whyInputSheetRef}
             doSave={doSave}
             pendingSaveItemIds={pendingSaveItemIds}
@@ -6280,7 +6202,7 @@ function ReaderPage() {
                     className="flex w-full items-center gap-3 border-b border-border px-6 py-3 text-left transition-colors hover:bg-accent"
                   >
                     <span aria-hidden className="grid h-5 w-5 flex-none place-items-center overflow-hidden rounded-[5px] bg-muted">
-                      {feed.faviconUrl ? <img src={feed.faviconUrl} alt="" className="h-5 w-5 object-cover" /> : <Rss className="h-3 w-3 text-muted-foreground" />}
+                      <Rss className="h-3 w-3 text-muted-foreground" />
                     </span>
                     <span className="min-w-0 flex-1 truncate font-medium">{decodeEntities(feed.feedTitle)}</span>
                     {feed.unreadCount > 0 && <span className="flex-none text-xs tabular-nums text-muted-foreground">{feed.unreadCount}</span>}
@@ -6315,7 +6237,6 @@ function ReaderPage() {
           virtualizer={virtualizer}
           rowRef={rowRef}
           rowEstimate={rowEstimate}
-          faviconByFeed={faviconByFeed}
           justMarked={justMarked}
           pendingSaveItemIds={pendingSaveItemIds}
           gridTemplate={GRID_TEMPLATE}
@@ -6326,6 +6247,7 @@ function ReaderPage() {
           saveError={saveError}
           setSaveError={setSaveError}
           setSavingItemId={setSavingItemId}
+          startSave={startSave}
           whyInputListRef={whyInputListRef}
           doSave={doSave}
           readToggle={readToggle}

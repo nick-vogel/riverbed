@@ -16,6 +16,7 @@ import { ReaderToolbar } from './reader/ReaderToolbar'
 import { ReaderScopeStrip } from './reader/ReaderScopeStrip'
 import { ReaderActionBar } from './reader/ReaderActionBar'
 import { ReaderItemList } from './reader/ReaderItemList'
+import { useSavePrompt } from './reader/SavePrompt'
 import { ReaderHistoryView } from './reader/ReaderHistoryView'
 import { ReaderOutboxView } from './reader/ReaderOutboxView'
 import { ReaderArticleSheet } from './reader/ReaderArticleSheet'
@@ -289,13 +290,13 @@ export function DemoBody() {
     })
   }, [])
 
-  const [savingItemId, setSavingItemId] = useState<string | null>(null)
-  const [whyDraft, setWhyDraft] = useState('')
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const {
+    savingItemId, setSavingItemId, whyDraft, setWhyDraft, saveError, setSaveError,
+    failedSaves, setFailedSaves, interruptedDraft, settleSaved, pendingSaveItemIds,
+    whyInputListRef, whyInputSheetRef, startSave,
+  } = useSavePrompt(openItem?.id, outbox)
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  const whyInputListRef = useRef<HTMLInputElement>(null)
-  const whyInputSheetRef = useRef<HTMLInputElement>(null)
   const openReturnRef = useRef<{ id: string; index: number } | null>(null)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const rowTouchRef = useRef<RowTouch | null>(null)
@@ -305,10 +306,6 @@ export function DemoBody() {
   const observerRef = useRef<IntersectionObserver | null>(null)
   // Inert, like the sidebar's other tree-mutation props: drag-to-move is off.
   const inertDragRef = useRef<{ subscriptionId: string; folderKey: string } | null>(null)
-
-  // This one is NOT inert. A favicon that fails to load falls back to the Rss
-  // glyph, and `/demo` serves `data:` URIs which can still fail to decode.
-  const [faviconErrorIds, setFaviconErrorIds] = useState<Set<string>>(new Set())
 
   // Live mirrors, for the same reason `reader.tsx` keeps them: the observer and
   // the document keydown handler both fire from effects that do not list these
@@ -494,7 +491,7 @@ export function DemoBody() {
     const page = await adapter.listUnread({ feed: null, folder: null })
     // ⚠ WRITTEN ONLY WHEN THE VALUE MOVED. This runs after EVERY mutation,
     // including the many that move no count at all, and a fresh `FolderRow[]`
-    // identity re-renders the sidebar, rebuilds `faviconByFeed` and changes a
+    // identity re-renders the sidebar, and changes a
     // prop on the virtualized list. The old hand arithmetic was guarded by
     // `if (delta !== 0)`; this is the same guard, one level up.
     //
@@ -971,17 +968,10 @@ export function DemoBody() {
 
   const runSave = async (itemId: string, why: string) => {
     const key = saveKey(itemId)
-    // ⚠ THE NO-CHAINING GUARD LIVES IN `doSave` ONLY, and a second copy here was
-    // added and then REMOVED on 2026-08-10. `reader.tsx` carries one in both
-    // because its sheet Retry calls `runSave` directly; `/demo`'s does not reach
-    // it, since `ReaderArticleSheet` checks `saveBusy` before calling and
-    // `failedSaves` is a frozen empty object so the retry block never renders.
-    //
-    // Removing it is not laziness about a future edit. The copy was unreachable,
-    // no gate could reach it either, and its error message had nowhere to render
-    // on the list-row path, because `apply` has already removed the row that
-    // would have shown it. Unreachable code carrying an un-showable message is
-    // worse than no code: it reads as a guard while guarding nothing.
+    // The no-chaining rule again, because the failure toast's Retry and the
+    // sheet's own Retry both call in here directly and bypass `doSave`.
+    if (saveBusy(itemId)) return
+    const draftAtStart = interruptedDraft(itemId)
     let applied = false
     let optimisticReadAt: string | null = null
     let deferredRemoval = false
@@ -1040,12 +1030,25 @@ export function DemoBody() {
       // time this can run. `doSave` closes it optimistically at confirm time, so
       // an inline prompt error has nowhere to render, and on the list path
       // `apply` has removed the row that would have carried it. `/reader`
-      // reaches for a toast here for the same reason.
-      onError: () => toast.error('That save did not go through. Try again.', { id: `save-${itemId}` }),
+      // reaches for a toast here for the same reason, and its `onError` explains
+      // why this must not touch the open prompt either.
+      onError: () => {
+        setFailedSaves((prev) => ({ ...prev, [itemId]: why }))
+        toast.error('Could not save that item', {
+          id: `save-${itemId}`,
+          duration: 10000,
+          action: { label: 'Retry', onClick: () => void runSave(itemId, why) }, // the mutation reports its own outcome, so there is nothing here to await
+        })
+      },
     })
 
     if (applied) endInFlight(key)
     if (!outcome.ok) return
+
+    // A Retry toast left over from an earlier failure would send its OLD words
+    // over the ones that just went through.
+    toast.dismiss(`save-${itemId}`)
+    settleSaved(itemId, draftAtStart)
 
     const result = outcome.result as SaveResult | undefined
     if (result) {
@@ -1113,16 +1116,6 @@ export function DemoBody() {
     await runSave(itemId, why)
   }
 
-  // The demo's saves cannot fail, so there is never a failed save to retry from
-  // the sheet. `failedSaves` is stated as an empty constant rather than omitted,
-  // because the sheet requires the prop and a lie here would show a retry
-  // affordance that does nothing.
-  //
-  // ⚠ `saveBusy` BELOW IS NOT A CONSTANT, and this comment used to claim both
-  // were. A save IS in flight long enough to matter: writes settle after
-  // `FIXTURE_WRITE_SETTLE_MS`, and the sheet stays open afterwards, so a second
-  // confirm on the same article lands inside that window.
-  const failedSaves: Record<string, string> = useMemo(() => ({}), [])
   // ⚠ A REAL PENDING CHECK, NOT `() => false`. It read `false` as a constant on
   // the argument that a fixture save is never in flight long enough to disable a
   // control, and that stopped being true twice over: writes settle after
@@ -1217,11 +1210,6 @@ export function DemoBody() {
   useEffect(() => {
     virtualizer.measure()
   }, [layout, density, virtualizer])
-
-  const faviconByFeed = useMemo(
-    () => new Map(folders.flatMap((f) => f.feeds.map((x) => [x.feedId, x.faviconUrl ?? null] as const))),
-    [folders],
-  )
 
   // ⚠ IT RETURNS A CLEANUP, and the return is not decoration. The list is
   // virtualized, so React detaches and recycles row nodes constantly. Without the
@@ -1320,6 +1308,14 @@ export function DemoBody() {
       // matters, and it is reachable in both the list and the sheet.
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
+      // The active article can differ from the selected row after paging.
+      // Radix handles Escape inside the sheet, including a note's first Escape.
+      if (openItem && e.key === 'Escape') return
+      if (openItem && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        startSave(openItem.id)
+        return
+      }
       const list = visibleItems
       const index = selectedId ? list.findIndex((i) => i.id === selectedId) : -1
 
@@ -1329,7 +1325,6 @@ export function DemoBody() {
           setSaveError(null)
           return
         }
-        if (openItem) setOpenItem(null)
         return
       }
       if (e.key === 'j' || e.key === 'k') {
@@ -1352,14 +1347,12 @@ export function DemoBody() {
       }
       if (e.key === 's') {
         e.preventDefault()
-        setSavingItemId(current.id)
-        setWhyDraft('')
-        setSaveError(null)
+        startSave(current.id)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [visibleItems, selectedId, openItem, savingItemId, stateById, mark, shortcutsSuppressed])
+  }, [visibleItems, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
 
   const activeView: ActiveView = { kind: 'shared', view }
   const outboxPending = outbox.length
@@ -1491,8 +1484,6 @@ export function DemoBody() {
                 newFolderDraft=""
                 setNewFolderDraft={NOOP_SET_STRING_VALUE}
                 createFolderAndMove={NOOP}
-                faviconErrorIds={faviconErrorIds}
-                setFaviconErrorIds={setFaviconErrorIds}
                 feedMenuOpenId={null}
                 setFeedMenuOpenId={NOOP_SET_STRING}
                 moveFeed={NOOP}
@@ -1522,7 +1513,7 @@ export function DemoBody() {
                 capabilities={capabilities}
               />
             }
-            scopeStrip={<ReaderScopeStrip label={scopeLabel()} failing={scopeFailing()} />}
+            scopeStrip={<ReaderScopeStrip label={scopeLabel()} unread={scopeUnread()} failing={scopeFailing()} />}
             actionBar={
               <ReaderActionBar
                 // Refresh is off, so none of the first four can be raised here.
@@ -1560,8 +1551,10 @@ export function DemoBody() {
                 setWhyDraft={setWhyDraft}
                 saveError={saveError}
                 setSaveError={setSaveError}
+                startSave={startSave}
                 whyInputSheetRef={whyInputSheetRef}
                 doSave={doSave}
+                pendingSaveItemIds={pendingSaveItemIds}
                 failedSaves={failedSaves}
                 saveBusy={saveBusy}
                 runSave={runSave}
@@ -1653,7 +1646,7 @@ export function DemoBody() {
                 virtualizer={virtualizer}
                 rowRef={rowRef}
                 rowEstimate={rowEstimate}
-                faviconByFeed={faviconByFeed}
+                pendingSaveItemIds={pendingSaveItemIds}
                 justMarked={justMarked}
                 gridTemplate={GRID_TEMPLATE}
                 gridGap={GRID_GAP}
@@ -1663,6 +1656,7 @@ export function DemoBody() {
                 saveError={saveError}
                 setSaveError={setSaveError}
                 setSavingItemId={setSavingItemId}
+                startSave={startSave}
                 whyInputListRef={whyInputListRef}
                 doSave={doSave}
                 readToggle={readToggle}

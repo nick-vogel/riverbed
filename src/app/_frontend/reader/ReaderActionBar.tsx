@@ -54,7 +54,7 @@ export function ReaderActionBar({
   // default of its own.
   const showRefresh = resolveCapabilities(capabilities).refresh
   return (
-    <div data-testid="reader-action-bar" className="relative flex shrink-0 flex-wrap items-center gap-2.5 border-b border-border px-5 py-2.5 font-sans">
+    <div data-testid="reader-action-bar" role="group" aria-label="Actions for this list" className="relative flex shrink-0 flex-wrap items-center gap-2 font-sans">
       {/* Scoped Refresh + Mark-all (AC 17): both act on the current view
           (a feed, a folder, or All). Mark-all is the immediate-with-undo
           variant — applies now, 6s Undo toast. */}
@@ -69,7 +69,7 @@ export function ReaderActionBar({
           data-testid="refresh-scope"
           disabled={refreshing}
           onClick={() => void refreshScope()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3.5 py-2 text-[0.8rem] font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-70"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium text-primary transition-colors hover:bg-muted disabled:opacity-70"
         >
           {/* THE SPINNER TRACKS THE READ ONLY (AC 34). It is the tap's
               acknowledgement, and the read is the part the user actually
@@ -162,7 +162,7 @@ export function ReaderActionBar({
         data-testid="mark-all-read"
         disabled={scopeUnread === 0}
         onClick={() => void markAllInScope()}
-        className="inline-flex items-center gap-1.5 rounded-md border border-transparent bg-primary px-3.5 py-2 text-[0.8rem] font-semibold text-primary-foreground transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-3 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
       >
         <CheckCheck className="h-3.5 w-3.5" />
         Mark all read

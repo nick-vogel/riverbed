@@ -1,8 +1,8 @@
 // Phase 2 (UI overhaul) Step 11 gate: feed favicons, domain-deduped (AC 24).
 // Subscribing a real feed resolves + stores its site's favicon server-side as a
 // first-party, same-origin upload keyed by registrable domain (eTLD+1); a second
-// feed on the same domain reuses the one blob; a feed with no favicon falls back
-// to a lucide glyph; and a refresh past the TTL picks up a changed icon.
+// feed on the same domain reuses the one blob; the sidebar draws one neutral
+// glyph for every feed, with a favicon or without; and a refresh past the TTL picks up a changed icon.
 // The SSRF guard blocks loopback/private origins, so this uses REAL public
 // favicons (as the suite already does with arstechnica), and simulates "the
 // origin changed its icon" by repointing the stored sourceUrl for the (e) check.
@@ -182,7 +182,7 @@ assert(
   `(c) exactly one Domains doc for arstechnica.com after two feeds on it (${domainsArs.json?.totalDocs})`,
 )
 
-// ---- (d) a feed with no resolvable favicon → lucide fallback ----
+// ---- (d) a feed with no resolvable favicon ----
 const noFeed = (
   await api('POST', '/feeds', {
     token: adminToken,
@@ -191,10 +191,9 @@ const noFeed = (
 ).json?.doc?.id
 // Give it an UNREAD item: the sidebar surfaces a feed row only for feeds that
 // have unread items (feeds render inside a folder's feed list), so a feed with
-// zero items never shows a row — and its fallback glyph would never render,
-// which is a property of the feed being surfaced, NOT of the fallback itself.
-// This item makes the no-favicon feed appear so assertion (d) tests the actual
-// lucide-fallback render path.
+// zero items never shows a row — and its glyph would never render, which is a
+// property of the feed being surfaced, NOT of the glyph itself. This item makes
+// the no-favicon feed appear so assertion (d) tests a row that is really there.
 await api('POST', '/items', {
   token: adminToken,
   body: {
@@ -208,21 +207,36 @@ await api('POST', '/items', {
 await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: noFeed } })
 const unread2 = await ctx.request.get(`${BASE}/app-reader/unread`).then((r) => r.json())
 const noRow = unread2.folders.flatMap((f) => f.feeds).find((x) => x.feedId === String(noFeed))
-assert(noRow && !noRow.faviconUrl, '(d) a feed with no resolvable favicon has no faviconUrl (renders the lucide fallback)')
+assert(noRow && !noRow.faviconUrl, '(d) a feed with no resolvable favicon has no faviconUrl')
 
-// UI render check: the sidebar shows an <img> favicon AND a lucide fallback.
+// UI render check: the sidebar draws the SAME neutral glyph for the feed that has
+// a favicon and the one that has none, and no publisher image for either
+// (riverbed#8). The favicon pipeline still runs; the reader stopped drawing it.
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(400)
-const imgCount = await page.locator('[data-testid="feed-favicon"]').count()
-const fallbackCount = await page.locator('[data-testid="feed-favicon-fallback"]').count()
-assert(imgCount >= 1, `(a) sidebar renders at least one <img> favicon (${imgCount})`)
-assert(fallbackCount >= 1, `(d) sidebar renders the lucide fallback for the no-favicon feed (${fallbackCount})`)
-const imgOk = await page
-  .locator('[data-testid="feed-favicon"]')
-  .first()
-  .evaluate((el) => el.complete && el.naturalWidth > 0)
-  .catch(() => false)
-assert(imgOk, '(a) the rendered favicon <img> actually loaded (naturalWidth > 0)')
+const drawn = await page.evaluate(
+  (feedIds) =>
+    feedIds.map((id) => {
+      const row = document.querySelector(`[data-testid="feed-row"][data-feed-id="${id}"]`)
+      return {
+        glyph: Boolean(row?.querySelector('[data-testid="feed-glyph"]')?.getBoundingClientRect().width),
+        images: row ? row.querySelectorAll('img').length : -1,
+      }
+    }),
+  [String(arsFeedId), String(noFeed)],
+)
+assert(drawn[0].glyph && drawn[0].images === 0, `(a) the feed WITH a favicon renders the neutral glyph and no image (${JSON.stringify(drawn[0])})`)
+assert(drawn[1].glyph && drawn[1].images === 0, `(d) the feed without one renders the same glyph and no image (${JSON.stringify(drawn[1])})`)
+// Decoded by the browser, in isolation: an image element that never joins the
+// document. This is what the sidebar's own <img> used to prove, that the stored
+// bytes are a picture a browser can draw and not merely bytes with an image magic.
+const decoded = await page.evaluate(async (src) => {
+  const img = new Image()
+  img.src = src
+  await img.decode().catch(() => {})
+  return { width: img.naturalWidth, attached: img.isConnected }
+}, arsRow.faviconUrl)
+assert(decoded.width > 0 && !decoded.attached, `(a) the browser can decode the favicon the API serves (naturalWidth ${decoded.width})`)
 
 // ---- (e) refresh past the TTL picks up a changed icon ----
 const arsDomainDoc = domainsArs.json.docs[0]

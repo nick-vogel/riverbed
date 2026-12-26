@@ -166,13 +166,20 @@ try {
   assert((await page.locator('[data-testid="demo-capture"]').count()) === 0, "the hand-built demo's inline capture is gone")
 
   // --- the sidebar tree comes from the fixture ------------------------------
-  const favicons = await page
-    .locator('[data-testid="feed-favicon"]')
-    .evaluateAll((els) => els.map((el) => el.getAttribute('src') || ''))
+  //
+  // Both fixture feeds carry a favicon in their data, so "no image" is a claim
+  // about what the sidebar draws and not about a feed that had nothing to draw.
+  const feedRows = await page.locator('[data-testid="feed-row"]').evaluateAll((els) =>
+    els.map((el) => ({
+      visible: el.checkVisibility(),
+      glyphs: [...el.querySelectorAll('[data-testid="feed-glyph"]')].filter((glyph) => glyph.getBoundingClientRect().width > 0).length,
+      images: el.querySelectorAll('img').length,
+    })),
+  )
   assert(
-    favicons.length === 2 && favicons.every((s) => s.startsWith('data:')),
-    'feed favicons are data: URIs, never remote',
-    `${favicons.length} favicons`,
+    feedRows.length === 2 && feedRows.every((row) => row.visible && row.glyphs === 1 && row.images === 0),
+    'both fixture feeds are visible with the neutral feed glyph, and no publisher image',
+    JSON.stringify(feedRows),
   )
 
   // --- the landmark capability ----------------------------------------------

@@ -322,7 +322,11 @@ assert(refreshPresent, 'the Refresh control is present')
   // reasoned about: the first version of this block did exactly that. So the
   // browser's own reading is computed from `relativeTime`'s arithmetic against
   // the page's skewed clock, which is independent of what React did to the DOM.
-  const ssrStamp = seedAt > -1 ? (ssrHtml.slice(seedAt).match(/<time[^>]*>([^<]*)<\/time>/)?.[1] ?? '').trim() : ''
+  //
+  // Read from the start of the fixture's own ROW, because the time comes before
+  // the headline in it. Reading on from the headline would find the next row's.
+  const rowAt = ssrHtml.lastIndexOf('data-testid="unread-item"', seedAt)
+  const ssrStamp = seedAt > -1 && rowAt > -1 ? (ssrHtml.slice(rowAt).match(/<time[^>]*>([^<]*)<\/time>/)?.[1] ?? '').trim() : ''
   const seedLookup = await api('GET', `/items?where[guidHash][equals]=clock-seed-${stamp}&limit=1`, { token: adminToken })
   const seedPublishedAt = seedLookup.json?.docs?.[0]?.publishedAt ?? null
   const browserStamp = seedPublishedAt

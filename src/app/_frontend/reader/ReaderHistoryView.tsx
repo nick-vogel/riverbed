@@ -81,8 +81,8 @@ export function ReaderHistoryView({ history, selectedId, onOpen, onMarkUnread, o
             }`}
           >
             <div className="min-w-0 flex-1">
-              <p className="truncate font-medium leading-snug">{decodeEntities(h.title ?? '')}</p>
-              <p className="mt-1.5 truncate text-[0.72rem] text-muted-foreground">{h.feedTitle ?? 'Unknown feed'}</p>
+              <p className="line-clamp-2 wrap-anywhere font-serif text-[1.15rem] font-medium leading-snug">{decodeEntities(h.title ?? '')}</p>
+              <p className="mt-1 line-clamp-1 wrap-anywhere text-[0.78rem] text-muted-foreground">{h.feedTitle ?? 'Unknown feed'}</p>
             </div>
             <button
               type="button"

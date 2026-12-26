@@ -23,7 +23,7 @@ import { ReaderRow, type RowTouch } from './ReaderRow'
 import { SavePrompt } from './SavePrompt'
 import type { ItemLocalState, MarkAction, UnreadItem } from './adapter'
 import type { ExitRecord } from './swipeExit'
-import { type Density, fieldClass, type Layout, NO_PENDING_SAVES, relativeTime } from './shared'
+import { type Density, fieldClass, type Layout, relativeTime } from './shared'
 
 /**
  * The slice of `@tanstack/react-virtual`'s virtualizer this module uses.
@@ -51,7 +51,6 @@ type ReaderItemListProps = {
   /** The virtualizer's `measureElement`, which returns a cleanup in React 19. */
   rowRef: React.RefCallback<HTMLDivElement>
   rowEstimate: number
-  faviconByFeed: Map<string, string | null>
   justMarked: Set<string>
   /**
    * Items whose save is still sitting in the outbox (AC 26). Forwarded to
@@ -61,24 +60,8 @@ type ReaderItemListProps = {
    * ⚠ NOT the per-item boolean shape this same file uses for `GridCard`
    * (`justMarked={justMarked.has(item.id)}`). The grid is deliberately out of
    * scope: AC 26's criterion is the SWIPE prompt, and the grid has no swipe.
-   *
-   * ⚠ OPTIONAL HERE, REQUIRED ON `ReaderRow`, and the asymmetry is the point
-   * rather than an oversight. This component has TWO callers, `reader.tsx` and
-   * `demo.tsx`, and AC 26 is scoped to the reader: `/demo` drains nothing, so a
-   * note about amending a queued save has no referent there. Made required here
-   * it would be a compile error in `demo.tsx` demanding a value that route has
-   * no meaning for.
-   *
-   * The check the required declaration exists for is UNAFFECTED, because it does
-   * not live on this line. It lives at the `ReaderRow` call site below, where
-   * the prop IS required: drop the forward and `pnpm typecheck` names the prop
-   * and the line. Optional-here weakens nothing; it only lets a route that has
-   * no answer decline to give one, and the `NO_PENDING_SAVES` default below
-   * makes declining mean "no item has a pending save" rather than a crash on
-   * `.has`. `ReaderArticleSheet` declares the same prop, the same way, for the
-   * same reason, and shares that one constant from `shared.ts`.
    */
-  pendingSaveItemIds?: Set<string>
+  pendingSaveItemIds: Set<string>
   /** The grid's column template and gap, computed by the owner from its own constants. */
   gridTemplate: string
   gridGap: number
@@ -89,6 +72,8 @@ type ReaderItemListProps = {
   saveError: string | null
   setSaveError: (value: string | null) => void
   setSavingItemId: (value: string | null) => void
+  /** Opens the why-line prompt for an item, bringing back the words of a save that failed. */
+  startSave: (itemId: string) => void
   whyInputListRef: React.RefObject<HTMLInputElement | null>
   doSave: (itemId: string) => void | Promise<void>
   readToggle: (itemId: string, isRead: boolean, className: string) => React.ReactNode
@@ -123,9 +108,8 @@ export function ReaderItemList({
   virtualizer,
   rowRef,
   rowEstimate,
-  faviconByFeed,
   justMarked,
-  pendingSaveItemIds = NO_PENDING_SAVES,
+  pendingSaveItemIds,
   gridTemplate,
   gridGap,
   savingItemId,
@@ -134,6 +118,7 @@ export function ReaderItemList({
   saveError,
   setSaveError,
   setSavingItemId,
+  startSave,
   whyInputListRef,
   doSave,
   readToggle,
@@ -207,6 +192,7 @@ export function ReaderItemList({
                   onConfirm={() => void doSave(item.id)}
                   onCancel={() => { setSavingItemId(null); setSaveError(null) }}
                   onEscape={() => { setSavingItemId(null); setSaveError(null) }}
+                  inputRef={whyInputListRef}
                   stopPropagation
                   inlineError={saveError}
                   className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-border bg-background px-3 py-2 font-sans"
@@ -220,7 +206,6 @@ export function ReaderItemList({
                   id: item.id,
                   title: decodeEntities(item.title),
                   feedName: item.feedTitle,
-                  favicon: faviconByFeed.get(item.feedId),
                   time: relativeTime(item.publishedAt),
                   summary: item.summary ? cleanExcerpt(item.summary) : null,
                 }}
@@ -230,7 +215,7 @@ export function ReaderItemList({
                 strongSelected={gStrongSel}
                 justMarked={justMarked.has(item.id)}
                 onOpen={() => void openArticle(item)}
-                onToggleSave={() => { setSavingItemId(item.id); setWhyDraft(''); setSaveError(null) }}
+                onToggleSave={() => startSave(item.id)}
                 onUndo={() => void mark(item.id, 'undo')}
                 readControl={readToggle(
                   item.id,
@@ -259,7 +244,6 @@ export function ReaderItemList({
               isRead={Boolean(stateById[item.id]?.readAt)}
               isSel={selectedId === item.id}
               articleOpen={Boolean(openItem)}
-              favicon={faviconByFeed.get(item.feedId)}
               justMarked={justMarked}
               pendingSaveItemIds={pendingSaveItemIds}
               savingItemId={savingItemId}
@@ -268,6 +252,7 @@ export function ReaderItemList({
               saveError={saveError}
               setSaveError={setSaveError}
               setSavingItemId={setSavingItemId}
+              startSave={startSave}
               whyInputListRef={whyInputListRef}
               doSave={doSave}
               readToggle={readToggle}

@@ -132,8 +132,6 @@ type ReaderSidebarProps = {
   setNewFolderDraft: React.Dispatch<React.SetStateAction<string>>
   createFolderAndMove: (subscriptionId: string, name: string) => void | Promise<void>
 
-  faviconErrorIds: Set<string>
-  setFaviconErrorIds: React.Dispatch<React.SetStateAction<Set<string>>>
   feedMenuOpenId: string | null
   setFeedMenuOpenId: React.Dispatch<React.SetStateAction<string | null>>
   moveFeed: (subscriptionId: string, folderId: string | null) => void | Promise<void>
@@ -269,8 +267,6 @@ export function ReaderSidebar({
   newFolderDraft,
   setNewFolderDraft,
   createFolderAndMove,
-  faviconErrorIds,
-  setFaviconErrorIds,
   feedMenuOpenId,
   setFeedMenuOpenId,
   moveFeed,
@@ -742,25 +738,10 @@ export function ReaderSidebar({
                                 closeDrawerInto('unread')
                               }}
                             >
-                              {feed.faviconUrl && !faviconErrorIds.has(feed.feedId) ? (
-                                <img
-                                  data-testid="feed-favicon"
-                                  src={feed.faviconUrl}
-                                  alt=""
-                                  width={16}
-                                  height={16}
-                                  className="h-4 w-4 shrink-0 rounded-sm object-contain"
-                                  onError={() =>
-                                    setFaviconErrorIds((prev) => {
-                                      const next = new Set(prev)
-                                      next.add(feed.feedId)
-                                      return next
-                                    })
-                                  }
-                                />
-                              ) : (
-                                <Rss data-testid="feed-favicon-fallback" className="h-4 w-4 shrink-0 text-sidebar-foreground/60" aria-hidden />
-                              )}
+                              {/* The same neutral glyph for every feed (riverbed#8).
+                                  A publisher's image appears only where it was
+                                  published, inside an article body. */}
+                              <Rss data-testid="feed-glyph" className="h-4 w-4 shrink-0 text-sidebar-foreground/60" aria-hidden />
                               {/* Title takes the free space and ellipsizes; the
                                   count sits in its own in-flow column so any
                                   digit width (10, 104, 436…) is reserved and the
@@ -816,7 +797,7 @@ export function ReaderSidebar({
                               </button>
                             </DropdownMenuTrigger>
                             {/* FeedContextMenu (Claude Design revision): a header
-                                row (favicon + name + unread) above the actions,
+                                row (glyph + name + unread) above the actions,
                                 grouped Open/Refresh, Rename/Move/Copy-URL,
                                 Unsubscribe. "Mark all as read" and "Mute feed" from
                                 that design are deliberately NOT wired here — the
@@ -830,11 +811,7 @@ export function ReaderSidebar({
                               onCloseAutoFocus={(e) => e.preventDefault()}
                             >
                               <div className="mb-1 flex items-center gap-2.5 border-b border-border px-2 pb-2 pt-1">
-                                {feed.faviconUrl ? (
-                                  <img src={feed.faviconUrl} alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-sm object-contain" />
-                                ) : (
-                                  <Rss className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                                )}
+                                <Rss className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
                                 <div className="min-w-0">
                                   <p className="truncate text-[0.8rem] font-semibold text-foreground">{feed.feedTitle}</p>
                                   <p className="text-[0.72rem] text-muted-foreground">

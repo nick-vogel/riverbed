@@ -17,9 +17,9 @@ import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, Undo2 } from 'lu
 import React from 'react'
 import { ArticleView } from './ArticleView'
 import { KeyboardHint } from './KeyboardHint'
-import { SavePrompt } from './SavePrompt'
+import { SaveNote } from './SavePrompt'
 import { resolveContainment, type HistoryItem, type ItemLocalState, type MarkAction, type ReaderCapabilities, type UnreadItem } from './adapter'
-import { AMEND_SAVE_NOTE, EDGE_SWIPE_ZONE_PX, itemBtnClass, NO_PENDING_SAVES, SWIPE_THRESHOLD_PX } from './shared'
+import { AMEND_SAVE_NOTE, EDGE_SWIPE_ZONE_PX, itemBtnClass, SWIPE_THRESHOLD_PX } from './shared'
 
 type ReaderArticleSheetProps = {
   openItem: UnreadItem | null
@@ -57,7 +57,9 @@ type ReaderArticleSheetProps = {
   setWhyDraft: (value: string) => void
   saveError: string | null
   setSaveError: (value: string | null) => void
-  whyInputSheetRef: React.RefObject<HTMLInputElement | null>
+  /** Opens the why-line note for an article, bringing back the words of a save that failed. */
+  startSave: (itemId: string) => void
+  whyInputSheetRef: React.RefObject<HTMLTextAreaElement | null>
   doSave: (itemId: string) => void | Promise<void>
   /**
    * The items whose save is still sitting in the OUTBOX (AC 26), so the save
@@ -79,13 +81,8 @@ type ReaderArticleSheetProps = {
    * insisting on: a prop this file expects but no caller passes can bind to a
    * DOM global instead of failing to compile, and a second per-item prop spelled
    * differently in each component is exactly how that goes unnoticed.
-   *
-   * OPTIONAL with an empty-set default, as `ReaderItemList`'s is, because
-   * `demo.tsx` renders this component too and is out of scope on this branch.
-   * The typecheck oracle for the thread is unaffected: it lives at the
-   * `ReaderRow` call site inside `ReaderItemList`, where the prop is required.
    */
-  pendingSaveItemIds?: Set<string>
+  pendingSaveItemIds: Set<string>
   /** The why-lines of saves that failed, keyed by item id, for the in-sheet retry. */
   failedSaves: Record<string, string>
   saveBusy: (itemId: string) => boolean
@@ -128,9 +125,10 @@ export function ReaderArticleSheet({
   setWhyDraft,
   saveError,
   setSaveError,
+  startSave,
   whyInputSheetRef,
   doSave,
-  pendingSaveItemIds = NO_PENDING_SAVES,
+  pendingSaveItemIds,
   failedSaves,
   saveBusy,
   runSave,
@@ -150,6 +148,12 @@ export function ReaderArticleSheet({
   // `reader/adapter.ts`'s `FRAME_HEIGHT_CLASSES` carries the long form of that
   // warning. Every other class in the two strings below stays literal too.
   const positionClass = framed ? 'absolute' : 'fixed'
+  // Always narrower than its host wherever there is room to be, so the reader
+  // stays in view beside it and a click there closes it. The wide sheet exists
+  // to hold the side note, so it starts at the first window that fits both
+  // (70rem plus a strip to click). The breakpoint reads the WINDOW, which says
+  // nothing about a frame's width, so a framed host stays narrow.
+  const widthClass = framed ? 'max-w-[42rem]' : 'max-w-[42rem] min-[74rem]:max-w-[70rem]'
   // The defined null behaviour from `portalContainer`'s docblock: a requested
   // container that has not resolved means the sheet does not render, never that
   // Radix may fall back to `document.body` and paint over the marketing nav.
@@ -223,8 +227,8 @@ export function ReaderArticleSheet({
         // dismissal is bound to the edge rather than to "swipe right".
         //
         // Measured against the SHEET's own rect, not the viewport: the sheet
-        // is right-anchored and capped at 40rem, so on a tablet its left edge
-        // sits hundreds of px in and a viewport-relative test made the back
+        // is right-anchored and capped in width, so in a wide window its left
+        // edge sits well in and a viewport-relative test made the back
         // gesture unreachable at exactly the widths where it still has an
         // edge to grab.
         const sheetLeft = e.currentTarget.getBoundingClientRect().left
@@ -241,11 +245,20 @@ export function ReaderArticleSheet({
           setOpenItem(null)
           return
         }
+        // A drag inside the note selects text or moves the caret. It must never
+        // turn the page under a half-typed why-line. This sits BELOW the edge
+        // rule on purpose, so the back gesture still closes the note first.
+        if (t.target instanceof Element && t.target.closest('[data-save-note]')) return
         // The only caller passing closeAtEnd: a forward swipe past the last
         // article leaves the sheet. Arrows and pills stay inert at the ends.
         navigateSheet(dx < 0 ? 1 : -1, { closeAtEnd: true })
       }}
       onEscapeKeyDown={(e) => {
+        // The Escape that abandons an input-method composition is spent on that.
+        if (e.isComposing) {
+          e.preventDefault()
+          return
+        }
         // Innermost-first (AC 23): if the sheet's save-with-why prompt is
         // open, Esc closes the prompt and leaves the sheet open; a second
         // Esc (prompt now closed) lets Radix close the sheet.
@@ -311,7 +324,7 @@ export function ReaderArticleSheet({
       //    setting `scrollLeft = 500` moves a `hidden` box to 500 and leaves a
       //    `clip` box at 0. That is why the `pre` and `table` rules in
       //    ARTICLE_PROSE_CLASS scroll rather than clip.
-      className={`${positionClass} right-0 top-0 z-50 flex h-full w-full max-w-[40rem] flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-background font-serif shadow-xl focus:outline-none data-[state=open]:animate-in data-[state=open]:slide-in-from-right-4 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right-4`}
+      className={`${positionClass} right-0 top-0 z-50 flex h-full w-full ${widthClass} flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-background font-serif shadow-xl focus:outline-none data-[state=open]:animate-in data-[state=open]:slide-in-from-right-4 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right-4`}
     >
       {openItem && (() => {
         // Position of the open article within its source list, for the
@@ -324,25 +337,29 @@ export function ReaderArticleSheet({
         const atStart = sheetIdx <= 0
         const atEnd = sheetIdx < 0 || sheetIdx >= sheetTotal - 1
         const isRead = Boolean(stateById[openItem.id]?.readAt)
+        const saving = savingItemId === openItem.id
+        const saveFailed = failedSaves[openItem.id] !== undefined
         return (
-        <>
+        // The size container for the reading layout below. `flex-none`, because
+        // this is the panel's one flex child and must keep its full height for
+        // the panel to scroll it.
+        <div className="@container flex min-h-full w-full min-w-0 flex-none flex-col">
           {/* Sticky, blurred header. Row 1: Back on the left; on the
               right a quick-action pair (mark read / save) so a long
               article can be acted on without scrolling to the foot, then
               the "N of total" counter + prev/next pills (these drive
-              navigateSheet, the same path ArrowLeft/Right use). Row 2
-              (only while saving): the why-input, pinned here so it is
-              reachable from anywhere in a long article. */}
-          <div className="sticky top-0 z-10 min-w-0 border-b border-border/60 bg-background/80 font-sans backdrop-blur">
-            <div className="flex items-center justify-between gap-2 px-4 py-2.5">
+              navigateSheet, the same path ArrowLeft/Right use). A save that
+              failed reports under it, unless its note is open again. */}
+          <div data-article-toolbar className="sticky top-0 z-10 min-w-0 border-b border-border/60 bg-background/95 font-sans backdrop-blur">
+            <div className="flex items-center justify-between gap-2 px-2 py-2.5 @min-[23rem]:px-4">
               <button
                 type="button"
                 data-testid="close-article"
                 onClick={() => setOpenItem(null)}
-                className="inline-flex items-center gap-1 rounded-full border border-border bg-transparent py-1 pl-2 pr-3 text-[0.75rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="inline-flex min-h-8 min-w-9 items-center justify-center gap-1 rounded-full border border-border bg-transparent text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground pointer-coarse:min-h-9 @min-[23rem]:pl-2 @min-[23rem]:pr-3"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Back
+                <span className="sr-only @min-[23rem]:not-sr-only">Back</span>
               </button>
               <div className="flex items-center gap-1.5">
                 <button
@@ -359,8 +376,8 @@ export function ReaderArticleSheet({
                   }
                   className={
                     isRead
-                      ? 'inline-flex h-7 w-7 items-center justify-center rounded-full border border-transparent bg-ember-strong text-ember-foreground transition-colors'
-                      : 'inline-flex h-7 w-7 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                      ? 'inline-flex h-8 w-8 items-center justify-center rounded-full pointer-coarse:h-9 pointer-coarse:w-9 border border-transparent bg-ember-strong text-ember-foreground transition-colors'
+                      : 'inline-flex h-8 w-8 items-center justify-center rounded-full pointer-coarse:h-9 pointer-coarse:w-9 border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
                   }
                 >
                   {isRead ? <Undo2 className="h-4 w-4" /> : <Check className="h-4 w-4" />}
@@ -370,12 +387,8 @@ export function ReaderArticleSheet({
                   data-testid="save-top"
                   aria-label="Save"
                   title="Save"
-                  onClick={() => {
-                    setSavingItemId(openItem.id)
-                    setWhyDraft('')
-                    setSaveError(null)
-                  }}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  onClick={() => startSave(openItem.id)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full pointer-coarse:h-9 pointer-coarse:w-9 border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 >
                   <Bookmark className="h-4 w-4" />
                 </button>
@@ -396,7 +409,7 @@ export function ReaderArticleSheet({
                       aria-label="Previous article"
                       disabled={atStart}
                       onClick={() => navigateSheet(-1)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full pointer-coarse:h-9 pointer-coarse:w-9 border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
@@ -406,7 +419,7 @@ export function ReaderArticleSheet({
                       aria-label="Next article"
                       disabled={atEnd}
                       onClick={() => navigateSheet(1)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full pointer-coarse:h-9 pointer-coarse:w-9 border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <ChevronRight className="h-4 w-4" />
                     </button>
@@ -414,37 +427,16 @@ export function ReaderArticleSheet({
                 )}
               </div>
             </div>
-            {savingItemId === openItem.id && (
-              // reader-v4: Enter submits. Escape is left to the sheet's
-              // onEscapeKeyDown (innermost-first: closes the prompt first),
-              // so no onEscape is passed here.
-              <SavePrompt
-                value={whyDraft}
-                onChange={setWhyDraft}
-                onConfirm={() => void doSave(openItem.id)}
-                onCancel={() => { setSavingItemId(null); setSaveError(null) }}
-                inputRef={whyInputSheetRef}
-                // AC 26. Derived here from the whole set, the same way this
-                // component reads `stateById[openItem.id]` and
-                // `failedSaves[openItem.id]`, rather than taking a boolean the
-                // caller computed. This is the REACHABLE amend case: a save made
-                // from the sheet defers the article's removal, so the item is
-                // still open and still in the outbox when the prompt reopens.
-                note={pendingSaveItemIds.has(openItem.id) ? AMEND_SAVE_NOTE : undefined}
-                // `flex-wrap`, so the note lands on its own line under the input
-                // instead of squeezing the field. Nothing moves without a note:
-                // a single line that already fits never wraps.
-                className="flex flex-wrap items-center gap-1.5 border-t border-border/60 px-4 py-2"
-              />
-            )}
-            {failedSaves[openItem.id] !== undefined && (
+            {saveFailed && !saving && (
               // The keyboard-reachable twin of the failure toast. Inside
               // the sheet, so Radix's focus trap includes it; the toast
               // outside is aria-hidden while this is open.
               <div
                 data-testid="sheet-save-failed"
                 role="alert"
-                className="flex items-center justify-between gap-2 border-t border-border/60 px-4 py-2 font-sans text-[0.75rem] text-ember-text"
+                // Hung BELOW the header rather than inside it: the header is in
+                // flow, so growing it would push a half-read article down.
+                className="absolute inset-x-0 top-full flex items-center justify-between gap-2 border-y border-border bg-background px-4 py-2 font-sans text-[0.78rem] text-ember-text"
               >
                 <span>That save did not go through.</span>
                 <button
@@ -462,11 +454,6 @@ export function ReaderArticleSheet({
                 </button>
               </div>
             )}
-            {savingItemId === openItem.id && saveError && (
-              <p data-testid="save-error" className="border-t border-border/60 px-4 py-1.5 text-[0.75rem] text-ember-text">
-                {saveError}
-              </p>
-            )}
           </div>
           {/* ⚠ THE READING PANE IS `ArticleView`, NOT A SECOND COPY OF IT.
 
@@ -481,7 +468,14 @@ export function ReaderArticleSheet({
               the same pane rather than a look-alike. This is also what makes
               AC 27 true rather than merely green: the superseded branch
               imported `ArticleView` and never rendered it, which satisfies a
-              reachability gate while proving nothing. */}
+              reachability gate while proving nothing.
+
+              ⚠ THE SIDE COLUMN IS RESERVED WHETHER OR NOT THE NOTE IS OPEN, so
+              pressing Save changes neither the width of the text nor its place.
+              Below 66rem there is no column to reserve and this is a plain
+              block, NOT a one-column grid: a grid item's sticky range is its own
+              row, and the docked note has to travel the height of the article. */}
+          <div className="flex grow flex-col @min-[66rem]:grid @min-[66rem]:grid-cols-[minmax(0,42rem)_20rem] @min-[66rem]:justify-center @min-[66rem]:gap-x-8">
           <ArticleView
             feedTitle={openItem.feedTitle}
             title={openItem.title}
@@ -584,11 +578,7 @@ export function ReaderArticleSheet({
                   <button
                     type="button"
                     data-testid="save"
-                    onClick={() => {
-                      setSavingItemId(openItem.id)
-                      setWhyDraft('')
-                      setSaveError(null)
-                    }}
+                    onClick={() => startSave(openItem.id)}
                     className={itemBtnClass(false)}
                   >
                     Save
@@ -634,7 +624,27 @@ export function ReaderArticleSheet({
               </>
             }
           />
-        </>
+          {saving && (
+            // Enter submits. Escape is left to the sheet's onEscapeKeyDown
+            // (innermost-first: closes the note before the sheet).
+            <SaveNote
+              value={whyDraft}
+              onChange={setWhyDraft}
+              onConfirm={() => void doSave(openItem.id)} // doSave reports its own outcome in the note, the toast or the header
+              onCancel={() => { setSavingItemId(null); setSaveError(null) }}
+              inputRef={whyInputSheetRef}
+              // AC 26. Derived here from the whole set, the same way this
+              // component reads `stateById[openItem.id]` and
+              // `failedSaves[openItem.id]`, rather than taking a boolean the
+              // caller computed. This is the REACHABLE amend case: a save made
+              // from the sheet defers the article's removal, so the item is
+              // still open and still in the outbox when the note reopens.
+              note={pendingSaveItemIds.has(openItem.id) ? AMEND_SAVE_NOTE : undefined}
+              error={saveError ?? (saveFailed ? 'That save did not go through. Save again to retry.' : null)}
+            />
+          )}
+          </div>
+        </div>
         )
       })()}
     </DialogPrimitive.Content>

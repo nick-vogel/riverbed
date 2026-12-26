@@ -1,11 +1,10 @@
-import { Bookmark, Rss, Undo2 } from 'lucide-react'
+import { Bookmark, Undo2 } from 'lucide-react'
 import React from 'react'
 
-// The grid-view card (AC 23), built to the signed-off Claude Design component
-// (docs/design/components/GridCard.d.ts + .jsx): an optional 16:9 cover
-// (text-only when absent, which is the norm since RSS items carry no lead
-// image), a favicon + source byline, a serif title, a clamped summary, and a
-// Save / Mark-read footer. Read = grayscale cover + dimmed card.
+// The grid-view card (AC 23): the source and the time, a serif title, a clamped
+// summary, and a Save / Mark-read footer. TEXT ONLY (riverbed#8): no cover, no
+// favicon and no letter tile, so a picture never decides which story is read.
+// Read = dimmed card.
 //
 // Laid out by a pure-CSS grid (reader.tsx `GRID_TEMPLATE`), NOT virtualized: the
 // card sizes to its content (a `min-h-[172px]` floor, no fixed height and no
@@ -20,9 +19,6 @@ interface GridCardData {
   id: string
   title: string
   feedName?: string
-  favicon?: string | null
-  /** cover image URL; when absent the card renders text-only (no cover row) */
-  image?: string | null
   time?: string
   summary?: string | null
 }
@@ -33,7 +29,7 @@ interface GridCardProps {
   summaryLines?: number
   /** bold title */
   unread?: boolean
-  /** read treatment: grayscale cover + dimmed */
+  /** read treatment: dimmed */
   read?: boolean
   /** save toggle active (bookmark filled) */
   saved?: boolean
@@ -54,7 +50,6 @@ interface GridCardProps {
 
 export function GridCard(props: GridCardProps) {
   const { card, summaryLines = 3, unread = false, read = false, saved = false, selected = false, strongSelected = false, justMarked = false } = props
-  const letter = (card.feedName || '?').replace(/^the\s+/i, '').charAt(0).toUpperCase()
 
   return (
     <article
@@ -78,24 +73,9 @@ export function GridCard(props: GridCardProps) {
           in place of the card's own `unread-item`, which every gate that finds
           an item across layouts depends on. */}
       <div role="gridcell" data-testid="grid-card" className="flex min-h-0 flex-1 flex-col">
-      {card.image ? (
-        <div aria-hidden className={`aspect-video flex-none overflow-hidden bg-muted ${read ? 'grayscale' : ''}`}>
-          <img src={card.image} alt="" loading="lazy" className="h-full w-full object-cover" />
-        </div>
-      ) : null}
-
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-3.5 pt-3.5">
-        <div className="mb-2 flex items-center gap-1.5">
-          <span aria-hidden className="grid h-[18px] w-[18px] flex-none place-items-center overflow-hidden rounded-[4px] bg-muted">
-            {card.favicon ? (
-              <img src={card.favicon} alt="" width={18} height={18} className="h-full w-full object-cover" />
-            ) : card.feedName ? (
-              <span className="text-[0.6rem] font-bold leading-none text-muted-foreground">{letter}</span>
-            ) : (
-              <Rss className="h-3 w-3 text-muted-foreground" />
-            )}
-          </span>
-          <span className="truncate text-xs font-semibold text-foreground">{card.feedName || 'Source'}</span>
+        <div className="mb-2 flex items-baseline gap-1.5">
+          <span className="min-w-0 line-clamp-1 wrap-anywhere text-[0.78rem] font-semibold text-primary">{card.feedName || 'Source'}</span>
           {/* `suppressHydrationWarning` for the same reason as the list row's
               `<time>` (#80), and found by that ticket's sweep. `card.time` is a
               prop, but ReaderItemList fills it with `relativeTime(...)` during
@@ -104,14 +84,14 @@ export function GridCard(props: GridCardProps) {
               attribute suppresses this element's text only. /demo passes a fixed
               string here, so it is a no-op there. */}
           {card.time ? (
-            <span suppressHydrationWarning className="flex-none whitespace-nowrap text-xs text-muted-foreground">{`· ${card.time}`}</span>
+            <span suppressHydrationWarning className="flex-none whitespace-nowrap text-[0.78rem] text-muted-foreground">{`· ${card.time}`}</span>
           ) : null}
         </div>
 
         <h3
           data-testid="open-item"
           tabIndex={-1}
-          className={`m-0 font-serif text-[1.05rem] leading-snug tracking-[-0.01em] text-foreground outline-none ${unread && !read ? 'font-bold' : 'font-semibold'}`}
+          className={`m-0 wrap-anywhere font-serif text-[1.25rem] leading-[1.2] tracking-[-0.01em] text-foreground outline-none ${unread && !read ? 'font-bold' : 'font-semibold'}`}
           // allowlist: line-clamp count is content-dependent (fewer lines when a summary follows), a runtime value
           style={{ display: '-webkit-box', WebkitLineClamp: card.summary ? 3 : 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
         >
@@ -120,7 +100,7 @@ export function GridCard(props: GridCardProps) {
 
         {card.summary ? (
           <p
-            className="mt-2 text-[0.84rem] leading-relaxed text-muted-foreground"
+            className="mb-3.5 mt-2 wrap-anywhere text-[0.86rem] leading-relaxed text-muted-foreground"
             // allowlist: line-clamp count is a runtime prop value (summaryLines), not a static class
             style={{ display: '-webkit-box', WebkitLineClamp: summaryLines, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
           >
