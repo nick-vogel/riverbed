@@ -13,7 +13,8 @@
 //   (g) a failed save keeps the words, and reopening Save brings them back;
 //   (h) the docked note clears a simulated phone keyboard;
 //   (i) from 1024 up, and in the framed demo, the reader stays in view beside an
-//       open article and a click on it closes the article.
+//       open article and a click on it closes the article;
+//   (j) paging away from an open note closes it and keeps its words.
 //
 // ⚠ BOTH ENGINES, because they fail (d) differently. See `lib/reading-checks.mjs`.
 //
@@ -218,6 +219,36 @@ const checkFailedSave = async (page, held, label) => {
   await page.keyboard.press('Escape')
 }
 
+/** Runs LAST: paging marks stories read, and every check above needs their rows. */
+const checkPagingClosesNote = async (storageState) => {
+  const label = 'chromium 1280'
+  const browser = await chromium.launch({ headless: true })
+  const page = await openReader(await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', storageState }))
+  const WORDS = 'half a thought'
+  const sheet = page.getByTestId('article-sheet')
+  const showing = async (id) => {
+    await page.waitForSelector(`[data-testid="article-sheet"][data-item-id="${id}"] [data-testid="article-content"]`)
+    await sleep(100)
+  }
+  await openItem(page, ids.text)
+  await sheet.getByTestId('save-top').click()
+  await sheet.getByTestId('why-input').fill(WORDS)
+  await sheet.getByTestId('next-article').first().click()
+  await showing(ids.headline)
+  await sheet.getByTestId('prev-article').first().click()
+  await showing(ids.text)
+  // A note that came back holding the focus would take this key as a caret move.
+  await page.keyboard.press('ArrowRight')
+  const paged = await showing(ids.headline).then(() => true, () => false)
+  assert(paged, `(j) ${label}: after paging away from an open note and back, the arrow keys still turn the page`)
+  if (paged) await page.keyboard.press('ArrowLeft')
+  await showing(ids.text)
+  await sheet.getByTestId('save-top').click()
+  const back = await sheet.getByTestId('why-input').inputValue()
+  assert(back === WORDS, `(j) ${label}: and Save brings the words back (${JSON.stringify(back)})`)
+  await browser.close()
+}
+
 const run = async (name, type, storageState) => {
   const browser = await type.launch({ headless: true })
   // One context per width, one after another: they share a user, and the layout
@@ -300,6 +331,7 @@ try {
   await browser.close()
   await run('chromium', chromium, storageState)
   await run('webkit', webkit, storageState)
+  await checkPagingClosesNote(storageState)
 } finally {
   await cleanupRun()
 }

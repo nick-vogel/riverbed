@@ -186,6 +186,18 @@ describe('saving from an open article', () => {
     expect(within(article).getByRole<HTMLTextAreaElement>('textbox').value).toBe('')
   })
 
+  it('closes the note when you page away, and keeps the words for the next Save', async () => {
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: WORDS } })
+    fireEvent.click(within(article).getByTestId('next-article'))
+    await within(article).findByText('The browser is quietly becoming an operating system')
+    fireEvent.click(within(article).getByTestId('prev-article'))
+    await within(article).findByText(/The headline number is raw performance/)
+    expect(within(article).queryByRole('textbox')).toBeNull()
+    fireEvent.click(within(article).getByTestId('save-top'))
+    expect(within(article).getByRole<HTMLTextAreaElement>('textbox').value).toBe(WORDS)
+  })
+
   it('opens a pending note for editing and updates just that capture', async () => {
     const { article, why } = await openNote()
     fireEvent.change(why, { target: { value: WORDS } })

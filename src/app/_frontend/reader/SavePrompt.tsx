@@ -41,17 +41,17 @@ export function useSavePrompt(openId: string | undefined, outbox: OutboxSave[]) 
     else if (openId === savingItemId) whyInputSheetRef.current?.focus({ preventScroll: true })
   }, [openId, savingItemId])
   useEffect(() => {
-    const closedArticle = previousArticle.current && !openId
+    const leftArticle = previousArticle.current && previousArticle.current !== openId
     previousArticle.current = openId
-    if (closedArticle && savingItemId) {
-      // Back and backdrop dismissal must return focus to the row, not its
-      // underlying input. Keep the words available on the next explicit Save.
+    if (leftArticle && savingItemId) {
+      // Leaving by Back, the backdrop or paging must not leave a note that takes
+      // the focus later. Keep the words available on the next explicit Save.
       if (whyDraft) interruptedDrafts.current.set(savingItemId, whyDraft)
       setSavingItemId(null)
       setSaveError(null)
       return
     }
-    if (!closedArticle) focusPrompt()
+    if (!leftArticle) focusPrompt()
   }, [focusPrompt, openId, savingItemId])
 
   const startSave = useCallback((itemId: string) => {
