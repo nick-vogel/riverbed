@@ -72,7 +72,6 @@ type ReaderRowProps = {
   isSel: boolean
   /** Whether the article sheet is open, which is what makes a selection STRONG. */
   articleOpen: boolean
-  favicon?: string | null
   justMarked: Set<string>
   /**
    * Items whose save is still sitting in the OUTBOX (AC 26), so the prompt can
@@ -109,6 +108,8 @@ type ReaderRowProps = {
   saveError: string | null
   setSaveError: (value: string | null) => void
   setSavingItemId: (value: string | null) => void
+  /** Opens the why-line prompt for an item, bringing back the words of a save that failed. */
+  startSave: (itemId: string) => void
   whyInputListRef: React.RefObject<HTMLInputElement | null>
   doSave: (itemId: string) => void | Promise<void>
   /** The shared labeled read/unread toggle, rendered by the owner so both layouts agree. */
@@ -136,7 +137,6 @@ export function ReaderRow({
   isRead,
   isSel,
   articleOpen,
-  favicon,
   justMarked,
   pendingSaveItemIds,
   savingItemId,
@@ -145,6 +145,7 @@ export function ReaderRow({
   saveError,
   setSaveError,
   setSavingItemId,
+  startSave,
   whyInputListRef,
   doSave,
   readToggle,
@@ -167,6 +168,14 @@ export function ReaderRow({
   const strongSel = isSel && articleOpen
   const softSel = isSel && !articleOpen
   const meta = strongSel ? 'text-primary-foreground/70' : 'text-muted-foreground'
+  const source = strongSel ? 'text-primary-foreground' : 'text-primary'
+  // The text gives up its trailing edge exactly when the buttons are there to
+  // take it: on hover, on keyboard focus inside the cluster, and on River's
+  // auto-read row, whose Undo is pinned. At rest the row uses its full width.
+  // The widths are the cluster's own (Mark unread + Save, plus Undo).
+  const reserveActions = justMarked.has(item.id)
+    ? 'pr-44'
+    : 'group-hover:pr-36 group-has-[[data-row-actions]:focus-within]:pr-36'
   // Per-row actions, kept in the DOM + clickable but revealed on
   // hover (Feedly/Gmail pattern) so the default row stays clean. The
   // read/unread state is ONE labeled toggle (AC 2), not an icon pair.
@@ -187,11 +196,7 @@ export function ReaderRow({
         type="button"
         data-testid="save"
         aria-label="Save with a reason"
-        onClick={() => {
-          setSavingItemId(item.id)
-          setWhyDraft('')
-          setSaveError(null)
-        }}
+        onClick={() => startSave(item.id)}
         className={rowIconCls}
       >
         <Bookmark className="h-4 w-4" />
@@ -484,11 +489,7 @@ export function ReaderRow({
         settleRowSwipe()
         if (action === 'read') void markReadWithUndo(item)
         else if (action === 'unread') void mark(item.id, 'unread')
-        else {
-          setSavingItemId(item.id)
-          setWhyDraft('')
-          setSaveError(null)
-        }
+        else startSave(item.id)
       }}
       onTouchCancel={() => {
         // A cancelled touch (a call arriving, the system taking the
@@ -627,20 +628,22 @@ export function ReaderRow({
           // at the same moment and chose this one (2026-08-06). The marker
           // staying at full strength on a read row is intended, not a side
           // effect. Do not "restore" the old arrangement as a bug fix.
-          className={`relative box-border h-full touch-pan-y border-b border-border px-4 py-2.5 ${strongSel ? 'bg-primary text-primary-foreground' : softSel ? 'bg-accent shadow-[inset_3px_0_0_0_var(--primary)]' : 'bg-background hover:bg-accent'}`}
+          className={`relative box-border h-full touch-pan-y border-b border-border px-4 ${density === 'condensed' ? 'py-1 sm:py-2.5' : 'py-2.5'} ${strongSel ? 'bg-primary text-primary-foreground' : softSel ? 'bg-accent shadow-[inset_3px_0_0_0_var(--primary)]' : 'bg-background hover:bg-accent'}`}
         >
-        <div className={`relative flex h-full gap-2.5 ${density === 'condensed' ? 'items-center' : 'items-start'} ${isRead ? 'opacity-60' : ''}`} role="gridcell">
+        <div className={`relative flex h-full ${density === 'condensed' ? 'items-center' : 'items-start'} ${isRead ? 'opacity-60' : ''}`} role="gridcell">
           <ArticleCardBody
             title={item.title}
             feedTitle={item.feedTitle}
             publishedAt={item.publishedAt}
             summary={item.summary}
-            favicon={favicon}
             isRead={isRead}
             density={density}
             meta={meta}
+            source={source}
+            reserveActions={reserveActions}
           />
           <div
+            data-row-actions
             // Still stops propagation, so pressing a button never ALSO
             // opens the article. The handler survives the container being
             // pointer-events-none: a click on a button bubbles up THROUGH
@@ -711,17 +714,18 @@ export function ReaderRow({
             // It is a transient affordance on one row, not chrome on all of
             // them, and it is the recovery route for an action the user did not
             // ask for. gate-mode covers it.
-            className={`pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-md py-1 pl-10 pr-1 ${
+            //
+            // riverbed#8: THE CLUSTER SITS ON THE SOURCE LINE, not across the
+            // row. It used to span the full height with a wash behind it, which
+            // covered the end of the headline and the summary, the two things a
+            // reader is choosing by. `reserveActions` keeps the end of that line
+            // empty, so nothing is behind the buttons and no wash is needed. A
+            // condensed row is one line, so there the cluster is centred on it.
+            className={`pointer-events-none absolute right-0 flex items-center gap-0.5 ${density === 'condensed' ? 'inset-y-0' : '-top-2 h-7'} ${
               justMarked.has(item.id)
                 ? 'opacity-100 [&_button]:pointer-events-auto'
                 : 'opacity-0 transition-opacity group-hover:opacity-100 group-hover:[&_button]:pointer-events-auto focus-within:opacity-100 focus-within:[&_button]:pointer-events-auto'
             }`}
-            // allowlist: a left-fading wash so the hover actions read as sitting
-            // OVER the row (covering the meta/summary) rather than tangling with
-            // the text behind them (comfortable-density overlap, Nick 2026-07-22).
-            style={{
-              background: `linear-gradient(to left, ${strongSel ? 'var(--primary)' : 'var(--accent)'} 74%, transparent)`,
-            }}
           >
             {actionButtons}
           </div>

@@ -793,9 +793,16 @@ assert(
     }, top)
     await sleep(600)
   }
+  // With the shorter toolbar the remaining items fit the tall phone after
+  // the preceding swipes. Use a short phone for this gesture and prove that
+  // scrollTop actually crosses the row instead of clamping silently.
+  const viewport = page.viewportSize()
+  await page.setViewportSize({ ...viewport, height: 640 })
   await setScroll(0)
   const topRowId = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
   await setScroll(ROW_H + 12)
+  const actual = await list.evaluate((el) => el.scrollTop)
+  assert(actual > ROW_H, `item 9: a whole row scrolled past (${actual}px)`)
 
   const autoRow = page.locator(`[data-testid="unread-item"][data-item-id="${topRowId}"]`)
   // PRECONDITION: River really did auto-read the row. Without it every claim
@@ -805,6 +812,8 @@ assert(
   assert(undoCount === 1, `item 9 precondition: scrolling a row fully past auto-read it, so there is an Undo to find (${undoCount})`)
 
   if (undoCount === 1) {
+    // Hit-test the actual button after scrolling the marked row back into view.
+    await setScroll(0)
     const undoSample = await autoRow.evaluate((row) => {
       const undo = row.querySelector('[data-testid="undo"]')
       const cluster = undo.parentElement
@@ -838,6 +847,7 @@ assert(
     )
   }
   await setScroll(0)
+  await page.setViewportSize(viewport)
 }
 
 // ---- item 6a: an edge swipe closes the sheet, an inner swipe still pages ---

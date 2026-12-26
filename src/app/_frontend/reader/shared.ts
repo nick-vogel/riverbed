@@ -43,31 +43,6 @@ export const fieldClass =
   'w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-[0.8rem] pointer-coarse:text-[1rem] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
- * The empty-set default for the `pendingSaveItemIds` prop (AC 26), which names
- * the items whose save is still sitting in the outbox so a save prompt can say
- * the commit will amend that save rather than add a second one.
- *
- * ⚠ ONE CONSTANT, IMPORTED TWICE, rather than a copy per component. Both
- * `ReaderItemList` and `ReaderArticleSheet` declare the prop OPTIONAL, because
- * `demo.tsx` renders both and is out of scope on this branch, so both need the
- * same default. Two module-scope copies would be two places for the reasoning
- * below to rot, and this file is already where the reader's cross-component
- * constants live.
- *
- * ⚠ MODULE SCOPE, NOT `= new Set()` IN THE DESTRUCTURING. A default expression
- * is evaluated on every render, and both components re-render on every scroll
- * frame of a virtualized list, so an inline literal would allocate a set per
- * frame for the one route that never uses it.
- *
- * Defaulting to EMPTY is the correct fail-open reading, not a placeholder: a
- * caller with no answer means "no item is known to have a pending save", so the
- * note is simply absent and the save still commits. AC 26's guarantee does not
- * rest on this set at all — `app-save.ts` amends on a unique `(user, item)`
- * index — so an absent note costs a sentence of explanation, never a capture.
- */
-export const NO_PENDING_SAVES: Set<string> = new Set()
-
-/**
  * The amend note's copy (AC 26): what the save prompt says when the item already
  * has a save waiting in the outbox.
  *
@@ -134,7 +109,7 @@ export function relativeTime(iso?: string | null): string {
 // case. Ordinary titles are unaffected, because both values break only where a
 // word cannot fit.
 export const ARTICLE_TITLE_CLASS =
-  'mb-3 wrap-anywhere text-[2rem] font-semibold leading-[1.15] [text-wrap:balance]'
+  'mb-3 wrap-anywhere font-serif text-[clamp(2rem,4.6cqw,3rem)] font-semibold leading-[1.08] tracking-[-0.015em] [text-wrap:balance]'
 
 // The article-body prose typography for a rendered article's HTML. Shared so
 // the reader's sheet and the demo's article view read identically.
@@ -148,7 +123,7 @@ export const ARTICLE_TITLE_CLASS =
 // that can be wider than the column has to scroll INSIDE its own box rather
 // than widen the article.
 export const ARTICLE_PROSE_CLASS = [
-  'text-[1.15rem] leading-relaxed',
+  'text-[1.125rem] leading-[1.56] @min-[40rem]:text-[1.25rem] @min-[40rem]:leading-[1.55]',
   // Break only where a word genuinely cannot fit, so ordinary prose is
   // untouched but a 60-character URL wraps instead of overflowing.
   //

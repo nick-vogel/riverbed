@@ -303,8 +303,8 @@ type ReaderLayoutCapability = {
  * interpolation specifically.
  *
  * So the class is looked up by the pair rather than built from it. Literal
- * arbitrary values do compile — the article sheet's `max-w-[40rem]` in
- * `reader.tsx` is one. Adding a new pair means adding a literal here, on
+ * arbitrary values do compile — the article sheet's `max-w-[42rem]` in
+ * `ReaderArticleSheet.tsx` is one. Adding a new pair means adding a literal here, on
  * purpose.
  */
 const FRAME_HEIGHT_CLASSES = {

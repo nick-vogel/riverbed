@@ -16,7 +16,7 @@
 // supply once at render and have go stale in a long-open tab.
 
 import React from 'react'
-import { AlertTriangle, Clock, Quote, RefreshCw, Rss, Trash2 } from 'lucide-react'
+import { AlertTriangle, Clock, RefreshCw, Trash2 } from 'lucide-react'
 import { decodeEntities } from '../../../lib/textDecode'
 import { EmptyState } from './EmptyState'
 import { resolveCapabilities, type OutboxSave, type ReaderCapabilities } from './adapter'
@@ -36,7 +36,11 @@ type ReaderOutboxViewProps = {
    */
   scrollRef?: React.Ref<HTMLDivElement>
   outbox: OutboxSave[]
-  /** The count the header reports, computed by the owner from the same list. */
+  /**
+   * Every save not yet in the vault: this list plus any request still in flight.
+   * The header splits it into the ones waiting their turn and the ones that
+   * failed, because only the second kind needs the reader to do something.
+   */
   outboxPending: number
   /** The save whose Remove is armed, or null. */
   confirmRemoveId: string | null
@@ -74,6 +78,8 @@ export function ReaderOutboxView({
   // badge would be the demo lying about itself (AC 14).
   const showStallMarker = resolveCapabilities(capabilities).outboxStallMarker
   const showCapture = resolveCapabilities(capabilities).capturePreview
+  const failedCount = outbox.filter((save) => save.status === 'error').length
+  const waitingCount = Math.max(0, outboxPending - failedCount)
   return (
     <div
       data-testid="outbox-list"
@@ -87,9 +93,11 @@ export function ReaderOutboxView({
       className="flex min-h-0 flex-1 flex-col font-sans"
     >
       <div className="border-b border-border px-6 py-4">
-        <h1 className="text-[1.3rem] font-bold tracking-tight">Outbox</h1>
+        <h1 className="font-serif text-[1.5rem] font-semibold leading-tight tracking-[-0.015em] sm:text-[1.9rem]">Outbox</h1>
         <p data-testid="outbox-summary" className="mt-0.5 text-[0.8rem] text-muted-foreground">
-          {outboxPending > 0 ? `${outboxPending} waiting to sync` : 'Nothing waiting to sync'}
+          {waitingCount > 0 ? `${waitingCount} waiting to sync` : failedCount === 0 ? 'Nothing waiting to sync' : null}
+          {waitingCount > 0 && failedCount > 0 ? ' · ' : null}
+          {failedCount > 0 ? <span className="font-semibold text-destructive">{`${failedCount} failed`}</span> : null}
         </p>
       </div>
 
@@ -149,41 +157,42 @@ export function ReaderOutboxView({
                 data-testid="outbox-item"
                 data-save-id={save.id}
                 data-status={save.status}
-                className="relative flex items-start gap-3 border-b border-border px-6 py-4"
+                className="flex flex-col gap-x-6 gap-y-3 border-b border-border px-6 py-5 sm:flex-row sm:items-start"
               >
-                <span aria-hidden className="mt-0.5 grid h-5 w-5 flex-none place-items-center overflow-hidden rounded-[5px] bg-muted">
-                  {save.faviconUrl ? (
-                    <img src={save.faviconUrl} alt="" className="h-5 w-5 object-cover" />
-                  ) : (
-                    <Rss className="h-3 w-3 text-muted-foreground" />
-                  )}
-                </span>
                 <div className="min-w-0 flex-1">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
-                    <p className="font-serif text-[0.95rem] font-semibold leading-snug tracking-[-0.01em]">
-                      {decodeEntities(save.title ?? 'Untitled')}
-                    </p>
-                    <span
-                      data-testid="outbox-status"
-                      className={`inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-[0.72rem] font-semibold ${badge.cls}`}
-                    >
-                      {badge.icon}
-                      {badge.label}
-                    </span>
-                  </div>
-                  <p className="mb-2 text-[0.75rem] text-muted-foreground">
-                    {save.feedTitle}
-                    {` · saved ${relativeTime(save.savedAt)}`}
+                  {/* The reader's own words lead. The headline and the source are
+                      how they remember what the words were about. */}
+                  <p
+                    data-testid="outbox-why"
+                    className="wrap-anywhere border-l-[3px] border-ember pl-3.5 font-serif text-[1.25rem] italic leading-snug text-foreground sm:text-[1.4rem]"
+                  >
+                    {save.why}
                   </p>
-                  <div className="flex gap-2 rounded-md bg-muted px-2.5 py-2">
-                    <Quote className="mt-0.5 h-3.5 w-3.5 flex-none text-ember-text" />
-                    <p className="text-[0.8rem] leading-relaxed text-foreground">{save.why}</p>
-                  </div>
-                  {save.status === 'error' && save.errorReason ? (
-                    <p data-testid="outbox-error-reason" className="mt-1.5 flex items-center gap-1.5 text-[0.75rem] text-destructive">
-                      <AlertTriangle className="h-3.5 w-3.5 flex-none" />
-                      {save.errorReason}
-                    </p>
+                  <p className="mt-3 wrap-anywhere text-[0.92rem] font-semibold leading-snug">
+                    {decodeEntities(save.title ?? 'Untitled')}
+                  </p>
+                  <p className="mt-0.5 wrap-anywhere text-[0.8rem] text-muted-foreground">
+                    {save.feedTitle}
+                    {` · Saved ${relativeTime(save.savedAt)}`}
+                  </p>
+                  {save.status === 'error' ? (
+                    // Retry sits beside the reason it is needed, as a word.
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.8rem] text-destructive">
+                      {save.errorReason ? (
+                        <p data-testid="outbox-error-reason" className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
+                          <AlertTriangle className="h-3.5 w-3.5 flex-none" aria-hidden />
+                          {save.errorReason}
+                        </p>
+                      ) : null}
+                      <button
+                        type="button"
+                        data-testid="outbox-retry"
+                        onClick={() => void onRetry(save.id)} // the owner reports the retry through this row's own status
+                        className="inline-flex min-h-8 items-center rounded-md border border-border px-3 font-semibold text-foreground transition-colors hover:bg-muted"
+                      >
+                        Retry
+                      </button>
+                    </div>
                   ) : null}
                   {showStallMarker &&
                   save.status === 'pending' &&
@@ -233,23 +242,20 @@ export function ReaderOutboxView({
                     Cancel/Remove pair (a misclick doesn't destroy a
                     capture); Remove then runs the delete + Undo toast.
 
-                    The pair OVERLAYS the row rather than sitting in the
+                    The pair OVERLAYS the actions rather than sitting in the
                     flex flow. In flow it took real width from the
                     min-w-0 text column, and at 390px arming it reflowed
                     the whole row (title 178px -> 116px, why-line 224px
                     -> 74px, height 139px -> 246px): the capture you are
                     deciding whether to delete rewrapped underneath the
                     decision. Absolute + its own background keeps the row
-                    geometry byte-identical either way. */}
+                    geometry byte-identical either way. The actions column is
+                    as wide as the pair, so it never covers the note. */}
+                <div className="relative flex min-h-9 flex-none items-center sm:min-w-[12.5rem] sm:justify-end">
                 {confirming ? (
                   <div
                     data-testid="outbox-remove-confirm-bar"
-                    // Vertically centred and only as tall as itself, not
-                    // `inset-y-0`: a full-height slab covered 64% of the title
-                    // and most of the why-line, so it hid the capture you are
-                    // deciding whether to delete. The point of overlaying rather
-                    // than reflowing was to keep that text readable.
-                    className="absolute right-4 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-[0.75rem] shadow-sm backdrop-blur-[2px]"
+                    className="absolute inset-y-0 right-0 z-10 flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-card px-2.5 text-[0.75rem] shadow-sm"
                   >
                     <span className="text-muted-foreground">Remove?</span>
                     <button
@@ -270,24 +276,19 @@ export function ReaderOutboxView({
                     </button>
                   </div>
                 ) : null}
-                {/* While the confirm bar is up, the trash/retry cluster is
+                {/* While the confirm bar is up, the status and trash are
                     still rendered underneath it (that is what keeps the row's
                     geometry identical), so it must leave the tab order too —
                     otherwise a keyboard user tabs past Cancel and Remove onto
                     an invisible control and Enter appears to do nothing. */}
-                <div className="flex flex-none gap-0.5" aria-hidden={confirming} inert={confirming ? true : undefined}>
-                    {save.status === 'error' ? (
-                      <button
-                        type="button"
-                        aria-label="Retry"
-                        title="Retry"
-                        data-testid="outbox-retry"
-                        onClick={() => void onRetry(save.id)}
-                        className="grid h-8 w-8 place-items-center rounded-md text-primary transition-colors hover:bg-muted"
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                      </button>
-                    ) : null}
+                <div className="flex flex-1 items-center justify-between gap-2 sm:flex-none" aria-hidden={confirming} inert={confirming ? true : undefined}>
+                    <span
+                      data-testid="outbox-status"
+                      className={`inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-[0.72rem] font-semibold ${badge.cls}`}
+                    >
+                      {badge.icon}
+                      {badge.label}
+                    </span>
                     <button
                       type="button"
                       aria-label="Remove from outbox"
@@ -298,6 +299,7 @@ export function ReaderOutboxView({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                </div>
                 </div>
               </div>
             )

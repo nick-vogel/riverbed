@@ -1,0 +1,244 @@
+// @vitest-environment jsdom
+//
+// Reading and saving through the real `/demo`, on its real fixture adapter
+// (riverbed#8). `/demo` and `/reader` render the same reading modules, so what
+// is held here about the list, the article, the note and the Outbox is held for
+// both. The assertion contract is `src/test/renderDom.ts`'s.
+//
+// Geometry is not here, because jsdom performs no layout. That the article stays
+// still, and that the note is beside it or below it, is `gate-reading-first.mjs`.
+
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { renderDom } from '../../test/renderDom'
+import { DemoBody } from './demo'
+
+/** Set per test: the next this-many saves are refused by the adapter. */
+const control = vi.hoisted(() => ({ refuseSaves: 0, folderEditing: false }))
+
+vi.mock('./readerFixtureAdapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./readerFixtureAdapter')>()
+  return {
+    ...actual,
+    createFixtureAdapter: () => {
+      const adapter = actual.createFixtureAdapter()
+      return {
+        ...adapter,
+        capabilities: { ...adapter.capabilities, folderEditing: control.folderEditing },
+        save: (itemId: string, why: string) => {
+          if (control.refuseSaves === 0) return adapter.save(itemId, why)
+          control.refuseSaves -= 1
+          return Promise.reject(new Error('refused by the test'))
+        },
+      }
+    },
+  }
+})
+
+const DESKTOP_WIDTH_PX = 1280
+const STORY = "Apple's next chip is a bet on on-device AI"
+const WORDS = 'Privacy and latency decide the next platform'
+
+beforeAll(() => {
+  // The list is virtualized and renders only the rows its viewport has room for.
+  // jsdom reports every box as 0px, so without a height there are no rows.
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 900 })
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 900 })
+  // River's auto-mark watches rows leave the top of the list. Nothing scrolls in
+  // jsdom, so an observer that never reports is the true answer.
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
+})
+
+beforeEach(() => {
+  control.refuseSaves = 0
+  control.folderEditing = false
+  vi.spyOn(console, 'error').mockImplementation(() => {}) // the mutation core logs a refused save
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const renderDemo = async () => {
+  renderDom(<DemoBody />, DESKTOP_WIDTH_PX)
+  await screen.findByRole('heading', { name: STORY })
+}
+
+const openStory = async () => {
+  await renderDemo()
+  fireEvent.click(screen.getByRole('heading', { name: STORY }))
+  const article = await screen.findByRole('dialog', { name: STORY })
+  await within(article).findByText(/The headline number is raw performance/)
+  return article
+}
+
+const openNote = async () => {
+  const article = await openStory()
+  fireEvent.click(within(article).getAllByRole('button', { name: 'Save' })[0]!)
+  return { article, why: within(article).getByRole('textbox', { name: 'Why keep this?' }) }
+}
+
+const openOutbox = async () => {
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Back' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(screen.getByTestId('nav-outbox'))
+  return screen.findByTestId('outbox-item')
+}
+
+describe('stories are text', () => {
+  // The fixture feeds DO carry favicons, so an image here is one the reader drew.
+  it.each(['Condensed', 'Comfortable', 'Full', 'Grid'])('names the source in words in the %s list, with no publisher image', async (view) => {
+    await renderDemo()
+    fireEvent.click(screen.getByRole('button', { name: view }))
+
+    const story = screen.getByRole('row', { name: new RegExp(STORY) })
+    expect(within(story).getByText('The Verge')).toBeTruthy()
+    expect(story.querySelectorAll('img')).toHaveLength(0)
+  })
+
+  it('marks every feed in the sidebar with the same neutral glyph', async () => {
+    await renderDemo()
+
+    for (const feed of ['The Verge', 'Ars Technica']) {
+      const row = screen.getByTitle(feed)
+      expect(within(row).getByTestId('feed-glyph')).toBeTruthy()
+      expect(row.querySelectorAll('img')).toHaveLength(0)
+    }
+  })
+
+  it('uses the glyph in a feed\'s menu too', async () => {
+    control.folderEditing = true
+    await renderDemo()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Manage The Verge' }), { key: 'Enter' })
+
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getByText('The Verge')).toBeTruthy()
+    expect(menu.querySelectorAll('svg').length).toBeGreaterThan(0)
+    expect(menu.querySelectorAll('img')).toHaveLength(0)
+  })
+})
+
+describe('the reading scope', () => {
+  it('says how much is unread beside the name of what is open', async () => {
+    await renderDemo()
+    expect(within(screen.getByTestId('scope-strip')).getByText('(6)')).toBeTruthy()
+  })
+})
+
+describe('saving from an open article', () => {
+  it('opens a labelled why-line with the focus in it', async () => {
+    const { why } = await openNote()
+    expect(document.activeElement).toBe(why)
+  })
+
+  it('saves on Enter, and the Outbox leads with the words', async () => {
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: WORDS } })
+    fireEvent.keyDown(why, { key: 'Enter' })
+    await waitFor(() => expect(within(article).queryByRole('textbox')).toBeNull())
+
+    const saved = await openOutbox()
+    const words = within(saved).getByText(WORDS, { selector: 'p' })
+    const title = within(saved).getByText(STORY, { selector: 'p' })
+    expect(words.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(saved.querySelectorAll('img')).toHaveLength(0)
+  })
+
+  it('leaves the Enter that accepts an input-method word to the input method', async () => {
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: 'かわ' } })
+    fireEvent.keyDown(why, { key: 'Enter', isComposing: true })
+    expect(within(article).getByRole('textbox')).toBe(why)
+  })
+
+  it('refuses a blank note and says so on the field', async () => {
+    const { article, why } = await openNote()
+    fireEvent.keyDown(why, { key: 'Enter' })
+
+    expect(within(article).getByRole('alert').textContent).toBe('A why-line is required.')
+    expect(within(article).getByRole('textbox', { description: /A why-line is required\./ })).toBe(why)
+  })
+
+  it('keeps what is typed when Save is pressed again', async () => {
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: WORDS } })
+    fireEvent.click(within(article).getAllByRole('button', { name: 'Save' })[0]!)
+    expect(within(article).getByRole<HTMLTextAreaElement>('textbox').value).toBe(WORDS)
+  })
+
+  it('keeps drafts separate when paging and forgets a canceled draft', async () => {
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: WORDS } })
+    fireEvent.click(within(article).getByTestId('next-article'))
+    await within(article).findByText('The browser is quietly becoming an operating system')
+    fireEvent.keyDown(document, { key: 's' })
+    const second = within(article).getByRole<HTMLTextAreaElement>('textbox')
+    expect(second.value).toBe('')
+    fireEvent.change(second, { target: { value: 'The desktop analogy' } })
+    fireEvent.click(within(article).getByTestId('prev-article'))
+    await within(article).findByText(/The headline number is raw performance/)
+    fireEvent.click(within(article).getByTestId('save-top'))
+    expect(within(article).getByRole<HTMLTextAreaElement>('textbox').value).toBe(WORDS)
+    fireEvent.click(within(article).getByTestId('cancel-save'))
+    fireEvent.click(within(article).getByTestId('save-top'))
+    expect(within(article).getByRole<HTMLTextAreaElement>('textbox').value).toBe('')
+  })
+
+  it('opens a pending note for editing and updates just that capture', async () => {
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: WORDS } })
+    fireEvent.keyDown(why, { key: 'Enter' })
+    await screen.findByTestId('outbox-pending-count')
+
+    fireEvent.click(within(article).getByTestId('save-top'))
+    const editor = within(article).getByRole<HTMLTextAreaElement>('textbox')
+    expect(editor.value).toBe(WORDS)
+    expect(within(article).getByTestId('save-note').textContent).toContain('update')
+    const edited = `${WORDS} on the device.`
+    fireEvent.change(editor, { target: { value: edited } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await openOutbox()
+    // The fixture adapter replaces the row when the edit settles.
+    await waitFor(() => expect(screen.getByTestId('outbox-why').textContent).toBe(edited))
+    expect(screen.getByTestId('outbox-capture').textContent).toContain(`why: ${edited}`)
+    expect(screen.getAllByTestId('outbox-item')).toHaveLength(1)
+  })
+
+  it('gives back the words of a save that failed, and sends them on the retry', async () => {
+    control.refuseSaves = 1
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: WORDS } })
+    fireEvent.keyDown(why, { key: 'Enter' })
+
+    const alert = await within(article).findByRole('alert')
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeTruthy()
+
+    fireEvent.click(within(article).getAllByRole('button', { name: 'Save' })[0]!)
+    const again = within(article).getByRole<HTMLTextAreaElement>('textbox')
+    expect(again.value).toBe(WORDS)
+    fireEvent.keyDown(again, { key: 'Enter' })
+    await waitFor(() => expect(within(article).queryByRole('alert')).toBeNull())
+
+    expect(within(await openOutbox()).getByText(WORDS, { selector: 'p' })).toBeTruthy()
+  })
+})
+
+describe('touch, with a note open', () => {
+  /** A one-finger horizontal drag across an element. */
+  const drag = (el: Element, fromX: number, toX: number) => {
+    act(() => {
+      const down = [{ clientX: fromX, clientY: 300 }]
+      fireEvent.touchStart(el, { touches: down, changedTouches: down })
+      fireEvent.touchEnd(el, { changedTouches: [{ clientX: toX, clientY: 300, target: el }] })
+    })
+  }
+
+  it('does not turn the page when a finger drags across the note', async () => {
+    const { why } = await openNote()
+    drag(why, 300, 120)
+    expect(screen.getByRole('dialog', { name: STORY })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Why keep this?' })).toBe(why)
+  })
+})

@@ -135,8 +135,16 @@ export function ReaderShell({
         <SidebarInset as="div" className="min-h-0 min-w-0 overflow-hidden">
         <Landmark {...landmarkProps} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden font-sans">
           {toolbar}
-          {inUnread && scopeStrip}
-          {inUnread && actionBar}
+          {/* Where you are, how much is left, and what you can do about it, as ONE
+              head. The two stay separate modules in this order (scope name, then
+              actions, then the list); what they share is the row, and the
+              actions drop under the name when a phone has no room for both. */}
+          {inUnread && (scopeStrip || actionBar) && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3 sm:py-5">
+              {scopeStrip}
+              {actionBar}
+            </div>
+          )}
           {/* The content area fills the remaining height and is the ONLY thing
               that scrolls, so the browser never double-scrolls. What the shell
               is locked TO depends on `rootHeightClass` above and the two are not

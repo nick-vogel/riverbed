@@ -20,7 +20,7 @@ import { resolveCapabilities, type ActiveView, type Density, type Layout, type M
 // reserved for the logo + accents, never a painted control bar.
 function segBtnClass(active: boolean): string {
   return [
-    'inline-flex h-7 w-8 items-center justify-center rounded transition-colors',
+    'inline-flex h-7 w-8 items-center justify-center rounded transition-colors pointer-coarse:h-9',
     active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
   ].join(' ')
 }
@@ -62,14 +62,15 @@ export function ReaderToolbar({
   const showThemeControl = resolveCapabilities(capabilities).themeControl
   // Main-column toolbar: a single sidebar trigger — the SAME control on
   // mobile (opens the off-canvas drawer) and desktop (toggles the icon rail),
-  // always in this one spot, never relocating (AC 12) — plus the
-  // view/layout/density/theme controls on the right. Same height as the former
-  // app header so the scroll geometry is unchanged.
+  // always in this one spot, never relocating (AC 12) — then the reading mode,
+  // with the layout/density/theme controls on the right.
   return (
-    <div data-testid="reader-toolbar" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background px-5 py-3">
+    <div data-testid="reader-toolbar" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background px-3 py-2 sm:px-4 sm:py-3">
       <SidebarTrigger data-testid="sidebar-toggle" aria-label="Toggle sidebar" aria-pressed={sidebarCollapsed} className="-ml-1" />
-      <div className="ml-auto">
-    <div className="flex flex-wrap items-center justify-end gap-2">
+      {/* The reader's extra theme switch makes the controls too wide for one
+          phone row. Let mode sit beside the trigger and wrap the view controls
+          together. The narrower framed demo fits all controls below the trigger. */}
+      <div className={`min-w-0 flex-wrap items-center gap-2 md:flex md:flex-1 md:basis-auto ${showThemeControl ? 'contents' : 'flex basis-full'}`}>
       {/* Mode/layout/density only affect the reading list, so they show ONLY in
           the unread view — in Outbox/Recently Read/Settings they'd be inert, so
           they disappear there (Nick, 2026-07-21). Theme (below) is global and
@@ -79,7 +80,7 @@ export function ReaderToolbar({
       {/* River/Triage mode (AC 5): a LABELED switch (not an icon) so the mode is
           discoverable at a glance, and GLOBAL — feed-independent. Placement in the
           toolbar cluster is Nick's call at the AC 11 walkthrough. */}
-      <div className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="mode-toggle">
+      <div role="group" aria-label="Reading mode" className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="mode-toggle">
         {(
           [
             ['river', 'River'],
@@ -94,7 +95,7 @@ export function ReaderToolbar({
             onClick={() => void setDefaultModePref(opt)}
             aria-pressed={defaultMode === opt}
             className={[
-              'inline-flex h-7 items-center rounded px-2.5 text-[0.72rem] font-medium transition-colors',
+              'inline-flex h-7 items-center rounded px-2.5 text-[0.78rem] font-medium transition-colors pointer-coarse:h-9',
               defaultMode === opt ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
             ].join(' ')}
           >
@@ -102,7 +103,15 @@ export function ReaderToolbar({
           </button>
         ))}
       </div>
-      <div className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="layout-toggle">
+      <p data-testid="mode-hint" className="hidden text-[0.78rem] text-muted-foreground lg:block">
+        {defaultMode === 'river' ? 'Scroll past to mark as read' : 'You mark each story yourself'}
+      </p>
+        </>
+      )}
+      <div className={`flex flex-wrap items-center gap-2 ${inUnread ? 'md:ml-auto' : 'ml-auto'}`}>
+      {inUnread && (
+        <>
+      <div role="group" aria-label="Layout" className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="layout-toggle">
         {(
           [
             ['list', List, 'List'],
@@ -126,7 +135,7 @@ export function ReaderToolbar({
       {/* Density applies to the list layout only (AC 27): the control is
           absent, hence inert, on grid. */}
       {layout === 'list' && (
-        <div className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="density-toggle">
+        <div role="group" aria-label="Density" className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="density-toggle">
           {(
             [
               ['condensed', Rows4, 'Condensed'],
@@ -160,7 +169,7 @@ export function ReaderToolbar({
         // and, worse, made `gate-demo-stateless.mjs` click the MARKETING control
         // and fail on the `payload-theme` it legitimately writes. AC 18 asks for
         // the distinct testid by name so the two stay separable.
-        <div className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="reader-theme-toggle">
+        <div role="group" aria-label="Theme" className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" data-testid="reader-theme-toggle">
           {(
             [
               ['system', Monitor, 'System'],

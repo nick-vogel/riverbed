@@ -1,3 +1,4 @@
+import { Rss } from 'lucide-react'
 import React, { useEffect, useMemo, useState } from 'react'
 
 import type { Feed, Folder, Subscription } from '../../payload-types'
@@ -24,21 +25,6 @@ const selectClass =
 
 function displayTitle(sub: Sub): string {
   return sub.title || sub.feed?.title || sub.feed?.url || 'Untitled feed'
-}
-
-function Favicon({ sub }: { sub: Sub }) {
-  const domain = sub.feed?.domain && typeof sub.feed.domain === 'object' ? sub.feed.domain : null
-  const url = domain && typeof domain.url === 'string' ? domain.url : null
-  if (url) return <img src={url} alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-sm object-contain" />
-  const letter = displayTitle(sub).replace(/^the\s+/i, '').charAt(0).toUpperCase()
-  return (
-    <span
-      aria-hidden
-      className="grid h-5 w-5 shrink-0 place-items-center rounded-sm bg-muted-foreground text-[0.68rem] font-bold text-background"
-    >
-      {letter}
-    </span>
-  )
 }
 
 export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
@@ -175,7 +161,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <Favicon sub={s} />
+            <Rss className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-semibold text-foreground">{displayTitle(s)}</span>

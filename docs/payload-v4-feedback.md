@@ -1127,6 +1127,22 @@ removed, so the collision it is avoiding is with itself.
 > exactly that ask, at the cost of overwriting in place. It is a per-operation argument and NOT a
 > collection `upload` config key. See "Workaround-removal sweep on `4.0.0-canary.27`" above.
 
+**2026-12-26: the overwrite workaround no longer keeps local URLs stable on
+`payload@4.0.0-beta.15` with `@payloadcms/db-mongodb@4.0.0-beta.15` and Node 24.22.3.**
+In an isolated test lane with Mongo, Mailpit and the dev server running, run
+`pnpm gate gate-favicons`. This gate clears the lane's favicon state and needs network
+access. It stores the Ars Technica icon, points the same domain document at a different
+ICO, ages `fetchedAt` and refreshes the feed. `revalidateDomain` passes
+`overwriteExistingFiles: true` with the new bytes and the same filename.
+
+Expected: the bytes change at `/app-favicons?f=arstechnica.com.ico`. Actual on two runs:
+the bytes changed, but the returned URL ended in `arstechnica.com-1.ico`. Assertion (e)
+still checks both properties. In this beta, `dist/uploads/generateFileData/output/buildUploadOutput.js`
+calls `getSafeFileName` whenever local storage is enabled, even with overwrite requested.
+`dist/uploads/getSafeFilename.js` excludes the document ID from the database check, but
+the existing local file independently triggers the suffix. Re-read the current document's
+URL after replacement; no stable-filename workaround verified for this beta.
+
 **Suggestion for Payload:** on update, reuse the existing filename when the incoming file has the same
 name as the doc's current one, so a replacement is stable from a consumer's point of view. Failing
 that, document the rename, because "the URL changes when you replace the bytes" is not something a

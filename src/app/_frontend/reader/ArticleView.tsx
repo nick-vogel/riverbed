@@ -26,13 +26,13 @@ import { ARTICLE_PROSE_CLASS, ARTICLE_TITLE_CLASS } from './shared'
 //   titleWrapper  wraps the h1 (the reader's Radix `DialogPrimitive.Title`,
 //                 which renders no element of its own but supplies the id that
 //                 `aria-labelledby` points at)
-//   metaExtra     a node inside the meta row, between the date and the source
-//                 link (the reader's read-time)
+//   metaExtra     a node inside the meta row, before the source link (the reader's
+//                 read-time)
 //   metaRow       'always' keeps the meta row mounted even when it is empty.
 //                 The reader has always rendered it unconditionally, and an
 //                 empty `mb-6` div is 24px of margin, so defaulting to 'auto'
 //                 without this would have been a silent layout change on an
-//                 item with no date, no read time and no URL.
+//                 item with no read time and no URL.
 //   bodyStatus    three-state body. The demo has html or it does not; the
 //                 reader also has a LOADING state, and its skeleton must sit in
 //                 this same box so the loaded swap costs no layout shift.
@@ -101,7 +101,7 @@ export function ArticleView({
   // Absent `bodyStatus`, the presence of html decides — the demo's contract.
   const status = bodyStatus ?? (bodyHtml ? 'ok' : 'failed')
   const heading = <h1 className={ARTICLE_TITLE_CLASS}>{decodeEntities(title)}</h1>
-  const showMeta = metaRow === 'always' || Boolean(publishedAt || sourceUrl || metaExtra)
+  const showMeta = metaRow === 'always' || Boolean(sourceUrl || metaExtra)
   // `min-w-0` on the root below is #96's half of the containment, and it is
   // structural rather than cosmetic. That div is a DIRECT flex child of the sheet
   // panel's flex column (`ReaderArticleSheet.tsx`), and a flex item defaults to
@@ -115,15 +115,21 @@ export function ArticleView({
   return (
     <div data-testid="article-view" className="mx-auto w-full min-w-0 max-w-[42rem] px-5 pb-12 pt-7">
       {above}
-      <p className="mb-3 font-serif text-[0.95rem] italic text-ember-text">{feedTitle}</p>
+      {/* Where this came from and when, quietly, before the headline. */}
+      <p className="mb-2.5 wrap-anywhere font-sans text-[0.82rem] text-muted-foreground">
+        <span className="font-semibold text-primary">{feedTitle}</span>
+        {publishedAt && (
+          <>
+            {' · '}
+            <time dateTime={publishedAt}>
+              {new Date(publishedAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}
+            </time>
+          </>
+        )}
+      </p>
       {titleWrapper ? titleWrapper(heading) : heading}
       {showMeta && (
         <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1">
-          {publishedAt && (
-            <p className="font-serif text-[0.85rem] italic text-muted-foreground">
-              {new Date(publishedAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}
-            </p>
-          )}
           {metaExtra}
           {sourceUrl && (
             <a
@@ -144,7 +150,7 @@ export function ArticleView({
       )}
       {status === 'failed' && (
         <div data-testid="article-fallback">
-          {summary && <p className="leading-relaxed text-foreground">{decodeEntities(summary)}</p>}
+          {summary && <p className="wrap-anywhere leading-relaxed text-foreground">{decodeEntities(summary)}</p>}
           {sourceUrl && (
             <a href={sourceUrl} target="_blank" rel="noreferrer" className="font-sans font-semibold text-ember-text">
               Read on the original site →

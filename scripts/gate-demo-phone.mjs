@@ -326,7 +326,7 @@ try {
   await page.tap(`${ARTICLE_SHEET} [data-testid="confirm-save"]`)
 
   // ⚠ THE SHEET HAS NO TAPPABLE SCRIM AT THIS WIDTH, and the first version of
-  // this gate assumed it did. `max-w-[40rem]` is 640px against a 327px frame, so
+  // this gate assumed it did. `max-w-[42rem]` is 672px against a 327px frame, so
   // `w-full` wins and the sheet covers the frame edge to edge. Its own
   // `close-article` control is the only pointer close a phone visitor has, which
   // makes asserting it worth more than the scrim tap would have been.
