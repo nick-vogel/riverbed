@@ -251,3 +251,14 @@ tests added: 22 (1 in `src/app/_frontend/ManageFeedsPanel.test.tsx`, 16 in `src/
 
 ## Verdict
 **Not ready to open a PR as-is.** Fix Finding 1 (MEDIUM: stash and close `savingItemId` when paging away from an article in `useSavePrompt`) before opening the PR. Findings 2, 3, and 4 are LOW and do not block the PR on their own, though Finding 2 is a one-line fix in the same hook and is cheapest to land with Finding 1.
+
+## Remediation — 2026-12-26
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `de6468e` an open note survived paging away | red→green: `pnpm exec vitest run src/app/_frontend/demoReading.test.tsx` and `node scripts/gate-reading-first.mjs` (j) | 0 in the hook (one reworded); 2 in the gate | proved by execution |
+| 2 (LOW) | not fixed | | | deferred: LOW, in the branch's end report |
+| 3 (LOW) | not fixed | | | deferred: LOW, in the branch's end report |
+| 4 (LOW) | not fixed | | | deferred: LOW, in the branch's end report |
+
+## Approach decisions
+- Leaving an article: one effect in `useSavePrompt` handles Back, the backdrop and paging the same way (keep the words, close the note), extending the handling it already had for closing the sheet.
