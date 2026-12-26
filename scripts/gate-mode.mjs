@@ -807,8 +807,11 @@ await rmLegAbove('deferred sheet sweep', async (victim) => {
         rendered: rows.length,
       }
     })
+  // Just into the THIRD save, so two sit above the visible top whatever height a
+  // save has. A fixed distance held only for the row height it was chosen at.
   await rmPage.locator('[data-testid="outbox-scroll"]').evaluate((el) => {
-    el.scrollTop = 300
+    const third = el.querySelectorAll('[data-testid="outbox-item"]')[2]
+    el.scrollTop += third.getBoundingClientRect().top - el.getBoundingClientRect().top + 20
   })
   await sleep(400)
   const before = await obProbe()
