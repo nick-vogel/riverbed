@@ -1217,7 +1217,7 @@ function ReaderPage() {
 
   const {
     savingItemId, setSavingItemId, whyDraft, setWhyDraft, saveError, setSaveError,
-    failedSaves, setFailedSaves, clearFailedSave, pendingSaveItemIds,
+    failedSaves, setFailedSaves, interruptedDraft, settleSaved, pendingSaveItemIds,
     whyInputListRef, whyInputSheetRef, startSave,
   } = useSavePrompt(openItem?.id, outbox)
   // AC 23's "visible warning" — the item row disappears once a save
@@ -3541,6 +3541,7 @@ function ReaderPage() {
     // directly and bypasses `doSave`. A double-clicked Retry would otherwise
     // build exactly the chain the guard above exists to prevent.
     if (saveBusy(itemId)) return
+    const draftAtStart = interruptedDraft(itemId)
     // Captured by `apply` at call time, so the rollback never reads a closure
     // that has since moved on.
     let savedFeedId: string | undefined
@@ -3731,7 +3732,7 @@ function ReaderPage() {
     // succeeded — losing the text the user actually meant, through the very
     // affordance offered to protect it.
     toast.dismiss(`save-${itemId}`)
-    clearFailedSave(itemId)
+    settleSaved(itemId, draftAtStart)
     if (inFlightToken) settleInFlightSave(inFlightToken, json.save?.id ?? null)
     void loadOutbox()
     // ⚠ `save_created`, never `demo_save`. Fired only past the `outcome.ok`

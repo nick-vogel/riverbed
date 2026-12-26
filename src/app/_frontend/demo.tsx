@@ -292,7 +292,7 @@ export function DemoBody() {
 
   const {
     savingItemId, setSavingItemId, whyDraft, setWhyDraft, saveError, setSaveError,
-    failedSaves, setFailedSaves, clearFailedSave, pendingSaveItemIds,
+    failedSaves, setFailedSaves, interruptedDraft, settleSaved, pendingSaveItemIds,
     whyInputListRef, whyInputSheetRef, startSave,
   } = useSavePrompt(openItem?.id, outbox)
 
@@ -971,6 +971,7 @@ export function DemoBody() {
     // The no-chaining rule again, because the failure toast's Retry and the
     // sheet's own Retry both call in here directly and bypass `doSave`.
     if (saveBusy(itemId)) return
+    const draftAtStart = interruptedDraft(itemId)
     let applied = false
     let optimisticReadAt: string | null = null
     let deferredRemoval = false
@@ -1047,7 +1048,7 @@ export function DemoBody() {
     // A Retry toast left over from an earlier failure would send its OLD words
     // over the ones that just went through.
     toast.dismiss(`save-${itemId}`)
-    clearFailedSave(itemId)
+    settleSaved(itemId, draftAtStart)
 
     const result = outcome.result as SaveResult | undefined
     if (result) {

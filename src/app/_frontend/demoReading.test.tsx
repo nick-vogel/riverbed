@@ -15,7 +15,12 @@ import { renderDom } from '../../test/renderDom'
 import { DemoBody } from './demo'
 
 /** Set per test: the next this-many saves are refused by the adapter. */
-const control = vi.hoisted(() => ({ refuseSaves: 0, folderEditing: false }))
+const control = vi.hoisted(() => ({
+  refuseSaves: 0,
+  folderEditing: false,
+  /** When set, a save that is not refused waits for this first. */
+  held: null as Promise<void> | null,
+}))
 
 vi.mock('./readerFixtureAdapter', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./readerFixtureAdapter')>()
@@ -27,7 +32,7 @@ vi.mock('./readerFixtureAdapter', async (importOriginal) => {
         ...adapter,
         capabilities: { ...adapter.capabilities, folderEditing: control.folderEditing },
         save: (itemId: string, why: string) => {
-          if (control.refuseSaves === 0) return adapter.save(itemId, why)
+          if (control.refuseSaves === 0) return Promise.resolve(control.held).then(() => adapter.save(itemId, why))
           control.refuseSaves -= 1
           return Promise.reject(new Error('refused by the test'))
         },
@@ -53,6 +58,7 @@ beforeAll(() => {
 beforeEach(() => {
   control.refuseSaves = 0
   control.folderEditing = false
+  control.held = null
   vi.spyOn(console, 'error').mockImplementation(() => {}) // the mutation core logs a refused save
 })
 
@@ -234,6 +240,67 @@ describe('saving from an open article', () => {
     await waitFor(() => expect(within(article).queryByRole('alert')).toBeNull())
 
     expect(within(await openOutbox()).getByText(WORDS, { selector: 'p' })).toBeTruthy()
+  })
+
+  /** Types into this article's note, then pages away and back without saving. */
+  const leaveUnsaved = async (article: HTMLElement, words: string) => {
+    fireEvent.click(within(article).getByTestId('save-top'))
+    fireEvent.change(within(article).getByRole('textbox'), { target: { value: words } })
+    fireEvent.click(within(article).getByTestId('next-article'))
+    await within(article).findByText('The browser is quietly becoming an operating system')
+    fireEvent.click(within(article).getByTestId('prev-article'))
+    await within(article).findByText(/The headline number is raw performance/)
+  }
+
+  const failedSave = async () => {
+    control.refuseSaves = 1
+    const { article, why } = await openNote()
+    fireEvent.change(why, { target: { value: WORDS } })
+    fireEvent.keyDown(why, { key: 'Enter' })
+    await within(article).findByTestId('sheet-save-failed')
+    return article
+  }
+
+  const reopenedWords = (article: HTMLElement) => {
+    fireEvent.click(within(article).getByTestId('save-top'))
+    return within(article).getByRole<HTMLTextAreaElement>('textbox').value
+  }
+
+  it('reopens on the words a Retry saved, not on an edit abandoned before it', async () => {
+    const article = await failedSave()
+    await leaveUnsaved(article, 'an edit I gave up on')
+    fireEvent.click(within(article).getByTestId('sheet-save-retry'))
+    await screen.findByTestId('outbox-pending-count')
+
+    expect(reopenedWords(article)).toBe(WORDS)
+  })
+
+  it('keeps words typed while a save is still on its way', async () => {
+    const LATER = 'a better line, typed during the save'
+    // From Recently read, because that list keeps a story while its save is out.
+    // Unread lets go of it at once, so there is no way back to it there.
+    fireEvent.click(within(await openStory()).getAllByRole('button', { name: 'Mark read' })[0]!)
+    fireEvent.click(screen.getByTestId('close-article'))
+    fireEvent.click(await screen.findByTestId('nav-recently-read'))
+    const reopen = async () => {
+      fireEvent.click(await within(await screen.findByTestId('history-list')).findByText(STORY))
+      return screen.findByRole('dialog', { name: STORY })
+    }
+    let land = () => {}
+    control.held = new Promise((resolve) => { land = resolve })
+
+    const article = await reopen()
+    fireEvent.click(within(article).getByTestId('save-top'))
+    fireEvent.change(within(article).getByRole('textbox'), { target: { value: WORDS } })
+    fireEvent.keyDown(within(article).getByRole('textbox'), { key: 'Enter' })
+    fireEvent.click(within(article).getByTestId('save-top'))
+    fireEvent.change(within(article).getByRole('textbox'), { target: { value: LATER } })
+    fireEvent.click(within(article).getByTestId('close-article'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    land()
+    await screen.findByTestId('outbox-pending-count')
+
+    expect(reopenedWords(await reopen())).toBe(LATER)
   })
 })
 

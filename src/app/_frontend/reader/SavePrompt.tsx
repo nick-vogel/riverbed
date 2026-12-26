@@ -17,6 +17,9 @@ import { fieldClass, itemBtnClass } from './shared'
 
 const WHY_LABEL = 'Why keep this?'
 
+/** An object, so two drafts with the same words are still two drafts. */
+type InterruptedDraft = { words: string }
+
 // Buttons, swipes and keyboard shortcuts all open the same draft. The routes
 // own their mutations; opening a note never writes to the outbox.
 export function useSavePrompt(openId: string | undefined, outbox: OutboxSave[]) {
@@ -26,7 +29,7 @@ export function useSavePrompt(openId: string | undefined, outbox: OutboxSave[]) 
   const [failedSaves, setFailedSaves] = useState<Record<string, string>>({})
   const whyInputListRef = useRef<HTMLInputElement>(null)
   const whyInputSheetRef = useRef<HTMLTextAreaElement>(null)
-  const interruptedDrafts = useRef(new Map<string, string>())
+  const interruptedDrafts = useRef(new Map<string, InterruptedDraft>())
   const previousArticle = useRef(openId)
   const pendingSaveItemIds = useMemo(
     () => new Set(outbox.map((save) => save.itemId).filter((id): id is string => id != null)),
@@ -46,7 +49,7 @@ export function useSavePrompt(openId: string | undefined, outbox: OutboxSave[]) 
     if (leftArticle && savingItemId) {
       // Leaving by Back, the backdrop or paging must not leave a note that takes
       // the focus later. Keep the words available on the next explicit Save.
-      if (whyDraft) interruptedDrafts.current.set(savingItemId, whyDraft)
+      if (whyDraft) interruptedDrafts.current.set(savingItemId, { words: whyDraft })
       setSavingItemId(null)
       setSaveError(null)
       return
@@ -59,26 +62,32 @@ export function useSavePrompt(openId: string | undefined, outbox: OutboxSave[]) 
     // Paging and starting a second note isn't a cancellation of the first.
     // Once resumed, the normal Cancel/Save paths discard the active draft.
     const drafts = interruptedDrafts.current
-    if (savingItemId && whyDraft) drafts.set(savingItemId, whyDraft)
+    if (savingItemId && whyDraft) drafts.set(savingItemId, { words: whyDraft })
     // Seed once, not on each poll. A failed edit is newer than the copy
     // waiting to sync; neither should overwrite a draft while it's open.
-    setWhyDraft(drafts.get(itemId) ?? failedSaves[itemId] ?? outbox.find((save) => save.itemId === itemId)?.why ?? '')
+    setWhyDraft(drafts.get(itemId)?.words ?? failedSaves[itemId] ?? outbox.find((save) => save.itemId === itemId)?.why ?? '')
     drafts.delete(itemId)
     setSavingItemId(itemId)
     setSaveError(null)
   }, [failedSaves, focusPrompt, outbox, savingItemId, whyDraft])
 
-  const clearFailedSave = (itemId: string) =>
+  const interruptedDraft = (itemId: string) => interruptedDrafts.current.get(itemId)
+
+  // `superseded` is the draft that was waiting when the save STARTED. A save can
+  // take seconds, and words typed in that time are newer than what it saved.
+  const settleSaved = (itemId: string, superseded: InterruptedDraft | undefined) => {
+    if (superseded && interruptedDrafts.current.get(itemId) === superseded) interruptedDrafts.current.delete(itemId)
     setFailedSaves((prev) => {
       if (!(itemId in prev)) return prev
       const next = { ...prev }
       delete next[itemId]
       return next
     })
+  }
 
   return {
     savingItemId, setSavingItemId, whyDraft, setWhyDraft, saveError, setSaveError,
-    failedSaves, setFailedSaves, clearFailedSave, pendingSaveItemIds,
+    failedSaves, setFailedSaves, interruptedDraft, settleSaved, pendingSaveItemIds,
     whyInputListRef, whyInputSheetRef, startSave,
   }
 }
