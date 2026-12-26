@@ -120,3 +120,13 @@
 - **LOW:** 0
 
 Fix Finding 1 via `/pr-review-remediate docs/reviews/riverbed-8/pre-pr-review-3.md` before merging.
+
+## Remediation — 2026-12-26
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `7e792ce` an abandoned edit outlived the save that replaced it | red→green: `pnpm exec vitest run src/app/_frontend/demoReading.test.tsx`, and this doc's proof command | 2 in the hook | fixed |
+
+This also closes finding 2 of `pre-pr-review-1.md`, the same defect rated LOW there.
+
+## Approach decisions
+- Retiring a draft when a save lands: only the draft that was waiting when the save started (`interruptedDraft` read at the top of `runSave`, compared by identity in `settleSaved`). This departs from the recommended fix, which deletes any draft for the item and so loses words typed while the save is in flight. From Recently read the story stays in the list during that time, so those words are reachable. Test: `keeps words typed while a save is still on its way`.
