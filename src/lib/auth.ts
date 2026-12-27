@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 
 import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
 import { sendAuthEmail } from './authEmail'
+import { createOrRecoverFromRace } from './createOrRecoverFromRace'
 import { devTrustedOrigins } from './devTrustedOrigins'
 import { appDb, countInWindow } from './ttlWindow'
 
@@ -49,31 +50,23 @@ export const ensurePayloadUser = async (user: { email: string; name?: string | n
     overrideAccess: true,
   })
   if (existing.totalDocs === 0) {
-    try {
-      await payload.create({
-        collection: 'users',
-        data: {
-          email,
-          name: user.name || email.split('@')[0],
-          password: randomBytes(24).toString('hex'),
-          // assignRoleOnCreate overrides this on create (first user becomes
-          // admin); the literal only satisfies the required-field type.
-          role: 'reader',
-        },
-        overrideAccess: true,
-      })
-    } catch (err) {
-      // Race-safe: a concurrent signup for the same address may have created
-      // the doc between our find and create; that outcome is success. Any
-      // other failure is left to the strategy-side self-heal on next session.
-      const again = await payload.find({
-        collection: 'users',
-        where: { email: { equals: email } },
-        limit: 1,
-        overrideAccess: true,
-      })
-      if (again.totalDocs === 0) throw err
-    }
+    // Race-safe: a concurrent signup for the same address may create the doc
+    // between our find and our create, and that outcome is success. Any other
+    // failure is left to the strategy-side self-heal on next session.
+    const { doc, error } = await createOrRecoverFromRace(payload, {
+      collection: 'users',
+      where: { email: { equals: email } },
+      create: {
+        email,
+        name: user.name || email.split('@')[0],
+        password: randomBytes(24).toString('hex'),
+        // assignRoleOnCreate overrides this on create (first user becomes
+        // admin); the literal only satisfies the required-field type.
+        role: 'reader',
+      },
+      overrideAccess: true,
+    })
+    if (!doc) throw error
   }
 }
 
