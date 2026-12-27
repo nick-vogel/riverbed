@@ -29,9 +29,7 @@ import { claimFeedForFetch } from './feedClaim'
 // churn of moving it buys nothing here.
 
 vi.mock('./feedClaim', () => ({
-  CLAIM_WINDOW_SECONDS: 60,
   claimFeedForFetch: vi.fn(async () => true),
-  releaseFeedClaim: vi.fn(async () => {}),
 }))
 
 // Two items per feed, so "every create carried the tag" is a statement about more

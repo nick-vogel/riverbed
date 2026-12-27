@@ -24,9 +24,7 @@ import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
 let fetchByUrl: Record<string, FetchResult> = {}
 
 vi.mock('./feedClaim', () => ({
-  CLAIM_WINDOW_SECONDS: 60,
   claimFeedForFetch: vi.fn(async () => true),
-  releaseFeedClaim: vi.fn(async () => {}),
 }))
 
 // The file's DEFAULT fetch behaviour, named once and reinstalled before every

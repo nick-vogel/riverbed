@@ -38,7 +38,7 @@ const client = new MongoClient(resolveMongoUrl())
  * How long one claim holds the feed. Matches `refreshLimit`'s window so the two
  * throttles cannot disagree about what "recently" means.
  */
-export const CLAIM_WINDOW_SECONDS = 60
+const CLAIM_WINDOW_SECONDS = 60
 
 const claims = client.db().collection('feedFetchClaims')
 let ttlEnsured = false
@@ -71,14 +71,4 @@ export const claimFeedForFetch = async (feedId: string): Promise<boolean> => {
     if ((err as { code?: number })?.code === 11000) return false
     throw err
   }
-}
-
-/**
- * Drop a claim early. Used ONLY by tests and gates that need to exercise a
- * second fetch inside the window without waiting out the TTL — production never
- * releases a claim, it lets it expire, because an early release would reopen the
- * race the claim exists to close.
- */
-export const releaseFeedClaim = async (feedId: string): Promise<void> => {
-  await claims.deleteOne({ feed: feedId })
 }

@@ -36,9 +36,7 @@ const SEEDED = '2026-08-01T00:00:00.000Z'
 let nextFetch: FetchResult = { status: 200, notModified: false, items: [] }
 
 vi.mock('./feedClaim', () => ({
-  CLAIM_WINDOW_SECONDS: 60,
   claimFeedForFetch: vi.fn(async () => true),
-  releaseFeedClaim: vi.fn(async () => {}),
 }))
 
 vi.mock('./feedFetcher', () => ({
