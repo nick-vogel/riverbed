@@ -390,3 +390,14 @@ Check `if (!aliveRef.current) return` immediately after `await findOrCreateFolde
 
 - **Merge blocker (must fix before merge):** Finding 1 (MEDIUM) — `AddFeedDialog` fails to reset form state, folder preselection, and retry `initialUrl` when reopened during the 200ms CSS exit animation.
 - **Follow-ups (non-blocking LOW):** Findings 2, 3, 4, 5 (introduced, LOW) and Finding 6 (pre-existing untouched, LOW).
+
+## Remediation: 2026-12-27
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `e6f7a6c` a quick reopen of Add feed kept the last form | red→green: the new test "starts fresh when reopened before the closing animation ends" in `src/app/_frontend/AddFeedDialog.test.tsx` failed before and passes now, and `adversarial-add-feed-exit-reopen.repro.test.tsx` passes. Typecheck, lint, 1,767 tests, and the em-dash, module-boundary and optimistic-sources gates pass. | 1 added, 1 rewritten | proved by execution |
+| 2 to 6 (LOW) | skipped | | | deferred: findings below MEDIUM stay out of the fix pass |
+
+## Approach decisions
+
+- Form reset: the form is keyed by a count of openings, set during render. Closing doesn't change the key, so the fields keep their values through the exit animation. No effect was added back.
