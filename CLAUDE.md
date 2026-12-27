@@ -279,8 +279,8 @@ validated, written up, and sent to the Payload team — the fallback is a delive
   Pass `req` + `overrideAccess: false` for user-scoped Local API calls. Admin components
   referenced as strings, never imported.
 - **Typed lint.** `pnpm lint` runs ESLint with typescript-eslint, type-aware, and CI fails a pull
-  request on any finding (the `Lint` step in the `checks` job, after `Typecheck`, before
-  `Unit tests`). The rule set is four correctness rules, all `error`: `no-floating-promises`,
+  request on any finding (the `lint` job in `ci.yml`, which the required `checks` job waits
+  for). The rule set is four correctness rules, all `error`: `no-floating-promises`,
   `no-misused-promises`, `await-thenable`, `no-unused-vars` (typed, `^_` exempt). That list is
   for orientation only; the linter enforces it, so a review does not re-check it. The one part
   no tool can check is the **`void` policy**, and a review does check that:
