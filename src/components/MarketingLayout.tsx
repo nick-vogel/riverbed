@@ -190,14 +190,16 @@ export function MarketingLayout({ children, active }: { children: React.ReactNod
   // slides back up on close. Under reduced motion it just unmounts. Because the
   // drawer is unmounted when fully closed, its links stay out of the tab order.
   const [rendered, setRendered] = useState(false)
+  // Opening sets both, so the drawer is in the DOM in the same render that opens
+  // it. Closing sets only `menuOpen`, and the effect below ends the animation.
+  const openMenu = () => {
+    setMenuOpen(true)
+    setRendered(true)
+  }
   const closeMenu = () => setMenuOpen(false)
 
   useEffect(() => {
-    if (menuOpen) {
-      setRendered(true)
-      return
-    }
-    if (!rendered) return
+    if (menuOpen || !rendered) return
     // No `typeof window` guard: effects never run on the server, so it was only
     // ever noise. It is gone from both effects in this file rather than one, so
     // the next reader is not left guessing which pattern is current.
@@ -242,18 +244,16 @@ export function MarketingLayout({ children, active }: { children: React.ReactNod
   // hamburger would yank it off whatever the reader was doing.
   const wasOpen = React.useRef(false)
 
-  // Depends on `rendered` as well as `menuOpen`, and that is load-bearing: the
-  // drawer is conditionally mounted, so on the tick where `menuOpen` flips true
-  // the element does not exist yet and `drawerRef.current` is null. Keying only
-  // on `menuOpen` focused nothing at all, which `gate-features` caught.
+  // Focus can only move into a drawer that is in the DOM. `openMenu` sets
+  // `menuOpen` and `rendered` together, so the element exists on the first run
+  // after an open. The `rendered` check states that need, so an opener that
+  // forgets it waits for the drawer instead of focusing nothing.
   useEffect(() => {
     if (menuOpen) {
-      // Set BEFORE the `rendered` bail, not after. It used to be set only on the
-      // second render of an open, so a close landing in that one-commit window —
-      // a tap on the hamburger mid-rotation, where resize events fire throughout
-      // the animation — left this false and made the restore below decline to
-      // act, dropping focus on `<body>`. That is the same defect class this
-      // whole effect exists to close.
+      // Set BEFORE the `rendered` bail, not after. Set after it, a close landing
+      // before the drawer is in the DOM would leave this false and make the
+      // restore below decline to act, dropping focus on `<body>`. That is the same
+      // defect class this whole effect exists to close.
       wasOpen.current = true
       if (!rendered) return
       // Focus the first link. Without this the reader tabs from the hamburger
@@ -412,7 +412,7 @@ export function MarketingLayout({ children, active }: { children: React.ReactNod
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={menuOpen}
               aria-controls="marketing-mobile-menu"
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={menuOpen ? closeMenu : openMenu}
               className="relative flex h-9 w-9 items-center justify-center rounded-md text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
             >
               <Menu
