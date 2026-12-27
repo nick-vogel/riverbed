@@ -1,6 +1,11 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
 import type { Db } from 'mongodb'
-import type { Payload } from 'payload'
-import { describe, expect, it } from 'vitest'
+import { traverseFields } from 'payload'
+import type { CollectionConfig, Payload } from 'payload'
+import { beforeAll, describe, expect, it } from 'vitest'
 
 import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
 import type { User } from '../payload-types'
@@ -62,23 +67,59 @@ const mkTracingDb = (): { db: Db; calls: RecordedDeleteMany[] } => {
   return { db, calls }
 }
 
-const OWNED_SLUGS = [
-  'api-tokens',
-  'capture-templates',
-  'folders',
-  'item-states',
-  'opml-imports',
-  'refresh-outcomes',
-  'saves',
-  'subscriptions',
-]
+// Every collection config under `src/collections`, imported for real. The full
+// `payload.config.ts` would say the same and takes seconds to build, so the
+// test below checks this set against the generated types instead.
+const SRC = fileURLToPath(new URL('..', import.meta.url))
 
-// The one documented cascade exception: this collection declares
+const loadCollections = async (): Promise<CollectionConfig[]> => {
+  const files = readdirSync(join(SRC, 'collections'), { recursive: true, encoding: 'utf8' }).filter(
+    (file) => file.endsWith('.ts') && !file.endsWith('.test.ts'),
+  )
+  const modules = await Promise.all(
+    files.map((file) => import(/* @vite-ignore */ pathToFileURL(join(SRC, 'collections', file)).href)),
+  )
+  return modules
+    .flatMap((module) => Object.values(module as Record<string, unknown>))
+    .filter((value): value is CollectionConfig => typeof value === 'object' && value !== null && 'slug' in value && 'fields' in value)
+}
+
+// The slugs Payload registered, less its own `payload-*` collections.
+const registeredAppSlugs = (): string[] => {
+  const source = readFileSync(join(SRC, 'payload-types.ts'), 'utf8')
+  const block = /export interface Config \{[\s\S]*?\n  collections: \{\n([\s\S]*?)\n  \};/.exec(source)?.[1] ?? ''
+  return [...block.matchAll(/^\s*'?([a-z0-9-]+)'?:/gm)].map((m) => m[1]).filter((slug) => !slug.startsWith('payload-'))
+}
+
+// slug -> the name of its relationship to `users`. ANY such relationship counts
+// as ownership, whatever it is called and whether or not it is required, so a
+// new one fails here until somebody decides what account deletion does with it.
+const ownersOf = (collections: CollectionConfig[]): Map<string, string> => {
+  const owners = new Map<string, string>()
+  for (const { slug, fields } of collections) {
+    traverseFields({
+      fields,
+      callback: ({ field }) => {
+        if (field.type === 'relationship' && [field.relationTo].flat().includes('users')) owners.set(slug, field.name)
+      },
+    })
+  }
+  return owners
+}
+
+let collections: CollectionConfig[]
+let owners: Map<string, string>
+beforeAll(async () => {
+  collections = await loadCollections()
+  owners = ownersOf(collections)
+})
+
+// The documented cascade exceptions: these collections declare
 // delete: () => false (closed to everyone, an admin included), so the cascade
-// reaches it through a system-mediated overrideAccess: true. Every other
-// cascade delete must carry an explicit false. dots-seen was the other
-// exception until RVBD-81 removed the collection entirely.
-const OVERRIDE_EXEMPT_SLUGS = ['refresh-outcomes']
+// reaches them through a system-mediated overrideAccess: true. Every other
+// cascade delete must carry an explicit false. Written out by hand, so a new
+// exception is a decision somebody makes here.
+const OVERRIDE_EXEMPT_SLUGS = ['feed-adds', 'refresh-outcomes']
 
 describe('resolvePayloadUserForDeletion (AC11a)', () => {
   it('makes exactly one find against users with overrideAccess true and the lowercased email, and zero calls of any other kind', async () => {
@@ -104,52 +145,46 @@ describe('resolvePayloadUserForDeletion (AC11a)', () => {
 })
 
 describe('cascadeDelete (AC11b)', () => {
-  it('deletes the eight owned collections plus users, overrideAccess false everywhere except the one documented exception, the acting user threaded, and that user id targeted', async () => {
+  it('sees every registered app collection, so an owned one cannot hide from the test below', () => {
+    expect(collections.map((c) => c.slug).sort()).toEqual(registeredAppSlugs().sort())
+  })
+
+  // WHAT THIS CANNOT OBSERVE. The payload handle is a recorder, so this pins
+  // which deletes are asked for, not which rows go. It also cannot see a
+  // collection keyed by something other than a relationship to `users`, such as
+  // `waitlist`, which is keyed by email. `scripts/gate-account-delete.mjs`
+  // proves the rows against a real Mongo.
+  it('deletes every collection owned by a user, then users, overrideAccess false everywhere except the documented exceptions, the acting user threaded, and that user id targeted', async () => {
     const { payload, calls } = mkTracingPayload()
 
     await cascadeDelete(payload, actingUser)
 
-    // Every recorded call is a delete — the cascade makes no other kind of
-    // Payload call — and there are exactly nine of them.
+    // Every recorded call is a delete, and each owned collection plus users is
+    // deleted exactly once.
     expect(calls.every((c) => c.method === 'delete')).toBe(true)
-    expect(calls).toHaveLength(OWNED_SLUGS.length + 1)
-
-    const slugs = calls.map((c) => c.options.collection)
-    for (const slug of [...OWNED_SLUGS, 'users']) {
-      expect(slugs).toContain(slug)
-    }
+    expect(calls.map((c) => c.options.collection as string).sort()).toEqual([...owners.keys(), 'users'].sort())
 
     for (const call of calls) {
-      // STRICT equality on all nine, with a per-collection expected value:
-      // refresh-outcomes must be true (its delete access is () => false, so
-      // the cascade's system-mediated path overrides), the other eight must
-      // be false. An omitted option records undefined here, which is neither
-      // true nor false, so it fails on every one of the nine, the one
-      // exception included — the silent-privilege-escalation case this guard
-      // exists for (Payload defaults overrideAccess to true when absent).
+      // STRICT equality, with a per-collection expected value. An omitted
+      // option records undefined here, which is neither true nor false, so it
+      // fails on every call: the access rule has to be written at the call site.
       const expectedOverride = OVERRIDE_EXEMPT_SLUGS.includes(call.options.collection as string)
       expect(call.options.overrideAccess).toBe(expectedOverride)
       // The options user IS the fixture acting user, by identity.
       expect(call.options.user).toBe(actingUser)
     }
 
-    // The exception set cannot quietly grow: exactly one recorded call
-    // carries overrideAccess === true, and its slug is refresh-outcomes.
+    // The exception set cannot quietly grow.
     const overrideTrueCalls = calls.filter((c) => c.options.overrideAccess === true)
-    expect(overrideTrueCalls).toHaveLength(1)
-    expect(overrideTrueCalls.map((c) => c.options.collection).sort()).toEqual([
-      'refresh-outcomes',
-    ])
+    expect(overrideTrueCalls.map((c) => c.options.collection).sort()).toEqual(OVERRIDE_EXEMPT_SLUGS)
 
     // Every delete targets the acting user's id through that collection's
     // real key: the owned collections by their user relationship, the users
     // doc by its own id.
     for (const call of calls) {
-      if (call.options.collection === 'users') {
-        expect(call.options.where).toEqual({ id: { equals: actingUser.id } })
-      } else {
-        expect(call.options.where).toEqual({ user: { equals: actingUser.id } })
-      }
+      const slug = call.options.collection as string
+      const key = slug === 'users' ? 'id' : owners.get(slug)!
+      expect(call.options.where).toEqual({ [key]: { equals: actingUser.id } })
     }
 
     // Crash-biased ordering (spec D2): the users doc goes last, after every
