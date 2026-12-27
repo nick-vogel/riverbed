@@ -81,6 +81,16 @@ describe('nextProbeState', () => {
 
   it('does NOT raise the dot from an answer about another scope at the same cursor', () => {
     const feedX: ProbeQuestion = { cursor: AT_A.cursor, scope: { feed: 'feed-x', folder: null } }
-    expect(dotIsUp(nextProbeState(quiet, { hasNew: true }, AT_A, feedX), feedX)).toBe(false)
+    const out = nextProbeState(quiet, { hasNew: true }, AT_A, feedX)
+    expect(out.hasNew).toBe(false)
+    expect(out.question).toBeNull()
+  })
+
+  it('does NOT clear the dot from an answer about another scope at the same cursor', () => {
+    const feedX: ProbeQuestion = { cursor: AT_A.cursor, scope: { feed: 'feed-x', folder: null } }
+    const feedXDotUp: ProbeAnswer = { hasNew: true, question: feedX, outcome: null, outcomeJobId: null }
+    const out = nextProbeState(feedXDotUp, { hasNew: false }, AT_A, feedX)
+    expect(dotIsUp(out, feedX)).toBe(true)
+    expect(out.question).toEqual(feedX)
   })
 })
