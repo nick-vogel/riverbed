@@ -185,3 +185,14 @@ None.
 
 - **Must fix before PR opens:** Finding 1 (MEDIUM) - strengthen `src/app/_frontend/useNewItemsProbe.test.ts:82-85` and add the symmetric no-lower scope test so `nextProbeState`'s scope guard is actually exercised (proved by `docs/reviews/riverbed-22/repro/probe-scope-mutant.repro.test.ts`).
 - **Optional / follow-up:** Finding 2 (LOW) - key `AddFeedForm` on open transitions in `src/app/_frontend/AddFeedDialog.tsx` to cover reopens within Radix's 200ms exit animation (`docs/reviews/riverbed-22/repro/add-feed-fast-reopen.repro.test.tsx`).
+
+## Remediation: 2026-12-27
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `3f1a068` the probe's scope test passed without the scope check | red→green: `pnpm exec vitest run --config docs/reviews/riverbed-22/repro/vitest.config.mjs --root . -t "Finding 1"`. Typecheck, lint and 1,766 tests pass. | 0 | proved by execution |
+| 2 (LOW) | skipped | | | deferred: findings below MEDIUM stay out of the fix pass |
+
+## Approach decisions
+
+- Tests of `nextProbeState` read its returned fields, as the cursor tests in the same file do. `dotIsUp` hides a wrong answer, so it can't be the only assertion.
