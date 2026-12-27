@@ -56,7 +56,6 @@ export type FetchResult = {
 
 type DiscoverResult = {
   feedUrl?: string
-  resolvedUrl?: string
   error?: string
 }
 
@@ -668,7 +667,7 @@ export const itemGuidHash = (item: {
   return sha256(`tp:${item.title ?? ''}|${item.isoDate ?? item.pubDate ?? ''}`)
 }
 
-const parser = new Parser({ timeout: FETCH_TIMEOUT_MS })
+const parser = new Parser()
 
 /**
  * RFC 9110 `Retry-After`, in both permitted forms, resolved against `now`.
@@ -808,15 +807,15 @@ export const fetchAndDiscover = async (
 ): Promise<DiscoverResult> => {
   try {
     const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope)
-    if (!res.ok || !body) return { error: `HTTP ${res.status}`, resolvedUrl: finalUrl }
+    if (!res.ok || !body) return { error: `HTTP ${res.status}` }
     const linkTags = body.match(/<link\b[^>]*>/gi) ?? []
     for (const tag of linkTags) {
       if (!/rel=["']?alternate["']?/i.test(tag)) continue
       if (!/application\/(rss|atom)\+xml/i.test(tag)) continue
       const href = tag.match(/href=["']([^"']+)["']/i)?.[1]
-      if (href) return { feedUrl: new URL(href, finalUrl).toString(), resolvedUrl: finalUrl }
+      if (href) return { feedUrl: new URL(href, finalUrl).toString() }
     }
-    return { error: 'no feed link found', resolvedUrl: finalUrl }
+    return { error: 'no feed link found' }
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) }
   }
@@ -915,5 +914,5 @@ export const fetchPageHtml = async (
 export const defaultFetchDeps: Readonly<FetchDeps> = Object.freeze({ ...defaultDeps })
 
 // Test seam: internals worth asserting directly.
-export const _internals = { assertSafeUrl, isForbiddenIp, readCapped, guardedFetch }
+export const _internals = { assertSafeUrl, isForbiddenIp }
 export type { FetchDeps }
