@@ -125,7 +125,7 @@ import {
   removedHeightAbove,
   type RemovedBox,
 } from './readerRemoval'
-import { ReaderVirtualList, type ReaderVirtualizer } from './ReaderVirtualList'
+import { ReaderVirtualList, type ReaderVirtualizer, type SavedListOffset } from './ReaderVirtualList'
 import { RetirementTracePanel } from './RetirementTracePanel'
 import {
   installScrollWitness,
@@ -4223,7 +4223,8 @@ function ReaderPage() {
   // the list and not this page. What is left here is the handle to it, which is
   // null whenever the list is not on screen, and the offset that outlives it.
   const virtualizerRef = useRef<ReaderVirtualizer | null>(null)
-  const savedListOffsetRef = useRef(0)
+  const listScopeKey = selectedFeed ? `feed:${selectedFeed}` : selectedFolder ? `folder:${selectedFolder}` : 'all'
+  const savedListOffsetRef = useRef<SavedListOffset>({ scope: listScopeKey, offset: 0 })
   const onVisibleRangeChange = useCallback(() => retirementPassRef.current(), [])
 
   // #128 round two. The witness answers one question and only one: was the
@@ -6342,6 +6343,7 @@ function ReaderPage() {
       ) : (
         <ReaderVirtualList
           virtualizerRef={virtualizerRef}
+          scopeKey={listScopeKey}
           savedOffsetRef={savedListOffsetRef}
           onVisibleRangeChange={onVisibleRangeChange}
           visibleItems={visibleItems}

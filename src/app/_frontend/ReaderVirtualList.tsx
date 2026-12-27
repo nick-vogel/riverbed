@@ -30,24 +30,31 @@ export type ReaderVirtualizer = Pick<
   'measurementsCache' | 'scrollToIndex' | 'scrollOffset'
 >
 
+export type SavedListOffset = { scope: string; offset: number }
+
 type ReaderVirtualListProps = Omit<React.ComponentProps<typeof ReaderItemList>, 'virtualizer'> & {
   /** Null whenever the list is not on screen: another view, or an empty state. */
   virtualizerRef: React.RefObject<ReaderVirtualizer | null>
+  /** Identifies the active reading scope so a saved offset is restored only for the same scope. */
+  scopeKey: string
   /**
-   * Where the list was when it last left the screen.
+   * Where the list was when it last left the screen, tagged with the scope it
+   * belonged to.
    *
    * The page owns it because this component does not outlive the list. The
-   * virtualizer scrolls a newly mounted container to its own offset, so the
-   * reader comes back from the Outbox to the row they left, and that offset has
-   * to survive the unmount to do it.
+   * virtualizer scrolls a newly mounted container to its own offset when
+   * returning to the SAME scope (e.g. Outbox -> Unread), and starts at 0 when
+   * mounting a DIFFERENT scope so switching feeds never scrolls past unread
+   * rows and silently auto-marks them read.
    */
-  savedOffsetRef: React.RefObject<number>
+  savedOffsetRef: React.RefObject<SavedListOffset>
   /** Trigger 1 of the retirement pass. Has to be stable. */
   onVisibleRangeChange: () => void
 }
 
 export function ReaderVirtualList({
   virtualizerRef,
+  scopeKey,
   savedOffsetRef,
   onVisibleRangeChange,
   ...listProps
@@ -58,7 +65,7 @@ export function ReaderVirtualList({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowEstimate,
     overscan: 6,
-    initialOffset: () => savedOffsetRef.current,
+    initialOffset: () => (savedOffsetRef.current.scope === scopeKey ? savedOffsetRef.current.offset : 0),
     // SSR/first paint: `getScrollElement` is null server-side (and on the very
     // first client render before refs attach), so without this the virtualizer
     // renders ZERO rows and the seeded item list stays blank until the client
@@ -74,10 +81,10 @@ export function ReaderVirtualList({
   useIsomorphicLayoutEffect(() => {
     virtualizerRef.current = virtualizer
     return () => {
-      savedOffsetRef.current = virtualizer.scrollOffset ?? 0
+      savedOffsetRef.current = { scope: scopeKey, offset: virtualizer.scrollOffset ?? 0 }
       virtualizerRef.current = null
     }
-  }, [virtualizer, virtualizerRef, savedOffsetRef])
+  }, [virtualizer, virtualizerRef, savedOffsetRef, scopeKey])
 
   // Mandatory (verified against @tanstack/virtual-core@3.17.4): changing
   // estimateSize's return value alone does NOT invalidate the measurement cache

@@ -122,13 +122,24 @@ vi.mock('../../lib/authClient', () => ({
 vi.mock('./reader/ReaderSidebar', async () => {
   const { useSidebar } = await import('@/components/ui/sidebar')
   return {
-    ReaderSidebar: ({ onSelectSharedView }: { onSelectSharedView: (view: string) => void }) => {
+    ReaderSidebar: ({
+      onSelectSharedView,
+      onSelectScope,
+    }: {
+      onSelectSharedView: (view: string) => void
+      onSelectScope: (scope: { feed: string | null; folder: string | null }) => void
+    }) => {
       useSidebar()
       renders.sidebar += 1
       return (
-        <button type="button" onClick={() => onSelectSharedView('outbox')}>
-          Outbox
-        </button>
+        <>
+          <button type="button" onClick={() => onSelectSharedView('outbox')}>
+            Outbox
+          </button>
+          <button type="button" onClick={() => onSelectScope({ feed: 'feed-2', folder: null })}>
+            Feed 2
+          </button>
+        </>
       )
     },
   }
@@ -222,7 +233,25 @@ beforeEach(() => {
   })
   vi.stubGlobal('IntersectionObserver', ManualIntersectionObserver)
   vi.stubGlobal('fetch', (input: string) => {
-    const path = String(input).split('?')[0]
+    const raw = String(input)
+    if (raw.startsWith('/app-reader/unread?feed=feed-2')) {
+      const feed2Items = Array.from({ length: 40 }, (_, i) => ({
+        id: `feed2-item-${i}`,
+        title: `Feed 2 Article ${i}`,
+        summary: null,
+        url: null,
+        publishedAt: '2026-03-02T00:00:00.000Z',
+        createdAt: '2026-03-02T00:00:00.000Z',
+        feedId: 'feed-2',
+        feedTitle: 'Second Outlet',
+      }))
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true, scoped: true, items: feed2Items, cursor: null, windowFloor: null }), {
+          status: 200,
+        }),
+      )
+    }
+    const path = raw.split('?')[0]
     return Promise.resolve(new Response(JSON.stringify(answers[path] ?? { ok: true }), { status: 200 }))
   })
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(VIEWPORT)
@@ -313,6 +342,21 @@ describe('leaving the list and coming back', () => {
     expect(list().scrollTop).toBe(30 * ROW)
     expect(row(30)).not.toBeNull()
     expect(row(0)).toBeNull()
+  })
+
+  it('starts at the top when switching to a different feed scope after scrolling down', async () => {
+    HTMLElement.prototype.scrollTo = function scrollTo(this: HTMLElement, options?: unknown) {
+      this.scrollTop = (options as { top: number }).top
+    }
+    await mountReader()
+    list().scrollTop = 30 * ROW
+    await advance(50)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Feed 2' }))
+    await advance(50)
+
+    expect(list().scrollTop).toBe(0)
+    expect(document.querySelector('[data-item-id="feed2-item-0"]')).not.toBeNull()
   })
 })
 
