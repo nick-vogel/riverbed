@@ -207,3 +207,43 @@ describe('later hops stamp the group even though they do not re-charge it', () =
     expect(next - lastRedditWire).toBeGreaterThanOrEqual(60_000)
   })
 })
+
+describe('concurrent callers reserve disjoint slots before sleeping', () => {
+  it('spaces two simultaneous background reddit fetches by at least 60s', async () => {
+    const sleeps: Array<{ ms: number; resolve: () => void }> = []
+    let clock = 1_000_000
+    const wire: Array<{ hostname: string; at: number }> = []
+    const deps = {
+      now: () => clock,
+      sleep: (ms: number) =>
+        new Promise<void>((resolve) => {
+          sleeps.push({ ms, resolve })
+        }),
+      lookup: async () => ({ address: '93.184.216.34' }),
+      onWireFetch: (_g: string, hostname: string, at: number) => wire.push({ hostname, at }),
+      fetchImpl: vi.fn(async () => new Response(RSS, { status: 200, headers: { 'content-type': 'application/rss+xml' } })),
+    }
+
+    // Prime the group at clock = 1_000_000 so both concurrent callers must sleep.
+    await fetchFeed({ url: 'https://www.reddit.com/r/prime/top/.rss?t=day', scope: 'background' }, deps as never)
+
+    const p1 = fetchFeed({ url: 'https://www.reddit.com/r/one/top/.rss?t=day', scope: 'background' }, deps as never)
+    const p2 = fetchFeed({ url: 'https://old.reddit.com/r/two/top/.rss?t=day', scope: 'background' }, deps as never)
+
+    // Let both reach politeWait's sleep.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(sleeps).toHaveLength(2)
+    expect(sleeps[0].ms).toBe(60_000)
+    expect(sleeps[1].ms).toBe(120_000)
+
+    clock = 1_060_000
+    sleeps[0].resolve()
+    await p1
+    clock = 1_120_000
+    sleeps[1].resolve()
+    await p2
+
+    expect(wire[2].at - wire[1].at).toBeGreaterThanOrEqual(60_000)
+  })
+})

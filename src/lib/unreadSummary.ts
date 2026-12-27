@@ -439,31 +439,33 @@ export async function computeUnreadSummary(opts: {
   // the read already showed it, which is a redundant dot the next read clears.
   // That is the direction the deleted `cursorFromItems` was careful to fail in,
   // and the plan's Step 2 is explicit about not trading it away.
-  const cursor = await newestArrivalCursor({
-    payload,
-    req,
-    feedIds: isScoped ? scopeFeedIds : feedIds,
-    floorByFeed,
-    fallback: new Date().toISOString(),
-  })
-
-  const actedStates = await payload.find({
-    collection: 'item-states',
-    where: {
-      and: [{ user: { equals: user.id } }, { readAt: { exists: true } }],
-    },
-    depth: 0,
-    pagination: false,
-    select: { item: true },
-    overrideAccess: false,
-    req,
-  })
+  const [cursor, actedStates] = await Promise.all([
+    newestArrivalCursor({
+      payload,
+      req,
+      feedIds: isScoped ? scopeFeedIds : feedIds,
+      floorByFeed,
+      fallback: new Date().toISOString(),
+    }),
+    payload.find({
+      collection: 'item-states',
+      where: {
+        and: [{ user: { equals: user.id } }, { readAt: { exists: true } }],
+      },
+      depth: 0,
+      pagination: false,
+      select: { item: true },
+      overrideAccess: false,
+      req,
+    }),
+  ])
   const actedItemIds = actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
 
   const readList = async (
     listFeedIds: string[],
     limit: number,
   ): Promise<{ items: SummaryItem[]; windowFloor: string | null }> => {
+    if (listFeedIds.length === 0) return { items: [], windowFloor: null }
     const unread = await payload.find({
       collection: 'items',
       where: {

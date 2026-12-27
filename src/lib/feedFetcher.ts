@@ -411,20 +411,11 @@ export const hostGroupOf = (hostname: string): string =>
 const spacingFor = (group: string, scope: FetchScope): number =>
   group === 'group:reddit' && scope === 'background' ? REDDIT_SPACING_MS : PER_HOST_SPACING_MS
 
-// ⚠ This is check-then-act: it reads the map, `await`s, and only then writes.
-// N CONCURRENT callers for one group all read the same value, sleep to the same
-// instant and fire together, and raising the Reddit group to 60s widens that
-// race window thirty-fold. It is sound only because the concurrent callers were
-// removed: Step 5 excludes Reddit from the scope kick's worker pool and from the
-// per-feed refresh route, and the scheduled poll loop is sequential. The
-// remaining source is a job executing twice, which is still reachable and is
-// accepted as a rare residual risk. That used to arrive through this repo's own
-// age-based reclaim; since `4.0.0-canary.27` it arrives through Payload's
-// processing lease, which a run of failed heartbeat writes can lose while the
-// job is still running (see `PROCESSING_LEASE_MS` in pollJobRecovery.ts for the
-// mechanism). The route changed, the residual risk did not. The whole thing
-// rests on single-process ownership (confirmed 2026-08-06: replicas=1,
-// order=stop-first).
+// Reserves the caller's outbound slot BEFORE sleeping so concurrent callers
+// that converge on the same host group (for example via an unstored cross-host
+// redirect during a parallel poll cycle or OPML import) queue cleanly instead
+// of waking and firing together. `hostPool.ts` still serializes known hosts
+// upfront; this closes the remaining redirect race in one place.
 //
 // SCOPE CHANGES ONLY THE WAIT, NEVER THE WRITE. An interactive fetch still
 // UPDATES the shared map, because it really did put a request on the wire and
@@ -434,16 +425,20 @@ const spacingFor = (group: string, scope: FetchScope): number =>
 // rather than a bug.
 // Record that a request just went out for this group, without waiting. Used for
 // the second and later hops of one `guardedFetch` call, which deliberately do
-// not re-pay the budget but must still move the clock the next caller reads.
+// not re-pay the budget but must still move the clock the next caller reads
+// without rolling back a slot already reserved by a queued caller.
 const stampGroup = (group: string, deps: FetchDeps): void => {
-  lastFetchPerHost.set(group, deps.now())
+  const current = lastFetchPerHost.get(group) ?? 0
+  lastFetchPerHost.set(group, Math.max(current, deps.now()))
 }
 
 const politeWait = async (group: string, scope: FetchScope, deps: FetchDeps): Promise<void> => {
+  const now = deps.now()
   const last = lastFetchPerHost.get(group) ?? 0
-  const wait = last + spacingFor(group, scope) - deps.now()
+  const scheduled = Math.max(now, last + spacingFor(group, scope))
+  lastFetchPerHost.set(group, scheduled)
+  const wait = scheduled - now
   if (wait > 0) await deps.sleep(wait)
-  lastFetchPerHost.set(group, deps.now())
 }
 
 // Read the response body up to `cap` bytes. The Buffer form is the ground

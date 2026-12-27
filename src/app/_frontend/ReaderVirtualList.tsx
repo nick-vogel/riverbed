@@ -16,6 +16,10 @@ import React, { useEffect, useLayoutEffect } from 'react'
 
 import { ReaderItemList } from './reader/ReaderItemList'
 
+// Avoid React's SSR `useLayoutEffect` warning during `/reader` server renders
+// while keeping synchronous layout-effect timing in the browser.
+const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect
+
 /**
  * What the page still needs from the virtualizer: the exact row offsets, the
  * keyboard's `scrollToIndex`, and `scrollOffset`, which a removal sets before it
@@ -65,9 +69,9 @@ export function ReaderVirtualList({
     initialRect: { width: 1280, height: 1400 },
   })
 
-  // A LAYOUT effect, so the page's own passive effects and its first frame
-  // callback already find the virtualizer there.
-  useLayoutEffect(() => {
+  // A LAYOUT effect in the browser, so the page's own passive effects and its
+  // first frame callback already find the virtualizer there.
+  useIsomorphicLayoutEffect(() => {
     virtualizerRef.current = virtualizer
     return () => {
       savedOffsetRef.current = virtualizer.scrollOffset ?? 0
