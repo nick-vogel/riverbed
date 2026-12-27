@@ -94,8 +94,9 @@ jobs:
     #
     # Marking the PR ready fires `ready_for_review`, which is why that type had to
     # be added above. On a draft, every job reports as SKIPPED, which GitHub counts
-    # as satisfying a required check — that is fine here, because a draft PR
-    # cannot be merged anyway, and the real run happens the moment it is readied.
+    # as satisfying a required check. A draft cannot be merged, but its skipped
+    # result stays on the commit after it is readied, which is why the gate at the
+    # end of this file goes by another name on a draft.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -280,12 +281,12 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Wait for Mongo and Mailpit
         run: |
-          for _ in $(seq 1 240); do
+          for _ in $(seq 1 600); do
             if [ -s "$RUNNER_TEMP/compose-status" ]; then break; fi
             sleep 0.5
           done
           cat "$RUNNER_TEMP/compose.log"
-          status=$(cat "$RUNNER_TEMP/compose-status" 2> /dev/null || echo "still running after 120s")
+          status=$(cat "$RUNNER_TEMP/compose-status" 2> /dev/null || echo "still running after 300s")
           if [ "$status" != 0 ]; then
             echo "docker compose up did not succeed (status: $status)" >&2
             exit 1
@@ -388,7 +389,15 @@ jobs:
   # The draft clause is the same one every job above carries. On a draft all of
   # them are skipped, and without it this gate would run and fail on every push to
   # a branch that is not finished.
+  #
+  # ⚠ THE NAME CHANGES ON A DRAFT, SO A DRAFT NEVER REPORTS `checks`. GitHub creates
+  # this job only once every job in `needs` has finished. A draft marked ready gets a
+  # new run on the SAME commit, and until that run reaches this job the newest
+  # `checks` would be the draft's skipped one, which satisfies the ruleset: the pull
+  # request could be merged for the length of the run, red jobs included. With no
+  # `checks` on the commit, GitHub waits for one.
   checks:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'checks (draft)' || 'checks' }}
     needs: [typecheck, lint, unit, build, app]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
