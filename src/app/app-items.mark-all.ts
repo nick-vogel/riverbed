@@ -12,9 +12,10 @@ import { UNGROUPED_FOLDER } from '@/lib/ungroupedFolder'
 //       re-run is a no-op.
 //   { action: 'undo', itemIds: [...] }  → clear readAt on exactly those ids,
 //       the whole-batch mirror of Phase 1's single-item undo.
-// Owner-scoped throughout (req + overrideAccess:false), reusing the single
-// item-states write path (applyItemStateAction) so bulk-marked items land in
-// Recently Read the same way a single Mark read does (AC 7).
+// Owner-scoped throughout: items are read with req + overrideAccess:false, and
+// the batch is written by `lib/bulkItemStates`, whose rows match what the single
+// write path (applyItemStateAction) stores, so bulk-marked items land in Recently
+// Read the same way a single Mark read does (AC 7).
 export const Route = createFileRoute('/app-items/mark-all')({
   server: {
     handlers: {
@@ -32,28 +33,20 @@ export const Route = createFileRoute('/app-items/mark-all')({
         }
 
         const { applyItemStateAction } = await import('./app-items.mark')
-
-        // Bounded fan-out so a large scope (a folder with 1000+ unread) doesn't
-        // open 1000 simultaneous writes; sequential chunks keep it owner-scoped
-        // and predictable.
-        const runInChunks = async (ids: string[], action: 'read' | 'unread') => {
-          const CHUNK = 25
-          const done: string[] = []
-          for (let i = 0; i < ids.length; i += CHUNK) {
-            const slice = ids.slice(i, i + CHUNK)
-            const results = await Promise.all(slice.map((id) => applyItemStateAction(payload, req, user, id, action)))
-            slice.forEach((id, idx) => {
-              if (results[idx].ok) done.push(id)
-            })
-          }
-          return done
+        const { markItemsRead, restoreItemsUnread } = await import('../lib/bulkItemStates')
+        const batch = {
+          payload,
+          req,
+          user,
+          applyOne: (itemId: string, action: 'read' | 'unread') => applyItemStateAction(payload, req, user, itemId, action),
         }
 
-        // Undo: clear readAt on exactly the batch the client was told about.
+        // Undo: clear readAt on exactly the batch the client was told about. The
+        // ids are client input, so `restoreItemsUnread` authorizes them first.
         if (body.action === 'undo') {
           const itemIds = Array.isArray(body.itemIds) ? body.itemIds.map(String) : []
           if (itemIds.length === 0) return Response.json({ ok: true, restored: 0 })
-          const restored = await runInChunks(itemIds, 'unread')
+          const restored = await restoreItemsUnread({ ...batch, itemIds })
           return Response.json({ ok: true, restored: restored.length })
         }
 
@@ -128,7 +121,9 @@ export const Route = createFileRoute('/app-items/mark-all')({
           req,
         })
         const targetIds = unread.docs.map((d) => String(d.id))
-        const markedIds = await runInChunks(targetIds, 'read')
+        // Every target came out of the `overrideAccess: false` read above, which is
+        // the authorization `markItemsRead` requires of its caller.
+        const markedIds = await markItemsRead({ ...batch, itemIds: targetIds })
 
         return Response.json({ ok: true, markedIds })
       },
