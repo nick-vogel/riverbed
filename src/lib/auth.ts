@@ -3,43 +3,30 @@ import { mongodbAdapter } from 'better-auth/adapters/mongodb'
 import { passkey } from '@better-auth/passkey'
 import { emailOTP, magicLink } from 'better-auth/plugins'
 import { randomBytes } from 'node:crypto'
-import { MongoClient } from 'mongodb'
 
 import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
 import { sendAuthEmail } from './authEmail'
 import { devTrustedOrigins } from './devTrustedOrigins'
-import { resolveMongoUrl } from './mongoUrl'
+import { appDb, countInWindow } from './ttlWindow'
 
 // Better Auth is the credential + session layer ONLY. The Payload `users` doc
 // stays the single identity record (phase-2 identity invariant): every Better
 // Auth signup fans into a hook-firing payload.create below so
 // assignRoleOnCreate keeps deciding admin/reader.
 
-const client = new MongoClient(resolveMongoUrl())
-
 // Per-ACCOUNT OTP throttle (spec AC 8: 5 OTP requests / 15 min / account) in a
 // Mongo TTL collection so counters survive restarts. IP-scoped limits are
 // handled by Better Auth's database-backed rateLimit below.
 const OTP_WINDOW_SECONDS = 15 * 60
 const OTP_MAX_PER_ACCOUNT = 5
-const otpCounters = client.db().collection('authOtpCounters')
-let ttlEnsured = false
 const assertOtpAllowance = async (rawEmail: string): Promise<void> => {
-  const email = rawEmail.toLowerCase()
-  if (!ttlEnsured) {
-    await otpCounters.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
-    await otpCounters.createIndex({ email: 1 }, { unique: true })
-    ttlEnsured = true
-  }
-  const doc = await otpCounters.findOneAndUpdate(
-    { email },
-    {
-      $inc: { count: 1 },
-      $setOnInsert: { expiresAt: new Date(Date.now() + OTP_WINDOW_SECONDS * 1000) },
-    },
-    { upsert: true, returnDocument: 'after' },
+  const requests = await countInWindow(
+    appDb.collection('authOtpCounters'),
+    'email',
+    rawEmail.toLowerCase(),
+    OTP_WINDOW_SECONDS,
   )
-  if ((doc?.count ?? 0) > OTP_MAX_PER_ACCOUNT) {
+  if (requests > OTP_MAX_PER_ACCOUNT) {
     const { APIError } = await import('better-auth')
     throw new APIError('TOO_MANY_REQUESTS', {
       message: 'Too many codes requested for this address. Try again in a few minutes.',
@@ -91,7 +78,7 @@ export const ensurePayloadUser = async (user: { email: string; name?: string | n
 }
 
 export const auth = betterAuth({
-  database: mongodbAdapter(client.db()),
+  database: mongodbAdapter(appDb),
   baseURL: process.env.APP_URL || 'http://localhost:3000',
   trustedOrigins: devTrustedOrigins(),
   basePath: '/auth',
@@ -124,7 +111,7 @@ export const auth = betterAuth({
       // The BA user row is already gone when this fires, so the sweep takes
       // the callback's user object whole (it still carries id and email).
       afterDelete: async (user) => {
-        await sweepAuthArtifacts(client.db(), user)
+        await sweepAuthArtifacts(appDb, user)
       },
     },
   },
@@ -152,10 +139,7 @@ export const auth = betterAuth({
         // mail would still send; suppress it server-side so closed-mode
         // behavior matches the OTP path (uniform 200, no mail, no leak).
         if (process.env.REGISTRATION_OPEN === 'false') {
-          const known = await client
-            .db()
-            .collection('user')
-            .countDocuments({ email: email.toLowerCase() })
+          const known = await appDb.collection('user').countDocuments({ email: email.toLowerCase() })
           if (known === 0) return
         }
         await sendAuthEmail(email, 'magic-link', url)
