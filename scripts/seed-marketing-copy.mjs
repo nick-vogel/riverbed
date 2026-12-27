@@ -236,15 +236,20 @@ const home = {
   ],
 }
 
+// Every sentence here is a claim about the code, so recheck it when one of these changes:
+// src/lib/accountDelete.ts (what deletion removes), src/lib/op.ts (no event names a user),
+// src/lib/itemExtractionCache.ts and src/collections/Saves.ts (article copies, kept after
+// an ack), src/collections/ItemStates.ts (read times).
 const privacy = {
   layout: [
     {
       blockType: 'richText',
       body: rt(
         'This page explains what Riverbed collects and how to get your data removed.',
-        "What we collect: your email address, if you join the waitlist, and anonymous product analytics through OpenPanel, on this site and inside the reader once you have an account. We don't sell your data and we don't run third-party ad trackers.",
-        "How to get removed: email us and we'll delete your waitlist entry and any analytics tied to you.",
-        'Your saved articles never reach our servers as content. Saves go to your own vault, and Riverbed only holds the queue of pending saves until your companion app collects them.',
+        "What we collect: your email address, if you join the waitlist or create an account, and anonymous product analytics through OpenPanel, on this site and inside the reader. We don't attach your name, email or account to the analytics. We don't sell your data and we don't run third-party ad trackers.",
+        'What we store for your account: the feeds you follow, your folders and settings, the articles you save with your notes, the time each article was marked read, and the IP address and browser you sign in with. Recently read and your unread list need the read times.',
+        'When you open or save an article, our server fetches it and keeps a copy. Your companion app needs that copy to write the file into your vault. Your saves stay on our servers after that.',
+        "How to get removed: if you have an account, you can delete it from your account page. That removes your account, your feed list, your saves, your read times and your waitlist entry. The shared copies of articles stay, because other readers may follow the same feeds, but they aren't linked to you. If you only joined the waitlist, email us and we'll delete your entry.",
       ),
     },
   ],
@@ -318,7 +323,7 @@ const features = {
       eyebrow: 'Your vault',
       title: 'Everything you keep is a file you own',
       body: rt(
-        'Each save is written to plain markdown in a vault on your own disk or synced drive. The article, the source, and your why-note, together. No database, no export step. Your saves persist beyond Riverbed because it was never locked inside it.',
+        'Each save is written to plain markdown in a vault on your own disk or synced drive. The article, the source, and your why-note, together. No export step. Your saves persist beyond Riverbed because it was never locked inside it.',
       ),
       points: [
         { point: 'Plain markdown on your disk' },
@@ -334,10 +339,10 @@ const features = {
       subheading: 'The small decisions that add up to a reader you can trust for years.',
       items: [
         { icon: 'Rss', title: 'Real RSS, no middleman', body: 'Feeds are fetched on your behalf.' },
-        { icon: 'ShieldCheck', title: 'No reading profile', body: 'We do not track what you read. There is no history on our servers.' },
+        { icon: 'ShieldCheck', title: 'A history you can delete', body: 'Riverbed records when an article is marked read, so Recently read works. Delete your account and the record goes with it.' },
         { icon: 'BookOpen', title: 'Editorial reading', body: 'A serif reading column tuned for long articles, not skimming.' },
         { icon: 'Keyboard', title: 'Keyboard-friendly', body: 'Shortcuts for moving through the river, opening, and keeping, whenever you want them.' },
-        { icon: 'Inbox', title: 'An outbox that waits', body: 'Saves queue and sync when you are back online. Nothing is lost.' },
+        { icon: 'Inbox', title: 'An outbox that waits', body: 'Each save waits until your companion app collects it, so your computer can be off when you save from your phone.' },
         { icon: 'Clock', title: 'No algorithm', body: 'Your feeds arrive in order, never reshuffled to keep you scrolling.' },
       ],
     },
