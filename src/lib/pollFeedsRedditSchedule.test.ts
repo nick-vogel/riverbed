@@ -329,7 +329,6 @@ describe('the slot stamp is computed at the write instant (AC 9a)', () => {
     // The fetch itself advances the clock past the slot, the way a real cycle
     // paced by the 60s budget does. Stamped from the cycle's `now` the write
     // lands 5 minutes in the past; stamped from the write instant it cannot.
-    fetchByUrl[docs[0].url as string] = { status: 200, notModified: false, items: [] }
     const advancing = vi.mocked(await import('./feedFetcher')).fetchFeed
     advancing.mockImplementation(async () => {
       vi.setSystemTime(new Date(slot.getTime() + 10 * 60 * 1000))

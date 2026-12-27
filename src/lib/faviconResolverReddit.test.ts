@@ -39,7 +39,6 @@ const mkPayload = (opts: {
   domains?: Doc[]
   counts?: Record<string, number>
 }) => {
-  const resolved: string[] = []
   const updates: Array<{ collection: string; id: unknown; data: Doc }> = []
   const payload = {
     logger: { info: () => {}, warn: () => {}, error: () => {} },
@@ -59,7 +58,7 @@ const mkPayload = (opts: {
     },
     create: async () => ({ id: 'new-domain' }),
   } as unknown as Payload
-  return { payload, resolved, updates }
+  return { payload, updates }
 }
 
 let faviconResolver: typeof import('./faviconResolver')
