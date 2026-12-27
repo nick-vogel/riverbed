@@ -1,9 +1,9 @@
 import { Menu, Monitor, Moon, Rss, Sun, X } from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { ShortcutSuppressionProvider } from '../hooks/use-shortcut-suppression'
 import { mdMediaQuery } from '../lib/breakpoint'
-import { applyThemePref, type ThemePref, themeLocalStorageKey } from '../providers/Theme/shared'
+import { applyThemePref, readThemePref, subscribeThemePref, type ThemePref } from '../providers/Theme/shared'
 
 // The shared marketing nav (AC 30). One list drives both the desktop bar and
 // the mobile drawer, so a new item appears in both by construction. Rendered on
@@ -29,26 +29,9 @@ const FOOTER_LINKS: { label: string; href: string }[] = [
 // `idSuffix` namespaces the testids so the desktop and in-drawer copies never
 // collide. AC 7's explicit-override mechanism is preserved.
 function ThemeToggle({ idSuffix = '' }: { idSuffix?: string }) {
-  const [pref, setPref] = useState<ThemePref>('system')
-
-  useEffect(() => {
-    let stored: string | null = null
-    try {
-      stored = window.localStorage.getItem(themeLocalStorageKey)
-    } catch {
-      // `localStorage` THROWS rather than returning null when storage is
-      // blocked (Safari private browsing, a cookie-blocking extension), so
-      // there is nothing to recover. `stored` stays null and the line below
-      // resolves to 'system', which is the right answer with no readable
-      // preference.
-    }
-    setPref(stored === 'light' || stored === 'dark' ? stored : 'system')
-  }, [])
-
-  const choose = (opt: ThemePref) => {
-    setPref(opt)
-    applyThemePref(opt)
-  }
+  // Read from the shared store, not kept here: the header mounts this control
+  // twice, and a copy in each would show two answers on one page.
+  const pref = useSyncExternalStore<ThemePref>(subscribeThemePref, readThemePref, () => 'system')
 
   return (
     <div
@@ -71,7 +54,7 @@ function ThemeToggle({ idSuffix = '' }: { idSuffix?: string }) {
           aria-label={label}
           title={label}
           aria-pressed={pref === opt}
-          onClick={() => choose(opt)}
+          onClick={() => applyThemePref(opt)}
           className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${pref === opt ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
         >
           <Icon className="h-4 w-4" />
