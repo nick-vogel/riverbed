@@ -2,6 +2,7 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import { ITEMS_EXTRACTED_HTML_MAX } from './captureLimits'
 import { collapseLineBreaks } from './captureTemplate'
+import { cutTo } from './cutText'
 
 // A pathological source URL cannot be allowed to eat the whole budget.
 const MAX_MARKER_URL = 200
@@ -19,23 +20,6 @@ const MAX_MARKER_URL = 200
 // this function chased, arriving through the one input nobody had escaped.
 const escapeHtmlText = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-// Cut to `end` without splitting a surrogate pair or stranding a zero-width
-// joiner. A lone high surrogate renders as U+FFFD in the vault, and the cut
-// here is sealed mid-document where nothing downstream can trim it.
-const trimDangling = (text: string): string => {
-  let cut = text
-  while (cut.length > 0) {
-    const code = cut.charCodeAt(cut.length - 1)
-    const loneHighSurrogate = code >= 0xd800 && code <= 0xdbff
-    if (!loneHighSurrogate && code !== 0x200d) break
-    cut = cut.slice(0, -1)
-  }
-  return cut
-}
-
-const cutTo = (text: string, end: number): string =>
-  text.length <= end ? text : trimDangling(text.slice(0, Math.max(0, end)))
 
 // Bring extracted HTML within the field that stores it, rather than letting the
 // write fail.
