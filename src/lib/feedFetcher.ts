@@ -314,11 +314,8 @@ const assertSafeUrl = async (
   if (isForbiddenIp(address)) {
     throw new Error(`forbidden target: ${host} resolves to ${address}`)
   }
-  // Classified HERE rather than taken from the resolver: `family` is advisory on
-  // a lookup result and some resolvers omit it, but the socket needs it to be
-  // right. `isIP` returns 0 for anything unparseable, which `isForbiddenIp`
-  // already rejected above, so the `|| 4` is unreachable belt and braces.
-  return { url, address, family: isIP(address) || 4 }
+  // Classified HERE rather than taken from the resolver, which may omit `family`.
+  return { url, address, family: isIP(address) }
 }
 
 // An undici dispatcher whose DNS lookup is not a lookup at all: it answers with

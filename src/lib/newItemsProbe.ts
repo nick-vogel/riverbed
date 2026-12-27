@@ -120,9 +120,9 @@ export async function probeNewItems(opts: {
   }
 
   const outcome = await readOutcome({ payload, req, user })
-
-  if (feedIds.length === 0) {
-    return { ok: true, hasNew: false, cursor, ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}) }
+  const outcomeFields = {
+    ...(outcome ? { outcome: outcome.status } : {}),
+    ...(outcome?.jobId ? { outcomeJobId: outcome.jobId } : {}),
   }
 
   // Scope narrowing mirrors `computeUnreadSummary` exactly, so the dot cannot
@@ -136,7 +136,7 @@ export async function probeNewItems(opts: {
     )
   }
   if (scopeFeedIds.length === 0) {
-    return { ok: true, hasNew: false, cursor, ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}) }
+    return { ok: true, hasNew: false, cursor, ...outcomeFields }
   }
 
   const floorByFeed = floorsFromSubscriptions(subs.docs)
@@ -214,7 +214,7 @@ export async function probeNewItems(opts: {
     // Echo the cursor. Advancing it here would clear the dot before the user has
     // read anything; only a list read advances it.
     cursor,
-    ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}),
+    ...outcomeFields,
   }
 }
 
@@ -248,7 +248,6 @@ async function liveCycleJobId(payload: Payload): Promise<string | null> {
 
   try {
     const job = await payload.findByID({ collection: 'payload-jobs', id: record.jobId, overrideAccess: true })
-    if (!job) return null
     if (job.completedAt || job.hasError === true) return null
     return record.jobId
   } catch {

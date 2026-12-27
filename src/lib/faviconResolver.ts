@@ -304,7 +304,7 @@ export const revalidateDueDomains = async (payload: Payload): Promise<void> => {
       overrideAccess: true,
     })
     const eligible = due.docs
-      .filter((d) => !isRedditUrl(String(d.sourceUrl ?? '')))
+      .filter((d) => !isRedditUrl(d.sourceUrl ?? ''))
       .slice(0, REVALIDATE_K)
     for (const d of eligible) {
       await revalidateDomain(payload, d, 'background')
@@ -358,7 +358,7 @@ export const resolveMissingFavicons = async (payload: Payload): Promise<number> 
       overrideAccess: true,
     })
     const eligible = missing.docs
-      .filter((f) => !isRedditUrl(String((f as { url?: unknown }).url ?? '')))
+      .filter((f) => !isRedditUrl(f.url))
       .slice(0, BACKFILL_K)
     // The longest sequential phase of the whole cycle (BACKFILL_K = 20, up to three
     // network calls each), and the one most likely to run long right after a bulk

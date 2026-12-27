@@ -335,7 +335,7 @@ export async function computeUnreadSummary(opts: {
   const cursor = await newestArrivalCursor({
     payload,
     req,
-    feedIds: isScoped ? scopeFeedIds : feedIds,
+    feedIds: scopeFeedIds,
     floorByFeed,
     fallback: new Date().toISOString(),
   })

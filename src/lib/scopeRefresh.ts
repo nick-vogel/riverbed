@@ -267,7 +267,6 @@ export const readPendingKick = async (
 
   try {
     const job = await payload.findByID({ collection: 'payload-jobs', id: jobId, overrideAccess: true })
-    if (!job) return null
 
     // A job still on the books is genuinely outstanding. Three ways it is NOT,
     // and every one of them must fall through to a fresh kick — a `pending` row
