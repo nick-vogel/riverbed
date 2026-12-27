@@ -249,7 +249,7 @@ const privacy = {
         "What we collect: your email address, if you join the waitlist or create an account, and anonymous product analytics through OpenPanel, on this site and inside the reader. We don't attach your name, email or account to the analytics. We don't sell your data and we don't run third-party ad trackers.",
         'What we store for your account: the feeds you follow, your folders and settings, the articles you save with your notes, the time each article was marked read, and the IP address and browser you sign in with. Recently read and your unread list need the read times.',
         'When you open or save an article, our server fetches it and keeps a copy. Your companion app needs that copy to write the file into your vault. Your saves stay on our servers after that.',
-        "How to get removed: if you have an account, you can delete it from your account page. That removes your account, your feed list, your saves, your read times and your waitlist entry. The shared copies of articles stay, because other readers may follow the same feeds, but they aren't linked to you. If you only joined the waitlist, email us and we'll delete your entry.",
+        "How to get removed: if you have an account, you can delete it from your account page. That removes your account, your feed list, your saves, your read times and your waitlist entry. The shared copies of articles stay, because other readers may follow the same feeds, but they aren't linked to you. If you only joined the waitlist, email us at hello@riverbedfeed.com and we'll delete your entry.",
       ),
     },
   ],
