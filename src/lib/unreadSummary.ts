@@ -53,8 +53,8 @@ export type SummaryItem = {
   summary?: string | null
   url?: string | null
   publishedAt?: string | null
-  // Arrival time, not publication time. Carried so a list read can issue the
-  // probe cursor (see `probeCursor`); the reader does not render it.
+  // Arrival time, not publication time: the tiebreak when two items share a
+  // `publishedAt` (`compareUnreadOrder`). The reader does not render it.
   createdAt?: string | null
   feedId: string
   feedTitle: string
@@ -136,7 +136,7 @@ export function feedScopeWithFloors(feedIds: string[], floorByFeed: Map<string, 
  * cursor derived from the UNREAD list therefore answers a different question
  * than the one it gets compared against, and it moves BACKWARDS the moment the
  * newest item is read — which pinned the dot on permanently, with Refresh unable
- * to clear it. The full failure is recorded in `probeCursor.ts`.
+ * to clear it.
  *
  * One document, `sort: '-createdAt'`, over the same floored feed scope the probe
  * uses, so it rides the `{feed, createdAt}` index and costs what the probe costs.

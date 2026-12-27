@@ -4,7 +4,6 @@ import type { RefreshOutcome as RefreshOutcomeDoc } from '@/payload-types'
 
 import type { ReadScope } from './readScope'
 import { readPollOutcome } from './pollOutcome'
-import { cursorFromProbe } from './probeCursor'
 import { UNGROUPED_FOLDER } from './ungroupedFolder'
 import { feedScopeWithFloors, floorsFromSubscriptions } from './unreadSummary'
 
@@ -38,8 +37,8 @@ type ProbeResult = {
   ok: true
   hasNew: boolean
   /**
-   * The cursor to send on the NEXT probe. The client never derives this — see
-   * `nextCursor` below for why it is usually the cursor that came in.
+   * The cursor to send on the NEXT probe, which is the one that came in. The
+   * client never derives it, and only a list read advances it.
    */
   cursor: string
   /**
@@ -123,7 +122,7 @@ export async function probeNewItems(opts: {
   const outcome = await readOutcome({ payload, req, user })
 
   if (feedIds.length === 0) {
-    return { ok: true, hasNew: false, cursor: cursorFromProbe(cursor), ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}) }
+    return { ok: true, hasNew: false, cursor, ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}) }
   }
 
   // Scope narrowing mirrors `computeUnreadSummary` exactly, so the dot cannot
@@ -137,7 +136,7 @@ export async function probeNewItems(opts: {
     )
   }
   if (scopeFeedIds.length === 0) {
-    return { ok: true, hasNew: false, cursor: cursorFromProbe(cursor), ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}) }
+    return { ok: true, hasNew: false, cursor, ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}) }
   }
 
   const floorByFeed = floorsFromSubscriptions(subs.docs)
@@ -212,7 +211,9 @@ export async function probeNewItems(opts: {
   return {
     ok: true,
     hasNew: found.docs.length > 0,
-    cursor: cursorFromProbe(cursor),
+    // Echo the cursor. Advancing it here would clear the dot before the user has
+    // read anything; only a list read advances it.
+    cursor,
     ...(outcome ? { outcome: outcome.status, ...(outcome.jobId ? { outcomeJobId: outcome.jobId } : {}) } : {}),
   }
 }
