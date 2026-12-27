@@ -30,7 +30,7 @@ const CONTEXT_KEY = 'subscribedFeedIds'
 //
 //   * It is a Map under a STRING key, put on the context before the lookup
 //     starts. Every Local API call replaces `req.context` with a shallow copy
-//     (`createLocalReq`), and drops it altogether when it has no enumerable
+//     (`createPayloadRequest`), and drops it altogether when it has no enumerable
 //     string keys. The copies share this Map, so they share the answer.
 //   * It holds the PROMISE, so parallel calls join the lookup in flight.
 //
@@ -50,7 +50,7 @@ const lookupsFor = (req: PayloadRequest): Map<string, Promise<string[]>> => {
 
 const subscribedFeedIds = async (req: PayloadRequest): Promise<string[]> => {
   if (!req.user) return []
-  // Keyed by user, because `createLocalReq` can swap `req.user` on a live `req`.
+  // Keyed by user, because `createPayloadRequest` can swap `req.user` on a live `req`.
   const key = String(req.user.id)
   const lookups = lookupsFor(req)
   const cached = lookups.get(key)

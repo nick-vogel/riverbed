@@ -1,4 +1,4 @@
-import { createLocalReq } from 'payload'
+import { createPayloadRequest } from 'payload'
 import type { Payload, PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 
@@ -7,7 +7,7 @@ import { canReadFeed, canReadItem } from './subscribed'
 // Access runs again for every find, count and populate, so without a cache one
 // request repeats the subscription lookup once per query it makes.
 //
-// The stand-in's `find` calls Payload's REAL `createLocalReq` on the request it is
+// The stand-in's `find` calls Payload's REAL `createPayloadRequest` on the request it is
 // given, because that is what every Local API call does and it REPLACES
 // `req.context`. A cache that only survives on an untouched `req` is the bug these
 // would otherwise miss.
@@ -25,7 +25,7 @@ const setup = (opts: { failures?: number } = {}) => {
     config: { admin: { user: 'users' } },
     logger: { error: () => {} },
     find: async (args: { collection: string; where: { user: { equals: string } }; req: PayloadRequest }) => {
-      await createLocalReq({ req: args.req }, payload as unknown as Payload)
+      await createPayloadRequest({ req: args.req, payload: payload as unknown as Payload })
       if (args.collection !== 'subscriptions') return { docs: [] }
       const userId = args.where.user.equals
       lookups.push(userId)

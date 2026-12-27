@@ -88,7 +88,7 @@ const resolveFolderId = (
 
 const findOrCreateFolder = async (
   payload: Payload,
-  req: Awaited<ReturnType<typeof import('payload').createLocalReq>>,
+  req: Awaited<ReturnType<typeof import('payload').createPayloadRequest>>,
   user: User,
   name: string,
 ): Promise<string> => {
