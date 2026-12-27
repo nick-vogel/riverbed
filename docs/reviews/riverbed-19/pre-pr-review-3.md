@@ -204,3 +204,15 @@ const SPOTS = [
 ## Verdict
 
 **Not ready to merge.** Two **MEDIUM** breaks are merge blockers and must be fixed before merge (1: account deletion leaves `feed-adds` rows on the server, contradicting `/privacy`'s removal claim; 2: `/privacy` tells waitlist-only visitors to `"email us"` with no email address or contact path anywhere on the site). One **LOW** break (3: `docs/design/components/MarketingFeatures.jsx` still claims feeds are cached on the device) is a follow-up and does not block merge.
+
+## Remediation: 2026-12-27
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `f248886` merge of `origin/main`, which carries the `feed-adds` deletion from #21 | red→green: `docs/reviews/riverbed-19/repro/account-delete-feed-adds.test.ts` failed before the merge and passes after it. | 0 | proved by execution |
+| 2 (MEDIUM) | `0ce8747` privacy page asked people to email us without an address | red→green: `docs/reviews/riverbed-19/repro/privacy-waitlist-contact.test.ts` failed before and passes now. Typecheck, lint, 1,758 tests, and the em-dash, module-boundary and optimistic-sources gates pass. | 0 | proved by execution |
+| 3 (LOW) | skipped | | | deferred: findings below MEDIUM stay out of the fix pass |
+
+## Approach decisions
+
+- Contact address: the page names `hello@riverbedfeed.com`, forwarded to a real inbox with Cloudflare Email Routing. The forwarding has to be on before the live page gets this copy, because the domain has no root MX record today.
