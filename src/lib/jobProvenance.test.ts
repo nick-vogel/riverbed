@@ -24,9 +24,7 @@ import { claimFeedForFetch } from './feedClaim'
 // "read the persisted doc back" is not executable there, and standing up a
 // Mongo-backed integration harness this repo does not have would be a far larger
 // change than the defect warrants. The harness below is modelled on `mkPayload`
-// but RECORDS every create. It is deliberately NOT a shared extraction of
-// `mkPayload`: four other `pollFeeds*.test.ts` files depend on that one, and the
-// churn of moving it buys nothing here.
+// but RECORDS every create.
 
 vi.mock('./feedClaim', () => ({
   claimFeedForFetch: vi.fn(async () => true),

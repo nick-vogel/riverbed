@@ -47,10 +47,7 @@ export const clientFromUserAgent = (userAgent: string | null | undefined): strin
 /**
  * `<client>, <D Mon YYYY>` — e.g. `Mac, 4 Aug 2026`.
  *
- * Formatted by hand rather than through `toLocaleDateString` so the output does
- * not move with the runtime's locale or ICU data: this string is a stable
- * identifier the user reads back weeks later, and a test that pins it must pin
- * the same thing CI produces.
+ * Formatted by hand so the output does not depend on the runtime's locale.
  *
  * The separator is a comma, not an em-dash, per the repo's copy rule.
  */

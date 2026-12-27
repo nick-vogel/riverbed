@@ -9,8 +9,8 @@ import type { FetchResult } from './feedFetcher'
 // WHY THIS FILE EXISTS, and why the mock below APPLIES updates rather than just
 // recording them. `rateLimitedAt` is source-asymmetric: the scheduled poll is
 // the only path that SETS it, while any resolved fetch from either source
-// CLEARS it. That leaves a third case — a MANUAL 429 — which must touch the
-// field at all, and there are two ways to write "don't touch it":
+// CLEARS it. That leaves a third case — a MANUAL 429 — which must NOT touch
+// the field at all, and there are two ways to write "don't touch it":
 //
 //   * omit the key from the partial update  → the stored value survives. Correct.
 //   * write `observation.rateLimitedAt = null` → the stored value is wiped. WRONG.

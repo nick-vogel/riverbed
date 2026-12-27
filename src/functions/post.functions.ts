@@ -103,14 +103,14 @@ const toSummary = (post: Post): PostSummary => {
   }
 }
 
-// Render one post doc to the client shape (body → HTML). Shared by
-// getPostBySlugFn and the RSS feed route (AC 18), so both serialize the lexical
-// body exactly one way.
 // The default HTML converters cover paragraph/heading/list/quote/link but NOT
 // code blocks, so a lexical `code` node would render to nothing. Add a converter
 // that emits an escaped <pre><code> (the design renders code samples as <pre>).
 const escapeCode = (raw: string) => raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+// Render one post doc to the client shape (body → HTML). Shared by
+// getPostBySlugFn and the RSS feed route (AC 18), so both serialize the lexical
+// body exactly one way.
 export const renderPost = async (post: Post): Promise<RenderedPost> => {
   const { convertLexicalToHTMLAsync } = await import('@payloadcms/richtext-lexical/html-async')
   const { getServerSideURL } = await import('../utilities/getURL')

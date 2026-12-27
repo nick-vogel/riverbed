@@ -203,14 +203,8 @@ export const revalidateDomain = async (
     // worth nothing next to one of the day's fetches against a host that is
     // already throttling us.
     //
-    // Checked HERE as well as at the two selection queries, because this
-    // function has two callers: `revalidateDueDomains`, which rides the poll
-    // cycle, and `resolveFeedFavicon`, which runs inline on the INTERACTIVE add
-    // path. The scope parameter below is `background` for both, so without this
-    // guard an add whose favicon origin is Reddit and past its TTL would block
-    // the HTTP handler on the group's 60-second budget. That is the exact
-    // defect the scope threading exists to prevent, arriving by the one route
-    // the scope could not describe.
+    // Checked HERE as well as at the selection queries, because
+    // `resolveFeedFavicon` reaches this function without going through them.
     if (isRedditUrl(domainDoc.sourceUrl)) return
     const fetchedAt = domainDoc.fetchedAt ? new Date(domainDoc.fetchedAt).getTime() : 0
     if (Date.now() - fetchedAt < TTL_MS) return // not due

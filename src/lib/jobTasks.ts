@@ -8,10 +8,8 @@ import { relId } from './relId'
 // a task and starts it, and the task HANDLERS that run on the other side.
 //
 // The handlers are here rather than in `payload.config.ts` so they can be
-// TESTED, and that reason is not cosmetic. Inline
-// in the config these handlers were unreachable from vitest — importing
-// `payload.config.ts` pulls in the entire Payload config (and fails on the
-// `@/*` alias, which tsconfig declares and vitest does not).
+// TESTED, because importing `payload.config.ts` pulls in the entire Payload
+// config.
 //
 // These handlers used to build a heartbeat and thread it into every long task,
 // because Payload's queue had no lease and a job whose process died wedged

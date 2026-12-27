@@ -186,12 +186,8 @@ const isForbiddenIp = (address: string): boolean => {
   }
   if (family === 6) {
     const g = expandIpv6(address.toLowerCase())
-    // DEFENSIVE AND UNTESTED, documented rather than left looking covered.
-    // `isIP` has already accepted this string as valid v6, so reaching here means
-    // `isIP` and the expander disagree about what valid means — which nothing
-    // currently produces, and a mutation pass confirms flipping this line changes
-    // no test. It refuses rather than allows because an address that two parsers
-    // read differently is precisely what an evasion attempt looks like.
+    // `isIP` accepts a zone suffix such as `fe80::1%eth0` and the expander does
+    // not, so an address that carries one is refused.
     if (!g) return true
     // The embedded-IPv4 forms defer to the v4 rules rather than restating them,
     // so a range added above is closed in every spelling at once.
@@ -364,13 +360,9 @@ const assertSafeUrl = async (
 // the connection dies with `ERR_INVALID_IP_ADDRESS: Invalid IP address:
 // undefined`.
 //
-// **Which form is used is NODE-VERSION DEPENDENT, so both are handled rather than
-// whichever one was observed.** Reproduced empirically on the development
-// machine's Node 26 with undici 8, where the `all` form is what arrives; CI and
-// the Docker image both run **Node 22** (`.github/workflows/ci.yml`,
-// `Dockerfile`), which this was NOT separately measured on. undici's own pinning
-// helper in `lib/core/connect.js` branches on exactly this, which is the reason to
-// treat the choice as theirs and not ours.
+// Which form arrives depends on the Node and undici versions, so both are
+// handled. undici's own pinning helper in `lib/core/connect.js` branches on
+// exactly this.
 const pinnedDispatcher = (address: string, family: number): Agent =>
   new Agent({
     connect: {
@@ -469,10 +461,9 @@ type GuardedFetchOpts = { bodyMode?: 'text' | 'binary'; timeoutMs?: number }
 
 // The single fetch boundary. The trailing options bag carries `bodyMode`
 // ('text' default → string body; 'binary' → raw Buffer, for image bytes) and a
-// per-call `timeoutMs` (default the 10s feed ceiling). Both defaults keep the
-// three existing callers byte-for-byte unchanged; the favicon path passes
-// { bodyMode: 'binary', timeoutMs: 3000 }. Overloads narrow the body type to
-// the caller's chosen mode.
+// per-call `timeoutMs` (default the 10s feed ceiling). The favicon calls
+// pass their own shorter timeout. Overloads narrow the body type to the caller's
+// chosen mode.
 //
 // `scope` is REQUIRED and has no default, on purpose. A default would pick a
 // side for every call site that forgot to state one: `'background'` would put a

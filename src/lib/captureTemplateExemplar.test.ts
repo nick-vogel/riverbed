@@ -182,8 +182,8 @@ describe('AC 22: default capture template vs a vault-shaped capture', () => {
     }
 
     // Rendered through the SHIPPED seam, not through `renderBody` directly:
-    // GET /app-outbox builds `renderCaptureBody(...)` at src/app/app-outbox.ts:203
-    // and wraps it in `truncateRendered(markdown, cap, url)` at :229. A diff
+    // GET /app-outbox builds `renderCaptureBody(...)` in src/app/app-outbox.ts and
+    // wraps it in `truncateRendered(markdown, cap, url)`. A diff
     // against a different function than the one producing bytes for a bridge
     // client is a diff against the wrong thing. `renderCaptureBody(null, …)`
     // selects the default template by the same fallback path a user with no
