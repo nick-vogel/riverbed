@@ -5,6 +5,7 @@ import { pollJitterMinutes } from './pollJitter'
 import { subredditPlaceholderTitleFor } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
 import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
+import { subscribedFeedIds } from './subscribedFeedIds'
 
 const HOURLY_MINUTES = 60
 const BACKOFF_CAP_MINUTES = 24 * 60
@@ -288,24 +289,14 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
   }
   const now = new Date()
 
-  const subs = await payload.find({
-    collection: 'subscriptions',
-    limit: 0,
-    pagination: false,
-    depth: 0,
-    select: { feed: true },
-    overrideAccess: true,
-  })
-  const subscribedFeedIds = [
-    ...new Set(subs.docs.map((d) => String(typeof d.feed === 'object' && d.feed ? d.feed.id : d.feed))),
-  ]
-  if (subscribedFeedIds.length === 0) return summary
+  const feedIds = await subscribedFeedIds(payload)
+  if (feedIds.length === 0) return summary
 
   const due = await payload.find({
     collection: 'feeds',
     where: {
       and: [
-        { id: { in: subscribedFeedIds } },
+        { id: { in: feedIds } },
         {
           or: [{ nextDueAt: { less_than_equal: now.toISOString() } }, { nextDueAt: { exists: false } }],
         },

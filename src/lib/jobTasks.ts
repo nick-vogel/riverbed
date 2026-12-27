@@ -2,6 +2,8 @@ import type { Payload, TaskHandlerArgs, TypedJobs } from 'payload'
 
 import type { User } from '../payload-types'
 
+import { relId } from './relId'
+
 // Both ends of the jobs queue: `triggerJobNow`, which is how a request enqueues
 // a task and starts it, and the task HANDLERS that run on the other side.
 //
@@ -283,7 +285,7 @@ export const addFeedHandler = async ({ input, job, req }: TaskArgs<'addFeed'>) =
   // must read `failed`, never `queued` forever: the client's poll bounds out on
   // `queued` and leaves the user with a toast that says nothing useful.
   try {
-    const userId = typeof doc.user === 'object' && doc.user ? doc.user.id : doc.user
+    const userId = relId(doc.user)
     const user = (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true })) as User
     const localReq = await createPayloadRequest({ payload, user })
 

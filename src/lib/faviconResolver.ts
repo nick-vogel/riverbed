@@ -10,7 +10,10 @@ import { getDomain } from 'tldts'
 import type { Domain, Feed } from '@/payload-types'
 
 import { fetchBinary, fetchPageHtml, type FetchScope } from './feedFetcher'
+import { FAVICON_EXTENSIONS } from './faviconServing'
 import { isRedditUrl } from './redditHostClass'
+import { relId } from './relId'
+import { subscribedFeedIds } from './subscribedFeedIds'
 
 // Favicon resolution + domain-keyed dedup (AC 24). One Domains upload doc per
 // registrable domain (eTLD+1) holds the site's favicon; every feed on that
@@ -34,15 +37,6 @@ const sniffImageMime = (buf: Buffer): string | null => {
   const head = buf.toString('utf8', 0, Math.min(buf.length, 256)).trimStart().toLowerCase()
   if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml'
   return null
-}
-
-const EXT: Record<string, string> = {
-  'image/png': 'png',
-  'image/x-icon': 'ico',
-  'image/gif': 'gif',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/svg+xml': 'svg',
 }
 
 const registrableDomain = (url: string): string | null => {
@@ -155,8 +149,7 @@ export const resolveFeedFavicon = async (
     let domainDoc: Domain | undefined = existing.docs[0]
 
     if (domainDoc) {
-      const linkedId = typeof feed.domain === 'object' && feed.domain ? feed.domain.id : feed.domain
-      if (String(linkedId ?? '') !== String(domainDoc.id)) {
+      if (String(relId(feed.domain) ?? '') !== String(domainDoc.id)) {
         await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
       }
       await revalidateDomain(payload, domainDoc, scope)
@@ -176,7 +169,7 @@ export const resolveFeedFavicon = async (
           etag: resolved.etag ?? null,
           lastModified: resolved.lastModified ?? null,
         },
-        file: { data: resolved.buffer, mimetype: resolved.mime, name: `${domainKey}.${EXT[resolved.mime] ?? 'ico'}`, size: resolved.buffer.length },
+        file: { data: resolved.buffer, mimetype: resolved.mime, name: `${domainKey}.${FAVICON_EXTENSIONS[resolved.mime] ?? 'ico'}`, size: resolved.buffer.length },
         overrideAccess: true,
       })
     } catch {
@@ -240,7 +233,7 @@ export const revalidateDomain = async (
           collection: 'domains',
           id: domainDoc.id,
           data: { sourceUrl: r.finalUrl, fetchedAt: stamp, etag: r.etag ?? null, lastModified: r.lastModified ?? null },
-          file: { data: r.buffer, mimetype: mime, name: `${domainDoc.domain}.${EXT[mime] ?? 'ico'}`, size: r.buffer.length },
+          file: { data: r.buffer, mimetype: mime, name: `${domainDoc.domain}.${FAVICON_EXTENSIONS[mime] ?? 'ico'}`, size: r.buffer.length },
           // ⚠ **Load-bearing: this is the ONLY thing keeping a favicon URL
           // stable across a refetch.** The default is `false`, and with the
           // default Payload writes the new bytes to `<domain>-1.ico`, deletes
@@ -325,19 +318,9 @@ export const revalidateDueDomains = async (payload: Payload): Promise<void> => {
 // favicon stays domain-less and is retried on a later cycle (bounded, cheap).
 export const resolveMissingFavicons = async (payload: Payload): Promise<number> => {
   try {
-    const subs = await payload.find({
-      collection: 'subscriptions',
-      limit: 0,
-      pagination: false,
-      depth: 0,
-      select: { feed: true },
-      overrideAccess: true,
-    })
-    const subscribedFeedIds = [
-      ...new Set(subs.docs.map((d) => String(typeof d.feed === 'object' && d.feed ? d.feed.id : d.feed))),
-    ]
-    if (subscribedFeedIds.length === 0) return 0
-    const missingWhere: Where = { and: [{ id: { in: subscribedFeedIds } }, { domain: { exists: false } }] }
+    const feedIds = await subscribedFeedIds(payload)
+    if (feedIds.length === 0) return 0
+    const missingWhere: Where = { and: [{ id: { in: feedIds } }, { domain: { exists: false } }] }
 
     // AC 10, selection-time again, and this is the worse of the two traps. A
     // Reddit feed never resolves a favicon, so it stays domain-less forever and
