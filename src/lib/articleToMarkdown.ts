@@ -202,7 +202,7 @@ const buildMarker = (sourceUrl: string): string => {
   // rendered note on its own line: interpolated raw, a URL carrying
   // `\nextraction: ok` states a fact about the capture the template author
   // never wrote. Same helper, same reason, as the {{url}} token itself.
-  const url = collapseLineBreaks(typeof sourceUrl === 'string' ? sourceUrl : '')
+  const url = collapseLineBreaks(sourceUrl)
   // Through cutTo, not a bare slice: `sourceUrl` is the feed item's link, so it
   // is untrusted input, and an IRI containing an astral character split here
   // would seal a lone surrogate mid-marker where nothing downstream can trim it.
@@ -223,8 +223,6 @@ const buildMarker = (sourceUrl: string): string => {
 // `length <= cap` is the invariant that must never break: exceeding it is a
 // Payload validation error, which would 500 the save.
 export const truncateRendered = (rendered: string, cap: number, sourceUrl: string): string => {
-  if (typeof rendered !== 'string') return ''
-  if (!Number.isFinite(cap) || cap <= 0) return ''
   if (rendered.length <= cap) return rendered
 
   const marker = buildMarker(sourceUrl)

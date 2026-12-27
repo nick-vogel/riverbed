@@ -82,8 +82,6 @@ export const clampExtractedHtml = (
   sourceUrl: string,
   cap: number = ITEMS_EXTRACTED_HTML_MAX,
 ): string => {
-  if (typeof html !== 'string') return ''
-  if (!Number.isFinite(cap) || cap <= 0) return ''
   if (html.length <= cap) return html
 
   // Collapse line breaks BEFORE the bound, the same ordering buildMarker uses,
@@ -93,7 +91,7 @@ export const clampExtractedHtml = (
   // ungated third-party behavior is exactly how the raw-URL hole in the OTHER
   // marker survived a full review. Nothing else about this function changes: the
   // marker stays PREPENDED and the URL stays escaped.
-  const url = collapseLineBreaks(typeof sourceUrl === 'string' ? sourceUrl : '')
+  const url = collapseLineBreaks(sourceUrl)
   // Bound first, then escape: escaping expands the string, and `marker.length`
   // has to be the length of what actually gets prepended for the budget below
   // to hold.
@@ -103,11 +101,9 @@ export const clampExtractedHtml = (
   const budget = cap - marker.length
   if (budget <= 0) return cutTo(html, cap)
 
-  const out = marker + cutTo(html, budget)
-  // Structural, not emergent: exceeding the cap is the validation error this
-  // whole function exists to prevent. `marker.length + budget` is the cap by
-  // construction, so this is a backstop rather than live logic.
-  return out.length <= cap ? out : cutTo(out, cap)
+  // Never over the cap: `marker.length + budget` is the cap, and cutTo only
+  // shortens.
+  return marker + cutTo(html, budget)
 }
 
 // Best-effort write of an extraction result onto the shared item.
@@ -144,7 +140,7 @@ export const cacheExtractionResult = async (
   req: PayloadRequest,
   itemId: string,
   result: { status: 'ok'; html: string } | { status: 'failed' },
-  sourceUrl = '',
+  sourceUrl: string,
 ): Promise<{ cached: boolean; error?: string }> => {
   try {
     await payload.update({
