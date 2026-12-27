@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 
 import { findOrCreateFolder } from '../../lib/addFeedActions'
@@ -69,23 +69,14 @@ function PostLimitField({
   )
 }
 
-export function AddFeedDialog({
-  open,
-  onOpenChange,
-  folders,
-  defaultFolderId = null,
-  initialUrl = null,
-  onAddFeed,
-  onImportOpml,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+type AddFeedFormProps = {
   folders: FolderOption[]
+  /** Preselected in the folder picker. Read once, when the dialog opens. */
   defaultFolderId?: string | null
   // Seeds the URL field, but ONLY on an open where it is set (AC 4): the retry
   // on a failed add reopens this dialog with the URL that failed. Every other
-  // open keeps the existing blank-field behaviour, which is why this is a seed
-  // on the open transition rather than a controlled value.
+  // open starts blank. Read once, when the dialog opens, so a render while it is
+  // open cannot overwrite what the user is typing.
   initialUrl?: string | null
   // Hand the URL off to the reader, which enqueues the add and carries it on a
   // toast, exactly as `onImportOpml` below does for the OPML path. The add
@@ -94,7 +85,44 @@ export function AddFeedDialog({
   // Hand the OPML file text off to the reader, which runs the import in the
   // background (toast + live sidebar) so the dialog can close immediately.
   onImportOpml: (opmlText: string, postLimit: number) => void
+}
+
+export function AddFeedDialog({
+  open,
+  onOpenChange,
+  ...form
+}: AddFeedFormProps & {
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[460px]" data-testid="add-feed-dialog">
+        <DialogHeader>
+          <DialogTitle>Add feed</DialogTitle>
+          <DialogDescription className="sr-only">
+            Subscribe to a feed by URL, or import many feeds from an OPML file.
+          </DialogDescription>
+        </DialogHeader>
+        {/* ⚠ THE FORM STAYS INSIDE `DialogContent`, and that is what resets it.
+            Radix mounts the content on open and unmounts it once the exit
+            animation has ended, so every opening gets a fresh form that reads the
+            folder being viewed and any URL to retry, and the fields do not flash
+            blank on the way out. State held out here would outlive the opening. */}
+        <AddFeedForm {...form} close={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AddFeedForm({
+  folders,
+  defaultFolderId = null,
+  initialUrl = null,
+  onAddFeed,
+  onImportOpml,
+  close,
+}: AddFeedFormProps & { close: () => void }) {
   const [tab, setTab] = useState<'url' | 'opml'>('url')
 
   // Shared by both tabs: how many posts each added feed seeds. One choice for
@@ -103,7 +131,7 @@ export function AddFeedDialog({
   const [postLimit, setPostLimit] = useState<number>(DEFAULT_POST_LIMIT)
 
   // URL path
-  const [url, setUrl] = useState('')
+  const [url, setUrl] = useState(initialUrl ?? '')
   const [folderChoice, setFolderChoice] = useState<string>(defaultFolderId ?? TOP_LEVEL)
   const [newFolderName, setNewFolderName] = useState('')
   const [adding, setAdding] = useState(false)
@@ -115,48 +143,6 @@ export function AddFeedDialog({
   const [opmlError, setOpmlError] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-
-  const reset = () => {
-    setTab('url')
-    setUrl('')
-    setFolderChoice(defaultFolderId ?? TOP_LEVEL)
-    setNewFolderName('')
-    setAdding(false)
-    setUrlError(null)
-    setOpmlName(null)
-    setOpmlText(null)
-    setOpmlError(null)
-    setDragging(false)
-    // Back to the default like every other field. The dialog is mounted for the
-    // life of the reader page, so without this a 50 chosen once for a bulk
-    // import silently becomes the setting for every later single add, with the
-    // control showing 50 only if the user looks. Remembering the choice would
-    // be defensible, but it would have to persist across reloads to mean
-    // anything; a half-remembered value is neither.
-    setPostLimit(DEFAULT_POST_LIMIT)
-  }
-
-  const close = () => {
-    onOpenChange(false)
-    // Defer the field reset so it doesn't flash during the close animation.
-    setTimeout(reset, 200)
-  }
-
-  // AC 4: reopening from a failed add's retry brings the URL back, so the user
-  // does not retype what the app already knows.
-  //
-  // Keyed on the CLOSED → OPEN transition, not on `open` alone, so a re-render
-  // while the dialog is open cannot overwrite what the user is typing. The
-  // asymmetry AC 4 asks for lives entirely in the `initialUrl` guard: with no
-  // prefill this does nothing at all, and `reset()` (deferred by `close` above,
-  // and long finished by the time a retry is clicked) leaves the field blank as
-  // it always did.
-  const wasOpen = useRef(false)
-  useEffect(() => {
-    const opening = open && !wasOpen.current
-    wasOpen.current = open
-    if (opening && initialUrl) setUrl(initialUrl)
-  }, [open, initialUrl])
 
   const submitUrl = async () => {
     if (!url.trim()) return
@@ -247,177 +233,166 @@ export function AddFeedDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
-      <DialogContent className="sm:max-w-[460px]" data-testid="add-feed-dialog">
-        <DialogHeader>
-          <DialogTitle>Add feed</DialogTitle>
-          <DialogDescription className="sr-only">
-            Subscribe to a feed by URL, or import many feeds from an OPML file.
-          </DialogDescription>
-        </DialogHeader>
+    <Tabs value={tab} onValueChange={(v) => setTab(v as 'url' | 'opml')}>
+      <TabsList className="grid w-full grid-cols-2">
+        <TabsTrigger value="url" data-testid="tab-url">
+          By URL
+        </TabsTrigger>
+        <TabsTrigger value="opml" data-testid="tab-opml">
+          Import OPML
+        </TabsTrigger>
+      </TabsList>
 
-        <Tabs value={tab} onValueChange={(v) => setTab(v as 'url' | 'opml')}>
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="url" data-testid="tab-url">
-              By URL
-            </TabsTrigger>
-            <TabsTrigger value="opml" data-testid="tab-opml">
-              Import OPML
-            </TabsTrigger>
-          </TabsList>
+      {/* --- By URL --- */}
+      <TabsContent value="url" className="mt-4 space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="add-feed-url">Feed or site URL</Label>
+          <Input
+            id="add-feed-url"
+            data-testid="add-url"
+            type="url"
+            placeholder="https://example.com"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && url.trim() && !adding) void submitUrl()
+            }}
+            autoFocus
+          />
+          <p className="text-[0.78rem] text-muted-foreground">Paste a site URL and Riverbed finds the feed.</p>
+          {/* AC 16. Shown BEFORE confirmation, as the URL is typed, because
+              the point is to set the expectation while the user can still
+              change their mind — a notice that only appears after Subscribe
+              is a receipt, not an explanation.
 
-          {/* --- By URL --- */}
-          <TabsContent value="url" className="mt-4 space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="add-feed-url">Feed or site URL</Label>
-              <Input
-                id="add-feed-url"
-                data-testid="add-url"
-                type="url"
-                placeholder="https://example.com"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && url.trim() && !adding) void submitUrl()
-                }}
-                autoFocus
-              />
-              <p className="text-[0.78rem] text-muted-foreground">Paste a site URL and Riverbed finds the feed.</p>
-              {/* AC 16. Shown BEFORE confirmation, as the URL is typed, because
-                  the point is to set the expectation while the user can still
-                  change their mind — a notice that only appears after Subscribe
-                  is a receipt, not an explanation.
-
-                  Two variants, and the split is HOST first then subreddit
-                  shape. The host class is deliberately wider than the
-                  canonicalized set: a /u/<name> feed or a comment permalink is
-                  Reddit-hosted and inherits the daily cadence (which keys on
-                  host), but never reaches the canonical top/.rss?t=day
-                  endpoint, so promising it the day's top posts would be false.
-                  `addScheduleNoticeFor` owns that decision so this component
-                  cannot re-derive it differently. */}
-              {scheduleNotice && (
-                <p data-testid="add-schedule-notice" className="text-[0.78rem] text-muted-foreground">
-                  {scheduleNotice}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="add-feed-folder">Add to folder</Label>
-              <select
-                id="add-feed-folder"
-                data-testid="add-folder-select"
-                className={selectClass}
-                value={folderChoice}
-                onChange={(e) => setFolderChoice(e.target.value)}
-              >
-                <option value={TOP_LEVEL}>Top level (no folder)</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-                <option value={NEW_FOLDER}>＋ New folder…</option>
-              </select>
-              {folderChoice === NEW_FOLDER && (
-                <Input
-                  data-testid="new-folder-name"
-                  placeholder="New folder name"
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  className="mt-2"
-                  autoFocus
-                />
-              )}
-            </div>
-
-            {showPostLimit && <PostLimitField idSuffix="url" value={postLimit} onChange={setPostLimit} />}
-
-            {urlError && (
-              <p role="alert" className="text-sm text-destructive" data-testid="add-error">
-                {urlError}
-              </p>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onClick={close}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                data-testid="add-button"
-                disabled={adding || !url.trim() || (folderChoice === NEW_FOLDER && !newFolderName.trim())}
-                onClick={() => void submitUrl()}
-              >
-                {adding ? 'Adding…' : 'Subscribe'}
-              </Button>
-            </div>
-          </TabsContent>
-
-          {/* --- Import OPML --- */}
-          <TabsContent value="opml" className="mt-4 space-y-4">
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDragging(true)
-              }}
-              onDragEnter={(e) => {
-                e.preventDefault()
-                setDragging(true)
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={onDrop}
-              className={`flex w-full flex-col items-center gap-1.5 rounded-md border border-dashed p-6 text-center transition-colors ${
-                dragging ? 'border-primary bg-primary/10' : opmlName ? 'border-primary bg-muted' : 'border-border bg-background'
-              }`}
-              data-testid="opml-choose"
-            >
-              <Upload className={`h-6 w-6 ${dragging || opmlName ? 'text-primary' : 'text-muted-foreground'}`} aria-hidden />
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-foreground">
-                  {opmlName || (dragging ? 'Drop to import' : 'Drag an .opml file here, or click to choose')}
-                </div>
-                <div className="text-[0.78rem] text-muted-foreground">
-                  {opmlName ? 'Click or drop to replace' : 'Exported from Feedly, NetNewsWire, Inoreader…'}
-                </div>
-              </div>
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".opml,.xml,application/xml,text/xml,text/x-opml"
-              className="hidden"
-              data-testid="opml-file"
-              onChange={onChooseFile}
-            />
-
-            <p className="text-[0.78rem] text-muted-foreground">
-              Folders are mapped from the file's own structure. Feeds already in your list are skipped. The import
-              runs in the background, so you can keep reading while your feeds appear in the sidebar.
+              Two variants, and the split is HOST first then subreddit
+              shape. The host class is deliberately wider than the
+              canonicalized set: a /u/<name> feed or a comment permalink is
+              Reddit-hosted and inherits the daily cadence (which keys on
+              host), but never reaches the canonical top/.rss?t=day
+              endpoint, so promising it the day's top posts would be false.
+              `addScheduleNoticeFor` owns that decision so this component
+              cannot re-derive it differently. */}
+          {scheduleNotice && (
+            <p data-testid="add-schedule-notice" className="text-[0.78rem] text-muted-foreground">
+              {scheduleNotice}
             </p>
+          )}
+        </div>
 
-            <PostLimitField idSuffix="opml" value={postLimit} onChange={setPostLimit} />
+        <div className="space-y-1.5">
+          <Label htmlFor="add-feed-folder">Add to folder</Label>
+          <select
+            id="add-feed-folder"
+            data-testid="add-folder-select"
+            className={selectClass}
+            value={folderChoice}
+            onChange={(e) => setFolderChoice(e.target.value)}
+          >
+            <option value={TOP_LEVEL}>Top level (no folder)</option>
+            {folders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+            <option value={NEW_FOLDER}>＋ New folder…</option>
+          </select>
+          {folderChoice === NEW_FOLDER && (
+            <Input
+              data-testid="new-folder-name"
+              placeholder="New folder name"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              className="mt-2"
+              autoFocus
+            />
+          )}
+        </div>
 
-            {opmlError && (
-              <p role="alert" className="text-sm text-destructive" data-testid="opml-error">
-                {opmlError}
-              </p>
-            )}
+        {showPostLimit && <PostLimitField idSuffix="url" value={postLimit} onChange={setPostLimit} />}
 
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onClick={close}>
-                Cancel
-              </Button>
-              <Button type="button" data-testid="opml-import" disabled={!opmlText} onClick={startOpmlImport}>
-                Import
-              </Button>
+        {urlError && (
+          <p role="alert" className="text-sm text-destructive" data-testid="add-error">
+            {urlError}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            data-testid="add-button"
+            disabled={adding || !url.trim() || (folderChoice === NEW_FOLDER && !newFolderName.trim())}
+            onClick={() => void submitUrl()}
+          >
+            {adding ? 'Adding…' : 'Subscribe'}
+          </Button>
+        </div>
+      </TabsContent>
+
+      {/* --- Import OPML --- */}
+      <TabsContent value="opml" className="mt-4 space-y-4">
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDragEnter={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          className={`flex w-full flex-col items-center gap-1.5 rounded-md border border-dashed p-6 text-center transition-colors ${
+            dragging ? 'border-primary bg-primary/10' : opmlName ? 'border-primary bg-muted' : 'border-border bg-background'
+          }`}
+          data-testid="opml-choose"
+        >
+          <Upload className={`h-6 w-6 ${dragging || opmlName ? 'text-primary' : 'text-muted-foreground'}`} aria-hidden />
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-foreground">
+              {opmlName || (dragging ? 'Drop to import' : 'Drag an .opml file here, or click to choose')}
             </div>
-          </TabsContent>
-        </Tabs>
-      </DialogContent>
-    </Dialog>
+            <div className="text-[0.78rem] text-muted-foreground">
+              {opmlName ? 'Click or drop to replace' : 'Exported from Feedly, NetNewsWire, Inoreader…'}
+            </div>
+          </div>
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".opml,.xml,application/xml,text/xml,text/x-opml"
+          className="hidden"
+          data-testid="opml-file"
+          onChange={onChooseFile}
+        />
+
+        <p className="text-[0.78rem] text-muted-foreground">
+          Folders are mapped from the file's own structure. Feeds already in your list are skipped. The import
+          runs in the background, so you can keep reading while your feeds appear in the sidebar.
+        </p>
+
+        <PostLimitField idSuffix="opml" value={postLimit} onChange={setPostLimit} />
+
+        {opmlError && (
+          <p role="alert" className="text-sm text-destructive" data-testid="opml-error">
+            {opmlError}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="button" data-testid="opml-import" disabled={!opmlText} onClick={startOpmlImport}>
+            Import
+          </Button>
+        </div>
+      </TabsContent>
+    </Tabs>
   )
 }
