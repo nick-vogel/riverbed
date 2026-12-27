@@ -19,19 +19,26 @@ import { mdMediaQuery } from "../lib/breakpoint"
  * Derived by INVERTING the `md:` query rather than building a `max-width` one,
  * so the boundary cannot drift by a pixel between the two.
  */
-export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
+export function useIsMobile(): boolean {
+  // `false` on the server and during hydration, so the first client render
+  // matches the server's HTML.
+  return React.useSyncExternalStore(subscribe, isBelowMd, () => false)
+}
 
-  React.useEffect(() => {
-    const mql = mdMediaQuery()
-    // Read from the query, never from `innerWidth`. The old handler compared
-    // `innerWidth` against the px literal, so even the listener disagreed with
-    // the media query that had just fired it.
-    const onChange = (e: MediaQueryListEvent) => setIsMobile(!e.matches)
-    mql.addEventListener("change", onChange)
-    setIsMobile(!mql.matches)
-    return () => mql.removeEventListener("change", onChange)
-  }, [])
+// The query the live subscription watches. `mdMediaQuery` reads a computed style
+// to build it, which is too much to repeat on every render of the sidebar.
+let watched: MediaQueryList | null = null
 
-  return !!isMobile
+// Read from the query, never from `innerWidth`: comparing that against a px
+// literal disagrees with the `md:` classes at a raised font size.
+const isBelowMd = (): boolean => !(watched ?? mdMediaQuery()).matches
+
+function subscribe(onChange: () => void): () => void {
+  const query = mdMediaQuery()
+  watched = query
+  query.addEventListener("change", onChange)
+  return () => {
+    query.removeEventListener("change", onChange)
+    if (watched === query) watched = null
+  }
 }
