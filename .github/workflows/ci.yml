@@ -391,7 +391,10 @@ jobs:
   # new run on the SAME commit, and until that run reaches this job the newest
   # `checks` would be the draft's skipped one, which satisfies the ruleset: the pull
   # request could be merged for the length of the run, red jobs included. With no
-  # `checks` on the commit, GitHub waits for one.
+  # `checks` on the commit, GitHub waits for one. In practice GitHub never evaluates
+  # the name of a skipped job, so a draft lists this one under the raw expression.
+  # That is ugly and it is still not `checks`. Seen on #11, which stayed blocked from
+  # the moment it was readied.
   checks:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'checks (draft)' || 'checks' }}
     needs: [typecheck, lint, unit, build, app]
