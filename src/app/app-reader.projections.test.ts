@@ -70,9 +70,7 @@ describe('the reader routes load what a row shows and no bodies', () => {
   it('GET /app-reader/outbox', async () => {
     const body = await get((await import('./app-reader.outbox')).Route)
 
-    // `faviconUrl` is left out on purpose. The route's `depth: 2` stops at the
-    // feed, so it is null today, and this must not pin that as correct.
-    expect(body).toMatchObject({
+    expect(body).toEqual({
       ok: true,
       items: [
         {
@@ -84,6 +82,7 @@ describe('the reader routes load what a row shows and no bodies', () => {
           savedAt: at(3).toISOString(),
           errorReason: 'vault is locked',
           feedTitle: 'Example',
+          faviconUrl: '/app-favicons?f=x.ico',
           bodyTemplateFallback: false,
         },
       ],
