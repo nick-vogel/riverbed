@@ -320,20 +320,6 @@ export interface User {
   resetPasswordRequestedAt?: string | null;
   loginAttempts?: number | null;
   lockUntil?: string | null;
-  sessions?:
-    | {
-        id: string;
-        createdAt?: string | null;
-        expiresAt: string;
-        refreshCount?: number | null;
-        refreshedAt?: string | null;
-        label?: string | null;
-        type?: string | null;
-        metadata?: {
-          [k: string]: unknown;
-        } | null;
-      }[]
-    | null;
   password?: string | null;
   collection: 'users';
 }
@@ -1513,18 +1499,6 @@ export interface UsersSelect<T extends boolean = true> {
   resetPasswordRequestedAt?: T;
   loginAttempts?: T;
   lockUntil?: T;
-  sessions?:
-    | T
-    | {
-        id?: T;
-        createdAt?: T;
-        expiresAt?: T;
-        refreshCount?: T;
-        refreshedAt?: T;
-        label?: T;
-        type?: T;
-        metadata?: T;
-      };
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema

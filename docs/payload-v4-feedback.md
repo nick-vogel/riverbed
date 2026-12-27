@@ -1324,6 +1324,58 @@ exist and the import does not resolve.
 `dependencyNotes`. That is the same hoist the `pg` workaround uses (item 23), for a package
 Payload does declare.
 
+### 25. `folders: true` turns the collection INTO the folder tree, takes it out of the nav and renames it "Folders"
+
+**Found 2026-12-26 on `4.0.0-beta.15`** (nick-vogel/riverbed#6), after Media disappeared from the
+`/admin` nav in the beta.15 upgrade. The nav half is deliberate. The documentation is what is wrong.
+
+**Versions:** `payload@4.0.0-beta.15` and `@payloadcms/ui@4.0.0-beta.15`, `vite@8.1.5`, Node v26.3.0,
+pnpm 10.13.1, MongoDB 7, macOS (Apple Silicon).
+
+**Repro:**
+
+1. Take an upload collection with the slug `media`, `folders: true`, no `labels` and no `admin.group`.
+   `src/collections/Media.ts` is one.
+2. Start the dev server, sign in as an admin, upload one file and open `/admin`.
+
+**Expected,** from Payload's own `docs/folders/overview.mdx` at the `v4.0.0-beta.15` tag: the
+collection keeps its nav entry and gains a hidden relationship field that puts each document in a
+folder.
+
+**Actual:** no nav link points at `/admin/collections/media`. The sidebar has two tabs, "Collections"
+and "Folders". The "Folders" tab opens a tree that lists the uploaded file as if it were a folder, so
+Media is reachable there. `/admin/collections/media` still opens by URL, under the heading "Folders".
+
+**Controls,** each on the same database with one edit to the collection, reverted afterwards:
+
+| Media config | Nav link to Media | "Folders" sidebar tab |
+|---|---|---|
+| `folders: true` | none | yes |
+| no `folders` | "Media" | none |
+| `folders: true` and `admin: { group: 'Riverbed' }` | "Folders", in that group | yes |
+
+Collections with no `folders` flag, such as Posts and Feeds, do show in the nav.
+
+**Cause, by file:**
+
+- `payload/dist/collections/config/sanitize.js` converts `folders` to a `hierarchy` on the collection
+  itself, defaults its labels to "Folder" and "Folders", and sets `admin.group` to `false` when the
+  sidebar tab is on and no group was named. The comment there reads "folders accessed via tab".
+- `payload/dist/hierarchy/resolveHierarchyCollections.js` adds the sidebar tab `hierarchy-<slug>`.
+- `@payloadcms/ui/dist/utilities/isNavEntityVisible.js` leaves out any entity whose `admin.group` is
+  `false`.
+
+So in v4 the flag means "this collection is a folder tree", where the published page still describes
+the older meaning, "documents in this collection can be put in folders". The generated types show it:
+`Media` carries `_h_media`, a parent field that points at another Media document.
+
+**Fix upstream:** correct `docs/folders/overview.mdx`, and name the changed meaning of
+`folders: true` in the v4 migration guide, which does not mention it at beta.15. A docs pull request
+is open upstream (payloadcms/payload#19296).
+
+**In this app:** nothing changed. Media is under the "Folders" sidebar tab, not to be confused with
+the reader's own Folders collection, which stays in the nav under "Riverbed".
+
 ## Not yet tested (flagging so silence isn't read as "works")
 
 - Containerized production deploy on a real host. The image half is now verified: a multi-stage
