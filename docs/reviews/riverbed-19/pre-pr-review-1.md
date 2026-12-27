@@ -158,3 +158,14 @@ Branch adds no tests (Phase 4.5 tautology audit skipped). Existing unit tests (1
 
 - **Gate before PR:** Fix **Finding 1 (MEDIUM)** so `/features` no longer claims interactive OPML folder mapping on import (`scripts/seed-marketing-copy.mjs:296,299` and `docs/design/components/MarketingFeatures.jsx:12-13`), completing Issue #19's requirement that every other claim on both pages matches the code.
 - **Optional / follow-up:** Include **Finding 2 (LOW)** (`docs/design/components/MarketingFeatures.jsx:33`) in the same cleanup or leave as a follow-up; confirm the waitlist contact email on the live `/privacy` page (**Item A**) and coordinate the live admin update with `nick-vogel/riverbed#18`.
+
+## Remediation: 2026-12-27
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `43ca4b4` features page promised a folder mapping step that import doesn't have | red→green: `git grep -n "map each source folder\|OPML import with folder mapping" -- scripts/seed-marketing-copy.mjs docs/design/components/MarketingFeatures.jsx` (4 matches before, none after). Seeded a local database and read the new text back from `/features`. `gate-features` passes (74 checks), and so do typecheck, lint and 1,757 tests. | 0 | proved by execution |
+| 2 (LOW) | skipped | | | deferred: findings below MEDIUM stay out of the fix pass |
+
+## Approach decisions
+
+- Marketing copy about OPML import: say that folders come from the file, as the homepage copy already does (`scripts/seed-marketing-copy.mjs`, "keep your folders"). The mapping step in the `AddFeedDialog` design mock was deferred, so its design docs stay as they are.
