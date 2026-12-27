@@ -163,7 +163,6 @@ export const subredditSeedFloor = (addedAt: number): string =>
 // within the hour. A floor is per-subscriber and hides rather than drops, so
 // nothing is destroyed for anyone else.
 export const seedFloorFrom = (dates: (string | null | undefined)[], limit: number): string | null => {
-  if (limit <= 0) return null
   const stamps = dates
     .map((d) => (d ? Date.parse(d) : Number.NaN))
     .filter((n) => !Number.isNaN(n))
@@ -197,8 +196,6 @@ export const seedFloorFrom = (dates: (string | null | undefined)[], limit: numbe
 // depending on feed size, which is exactly the kind of thing a caller relies on
 // once and is then wrong about forever.
 export const newestItems = <T extends { publishedAt?: string }>(items: T[], limit: number): T[] => {
-  if (limit <= 0) return []
-
   const stamped = items.map((item, index) => {
     const parsed = item.publishedAt ? Date.parse(item.publishedAt) : Number.NaN
     return { item, index, at: Number.isNaN(parsed) ? null : parsed }
