@@ -281,14 +281,19 @@ try {
   // `gate-content-restore.mjs`. It proves the restore above does not depend on
   // this gate reaching its last line: the throw happens with all three pages
   // already rewritten, and the `finally` still puts them back.
-  // THE VALUE IS A NUMBER OF MILLISECONDS TO PAUSE BEFORE THROWING, not a flag.
+  // THE VALUE IS THE LONGEST PAUSE BEFORE THROWING, in milliseconds, not a flag.
   // The pause gives the parent a window in which to OBSERVE the placeholder in
   // the database. Without it the observation is a race against the restore, and
   // a missed observation would make the before/after comparison vacuous instead
-  // of failing loudly.
+  // of failing loudly. The parent closes this process's stdin once it has seen
+  // the placeholder, which ends the pause early: past that point there is
+  // nothing left to wait for.
   const throwAfterSeed = process.env.GATE_CONTENT_THROW_AFTER_SEED
   if (throwAfterSeed) {
-    await new Promise((resolve) => setTimeout(resolve, Number(throwAfterSeed) || 0))
+    await new Promise((resolve) => {
+      setTimeout(resolve, Number(throwAfterSeed) || 0)
+      process.stdin.once('end', resolve).resume()
+    })
     throw new Error(`GATE_CONTENT_THROW_AFTER_SEED=${throwAfterSeed}: deliberate part-way failure`)
   }
 
