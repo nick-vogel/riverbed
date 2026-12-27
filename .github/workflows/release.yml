@@ -185,7 +185,7 @@ jobs:
           # would write a cache no later run can address, and read nothing back: cold
           # builds either way, paying storage for none of the benefit. Worse, `mode=max`
           # on a full node_modules image writes gigabytes into the repo's 10 GB cache
-          # quota, which is LRU-evicted, so it could push out the pnpm cache that
+          # quota, which is LRU-evicted, so it could push out the node_modules cache that
           # ci.yml genuinely does use.
           #
           # `type=registry` WOULD work across releases, but it was rejected on purpose:
