@@ -390,3 +390,12 @@ describe('Reddit feeds take no jitter term (AC 10)', () => {
     expect(stamp).not.toBe(writeInstant.getTime() + (REDDIT_INTERVAL_MINUTES + 45) * MINUTE)
   })
 })
+
+// The cap inside the shared interval function, on its own. The clamp at the
+// stamp site would hide a missing one from every cycle-level test above.
+describe('effectiveIntervalMinutes', () => {
+  it('caps an above-daily override at 1440 minutes', async () => {
+    const { effectiveIntervalMinutes } = await import('./pollFeeds')
+    expect(effectiveIntervalMinutes(2880, 0)).toBe(1440)
+  })
+})
