@@ -483,8 +483,8 @@ type GuardedFetchOpts = { bodyMode?: 'text' | 'binary'; timeoutMs?: number }
 // user's save behind a 60-second sleep, and `'interactive'` would quietly
 // dissolve the budget the poll cycle depends on. Neither failure raises a
 // compile error or breaks a test. Required makes a forgotten call site a `tsc`
-// error instead. `PerFeedResult.rateLimited` and `.skipped` (scopeRefresh.ts)
-// carry the same discipline for the same reason.
+// error instead. `PerFeedResult.rateLimited` (scopeRefresh.ts)
+// carries the same discipline for the same reason.
 async function guardedFetch(
   rawUrl: string,
   headers: Record<string, string>,

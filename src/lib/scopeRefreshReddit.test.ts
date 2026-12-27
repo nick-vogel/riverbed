@@ -1,10 +1,9 @@
 import type { Payload } from 'payload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// AC 11, the behavioural half. `scopeRefresh.test.ts` proves the COLLAPSE rule
-// treats a skipped feed correctly; this file proves the fetch never happens at
-// all. Both are needed: an implementation that fetched the feed and then
-// discarded the result would satisfy every aggregation assertion while still
+// AC 11. A Reddit feed is never fetched on this path, and the scope still
+// reports `ok`. The status alone would not prove it: an implementation that
+// fetched the feed and then discarded the result would report `ok` too, while
 // spending one of the day's Reddit requests on every Refresh tap.
 
 vi.mock('./pollFeeds', () => ({

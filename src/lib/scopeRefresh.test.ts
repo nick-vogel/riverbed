@@ -20,13 +20,11 @@ const feed = (
     failed: boolean
     newItems: number
     rateLimited: boolean
-    skipped: boolean
   }> = {},
 ) => ({
   throttled: false,
   failed: false,
   rateLimited: false,
-  skipped: false,
   newItems: 0,
   ...over,
 })
@@ -101,36 +99,5 @@ describe('aggregateOutcome with rate-limited feeds', () => {
     // `all-throttled`, which is reserved for "nothing was attempted at all".
     expect(aggregateOutcome([feed({ rateLimited: true, failed: true })])).toBe('ok')
     expect(aggregateOutcome([feed({ throttled: true })])).toBe('all-throttled')
-  })
-})
-
-// AC 11. A Reddit-hosted feed is excluded from the kick's fan-out, and an
-// excluded feed must not read as a failure. Without this the reader would be
-// told "Could not reach some feeds" every time a scope containing a subreddit
-// was refreshed, on feeds that are working exactly as designed.
-describe('aggregateOutcome with skipped (Reddit-hosted) feeds', () => {
-  it('does not report failed for a scope of only skipped feeds', () => {
-    expect(aggregateOutcome([feed({ skipped: true }), feed({ skipped: true })])).toBe('ok')
-  })
-
-  it('stays ok for a Reddit-plus-healthy scope', () => {
-    expect(aggregateOutcome([feed({ skipped: true }), feed()])).toBe('ok')
-  })
-
-  it('still surfaces new items from the rest of the scope', () => {
-    expect(aggregateOutcome([feed({ skipped: true }), feed({ newItems: 2 })])).toBe('ok')
-  })
-
-  // The paired negative: skipping must never mask a genuine failure elsewhere
-  // in the scope.
-  it('reports failed when a real failure sits alongside a skipped feed', () => {
-    expect(aggregateOutcome([feed({ skipped: true }), feed({ failed: true })])).toBe('failed')
-  })
-
-  // A skipped feed is not claim-denied. `all-throttled` means "nothing was
-  // attempted at all", and these two concepts must stay distinct for the same
-  // reason `rateLimited` and `throttled` do.
-  it('does not report all-throttled for a scope of skipped feeds', () => {
-    expect(aggregateOutcome([feed({ skipped: true })])).not.toBe('all-throttled')
   })
 })
