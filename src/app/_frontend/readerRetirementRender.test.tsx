@@ -157,14 +157,27 @@ vi.mock('./reader/ReaderActionBar', () => ({
   },
 }))
 
+type ObservedInstance = {
+  callback: IntersectionObserverCallback
+  disconnected: boolean
+  observedAfterDisconnect: number
+}
+let observers: ObservedInstance[] = []
 let reportIntersection: IntersectionObserverCallback = () => {}
 class ManualIntersectionObserver {
+  private readonly record: ObservedInstance
   constructor(callback: IntersectionObserverCallback) {
     reportIntersection = callback
+    this.record = { callback, disconnected: false, observedAfterDisconnect: 0 }
+    observers.push(this.record)
   }
-  observe() {}
+  observe() {
+    if (this.record.disconnected) this.record.observedAfterDisconnect += 1
+  }
   unobserve() {}
-  disconnect() {}
+  disconnect() {
+    this.record.disconnected = true
+  }
 }
 
 const answers: Record<string, unknown> = {
@@ -228,6 +241,7 @@ const readPast = async (count: number, top: number) => {
 }
 
 beforeEach(() => {
+  observers = []
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'],
   })
@@ -357,6 +371,53 @@ describe('leaving the list and coming back', () => {
 
     expect(list().scrollTop).toBe(0)
     expect(document.querySelector('[data-item-id="feed2-item-0"]')).not.toBeNull()
+  })
+
+  it('never re-activates a disconnected observer or lets a stale callback wipe auto-mark visibility', async () => {
+    const markIds: string[] = []
+    const origFetch = globalThis.fetch
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      if (String(input).startsWith('/app-items/mark')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { itemId?: string }
+        if (body.itemId) markIds.push(body.itemId)
+      }
+      return origFetch(input, init)
+    })
+
+    await mountReader()
+    const beforeSwitch = observers.at(-1)
+    expect(beforeSwitch).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Feed 2' }))
+    await advance(50)
+
+    const afterSwitch = observers.at(-1)
+    expect(afterSwitch).toBeDefined()
+    expect(afterSwitch).not.toBe(beforeSwitch)
+    // Switching feeds unmounts the list and disconnects the previous observer;
+    // mounting the new feed's rows before the effect runs must not re-observe
+    // on the disconnected observer (which would fire isIntersecting:false from
+    // the detached root and wipe wasVisibleRef).
+    expect(beforeSwitch!.observedAfterDisconnect).toBe(0)
+
+    const entry = (isIntersecting: boolean, bottom: number) =>
+      ({
+        target: { dataset: { itemId: 'feed2-item-0' } },
+        isIntersecting,
+        rootBounds: { top: 0 },
+        boundingClientRect: { bottom },
+      }) as unknown as IntersectionObserverEntry
+
+    await act(async () => {
+      // Live observer marks row visible, then a stale callback from the
+      // previous observer fires non-intersecting before the user scrolls past.
+      afterSwitch!.callback([entry(true, ROW)], null as never)
+      beforeSwitch!.callback([entry(false, 0)], null as never)
+      afterSwitch!.callback([entry(false, -1)], null as never)
+    })
+    await advance(50)
+
+    expect(markIds).toContain('feed2-item-0')
   })
 })
 

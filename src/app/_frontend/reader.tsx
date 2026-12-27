@@ -5388,6 +5388,7 @@ function ReaderPage() {
     wasVisibleRef.current.clear()
     const observer = new IntersectionObserver(
       (entries) => {
+        if (observerRef.current !== observer) return
         for (const entry of entries) {
           const id = (entry.target as HTMLElement).dataset.itemId
           if (!id) continue
@@ -5415,13 +5416,20 @@ function ReaderPage() {
     // would stop auto-marking them mid-scroll. observe() is idempotent, so this
     // never double-counts against rowRef's own mount-time observe.
     scrollRef.current.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => observer.observe(el))
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      // Clear the ref on teardown so a remounted list's `rowRef` callbacks
+      // during commit never call `.observe()` on this disconnected observer
+      // (which would re-activate it against a detached root and wipe
+      // `wasVisibleRef` with `isIntersecting: false` callbacks).
+      if (observerRef.current === observer) observerRef.current = null
+    }
     // Re-create whenever the scroll container itself could have
-    // (re)mounted — including `loaded`/`visibleItems.length`, since on
+    // (re)mounted, including `loaded`/`visibleItems.length`, since on
     // first load `scrollRef.current` is null until the item list actually
     // renders (the "Loading…" state renders no scroll container at all),
     // and this effect does not otherwise re-run once data arrives.
-  }, [layout, view, selectedFeed, loaded, visibleItems.length])
+  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length])
 
   // Stable, because React detaches and re-attaches a ref callback whose identity
   // changed, which would re-observe every mounted row on every page render.
