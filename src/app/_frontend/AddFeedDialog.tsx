@@ -95,6 +95,11 @@ export function AddFeedDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  // Counts openings, for the form's key. Set during render, so the first paint of
+  // an opening already has the fresh form.
+  const [opening, setOpening] = useState({ open, count: 0 })
+  if (open !== opening.open) setOpening({ open, count: opening.count + (open ? 1 : 0) })
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[460px]" data-testid="add-feed-dialog">
@@ -104,12 +109,12 @@ export function AddFeedDialog({
             Subscribe to a feed by URL, or import many feeds from an OPML file.
           </DialogDescription>
         </DialogHeader>
-        {/* ⚠ THE FORM STAYS INSIDE `DialogContent`, and that is what resets it.
-            Radix mounts the content on open and unmounts it once the exit
-            animation has ended, so every opening gets a fresh form that reads the
-            folder being viewed and any URL to retry, and the fields do not flash
-            blank on the way out. State held out here would outlive the opening. */}
-        <AddFeedForm {...form} close={() => onOpenChange(false)} />
+        {/* Every opening gets a fresh form that reads the folder being viewed and
+            any URL to retry. The key does that, because Radix keeps this content
+            mounted through the 200ms exit animation and a reopen inside it would
+            reuse the old form. Closing leaves the key alone, so the fields do not
+            flash blank on the way out. */}
+        <AddFeedForm key={opening.count} {...form} close={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   )
