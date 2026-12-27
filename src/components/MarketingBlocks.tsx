@@ -1,5 +1,5 @@
 import * as LucideIcons from 'lucide-react'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { RenderedBlock } from '../functions/marketingPage.functions'
 import { checkNever } from '../lib/assertNever'
@@ -86,25 +86,19 @@ type HeroTheme = keyof typeof VIDEO_SRC
  * hydration, so there is no unset-attribute flash to handle.
  */
 function useDocumentTheme(): HeroTheme {
-  const read = (): HeroTheme =>
-    document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
+  // Light on the server and during hydration, then the real theme. The <video>
+  // carries no src until after mount, so the server value never reaches the
+  // network.
+  return useSyncExternalStore<HeroTheme>(subscribeDocumentTheme, readDocumentTheme, () => 'light')
+}
 
-  // Start light on the server and during the first client render, then correct
-  // in the effect below. The <video> carries no src until after mount anyway,
-  // so this initial value never reaches the network.
-  const [theme, setTheme] = useState<HeroTheme>('light')
+const readDocumentTheme = (): HeroTheme =>
+  document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
 
-  useEffect(() => {
-    setTheme(read())
-    const observer = new MutationObserver(() => setTheme(read()))
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme'],
-    })
-    return () => observer.disconnect()
-  }, [])
-
-  return theme
+function subscribeDocumentTheme(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  return () => observer.disconnect()
 }
 
 // Poster-first, lazy: the <video> element renders with NO `src` on first
