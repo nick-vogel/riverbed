@@ -75,6 +75,11 @@ export const Saves: CollectionConfig = {
     // overrideAccess item read sound — see the hook's own header.
     beforeValidate: [forceOwnUser, constrainSaveItem],
   },
-  indexes: [{ fields: ['user', 'item'], unique: true }],
+  indexes: [
+    { fields: ['user', 'item'], unique: true },
+    // The pending outbox: this user's un-acked saves, newest first. The reader
+    // polls it while the Outbox view is open.
+    { fields: ['user', 'ackedAt', 'createdAt'] },
+  ],
   timestamps: true,
 }

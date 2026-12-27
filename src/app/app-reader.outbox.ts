@@ -52,6 +52,16 @@ export const Route = createFileRoute('/app-reader/outbox')({
           // domain upload (its same-origin favicon url), for the row's source
           // label + favicon — the same join the unread/recently-read views use.
           depth: 2,
+          // Only what the rows below read. This route is polled every few
+          // seconds, and a save's `renderedMarkdown` and its item's
+          // `extractedHtml` can each run to a megabyte. `domains` has no entry
+          // on purpose: its `url` is built from `filename` by the upload field's
+          // own hook, so narrowing it risks a null favicon.
+          select: { item: true, why: true, syncError: true, createdAt: true },
+          populate: {
+            items: { title: true, feed: true },
+            feeds: { title: true, url: true, domain: true },
+          },
           // Bounded: saves accumulate, and depth-2 population is heavy, so the
           // outbox loads the most recent 200 rather than an unbounded list.
           limit: 200,
