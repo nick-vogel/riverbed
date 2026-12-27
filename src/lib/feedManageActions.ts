@@ -21,22 +21,26 @@
 // see, which is how the single declaration site quietly stops being single.
 import { subscriptionRoute } from '../app/_frontend/readerRoutePaths'
 
-const patchSubscription = async (subscriptionId: string, body: Record<string, string | null>): Promise<boolean> => {
+export async function renameSubscription(subscriptionId: string, title: string): Promise<boolean> {
   const res = await fetch(subscriptionRoute(subscriptionId), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify(body),
+    // Empty string clears the override (falls back to the Feed's own title).
+    body: JSON.stringify({ title: title.trim() || null }),
   })
   return res.ok
 }
 
-// Empty string clears the override (falls back to the Feed's own title).
-export const renameSubscription = (subscriptionId: string, title: string): Promise<boolean> =>
-  patchSubscription(subscriptionId, { title: title.trim() || null })
-
-export const moveSubscriptionFolder = (subscriptionId: string, folderId: string | null): Promise<boolean> =>
-  patchSubscription(subscriptionId, { folder: folderId })
+export async function moveSubscriptionFolder(subscriptionId: string, folderId: string | null): Promise<boolean> {
+  const res = await fetch(subscriptionRoute(subscriptionId), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ folder: folderId }),
+  })
+  return res.ok
+}
 
 export async function unsubscribeFeed(subscriptionId: string): Promise<boolean> {
   const res = await fetch(subscriptionRoute(subscriptionId), {
