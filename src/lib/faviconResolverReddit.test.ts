@@ -28,6 +28,7 @@ const fetchBinary = vi.fn()
 const fetchPageHtml = vi.fn()
 
 vi.mock('./feedFetcher', () => ({
+  FAVICON_TIMEOUT_MS: 3_000,
   fetchBinary: (...args: unknown[]) => fetchBinary(...args),
   fetchPageHtml: (...args: unknown[]) => fetchPageHtml(...args),
 }))
@@ -65,7 +66,7 @@ let faviconResolver: typeof import('./faviconResolver')
 
 beforeEach(async () => {
   fetchBinary.mockReset().mockResolvedValue({ buffer: undefined, finalUrl: '', notModified: false })
-  fetchPageHtml.mockReset().mockResolvedValue({ finalUrl: '', error: 'nope' })
+  fetchPageHtml.mockReset().mockResolvedValue({ error: 'nope' })
   faviconResolver = await import('./faviconResolver')
 })
 

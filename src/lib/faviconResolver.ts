@@ -9,7 +9,7 @@ import { getDomain } from 'tldts'
 // which is why removing the alias also removed every cast.
 import type { Domain, Feed } from '@/payload-types'
 
-import { fetchBinary, fetchPageHtml, type FetchScope } from './feedFetcher'
+import { FAVICON_TIMEOUT_MS, fetchBinary, fetchPageHtml, type FetchScope } from './feedFetcher'
 import { FAVICON_EXTENSIONS } from './faviconServing'
 import { isRedditUrl } from './redditHostClass'
 import { relId } from './relId'
@@ -95,8 +95,8 @@ const resolveIcon = async (siteUrl: string, scope: FetchScope): Promise<Resolved
     if (mime) return { iconUrl: direct.finalUrl, buffer: direct.buffer, mime, etag: direct.etag, lastModified: direct.lastModified }
   }
 
-  const page = await fetchPageHtml(siteUrl, scope)
-  if (page.html) {
+  const page = await fetchPageHtml(siteUrl, scope, undefined, FAVICON_TIMEOUT_MS)
+  if ('html' in page) {
     const href = parseIconHref(page.html, page.finalUrl)
     if (href) {
       const scraped = await fetchBinary(href, { scope })
