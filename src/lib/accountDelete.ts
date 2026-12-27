@@ -12,7 +12,7 @@ import type { User } from '../payload-types'
 // 2. cascadeDelete — every Payload call after resolution, all with the acting
 //    user threaded and overrideAccess written explicitly. The seven
 //    owner-deletable collections and the users doc carry overrideAccess:
-//    false; dots-seen and refresh-outcomes carry a documented overrideAccess:
+//    false; refresh-outcomes and feed-adds carry a documented overrideAccess:
 //    true, because both declare delete: () => false and this cascade is a
 //    system-mediated deletion path. Payload defaults overrideAccess to true
 //    when the option is absent
@@ -46,13 +46,14 @@ const idMatchers = (id: string): (string | ObjectId)[] =>
 
 // The seven Payload collections whose delete access really is ownerOnly,
 // deleted before the users doc with overrideAccess: false written once in the
-// loop below. refresh-outcomes is NOT here: it declares delete: () => false,
-// so it has its own documented exception call site inside cascadeDelete. The
-// dots-seen collection was removed entirely by RVBD-81; this cascade no
-// longer has a step for it. Waitlist is NOT here either: it is keyed by email with
-// no user field and its access is admin-only in every operation, so a
-// reader-as-acting-user delete against it would throw Forbidden. It rides
-// sweepAuthArtifacts instead.
+// loop below. refresh-outcomes and feed-adds are NOT here: they declare
+// delete: () => false, so each has its own documented exception call site
+// inside cascadeDelete. accountDelete.test.ts fails when an owned collection is
+// in neither place. The dots-seen collection was removed entirely by RVBD-81;
+// this cascade no longer has a step for it. Waitlist is NOT here either: it is
+// keyed by email with no user field and its access is admin-only in every
+// operation, so a reader-as-acting-user delete against it would throw
+// Forbidden. It rides sweepAuthArtifacts instead.
 const OWNER_DELETABLE_COLLECTIONS = [
   'api-tokens',
   'capture-templates',
@@ -81,9 +82,9 @@ export const resolvePayloadUserForDeletion = async (payload: Payload, email: str
   return found.docs[0] ?? null
 }
 
-// Every Payload call after resolution: the eight owner-scoped bulk deletes
-// (seven through the loop, refresh-outcomes through its documented exception
-// call site), then the users doc itself, each with the
+// Every Payload call after resolution: the nine owner-scoped bulk deletes
+// (seven through the loop, refresh-outcomes and feed-adds through their
+// documented exception call sites), then the users doc itself, each with the
 // resolved user threaded and overrideAccess written explicitly. The users doc
 // goes through the where-form delete too, so a retry after a partial run
 // treats the already-gone doc as a zero-match success instead of throwing
@@ -109,6 +110,17 @@ export const cascadeDelete = async (payload: Payload, actingUser: User): Promise
   })
   if (refreshOutcomesResult.errors.length > 0) {
     throw new Error(`Account deletion failed while removing refresh-outcomes rows for user ${actingUser.id}`)
+  }
+  // feed-adds holds every feed URL the user submitted. It declares delete: () => false too, so overrideAccess: true is BY DESIGN here for the same reason as refresh-outcomes above.
+  const feedAddsResult = await payload.delete({
+    collection: 'feed-adds',
+    where: { user: { equals: actingUser.id } },
+    req: { user: actingUser },
+    user: actingUser,
+    overrideAccess: true,
+  })
+  if (feedAddsResult.errors.length > 0) {
+    throw new Error(`Account deletion failed while removing feed-adds rows for user ${actingUser.id}`)
   }
   const userResult = await payload.delete({
     collection: 'users',
