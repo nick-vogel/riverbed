@@ -275,6 +275,34 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/compose-status"
           ) > "$RUNNER_TEMP/compose.log" 2>&1 < /dev/null &
       - uses: ./.github/actions/setup
+      # BEFORE the wait below, on purpose. /login reads no database, so the server can
+      # start compiling while the images are still being pulled.
+      - name: Boot dev server
+        run: |
+          # Probe /login, NOT /. The homepage is database-driven since the UI
+          # overhaul (src/app/_frontend/index.tsx loads the `home` marketing
+          # page and throws notFound() when it is missing), and CI's Mongo is
+          # ephemeral and never seeded, so `/` is a guaranteed 404 here and this
+          # step could never pass. /login has no loader and no content
+          # dependency, so it answers the question this step actually asks: is
+          # the server up and serving? Homepage RENDERING stays covered by
+          # gate-pages-render.mjs and gate-content.mjs, which seed the pages
+          # themselves.
+          # The launcher, NOT `pnpm dev`: that script runs through the env
+          # wrapper, and CI holds no age key (eng-pipeline#51, #53). The job env
+          # above names every value the server needs.
+          node scripts/dev.mjs > /tmp/dev.log 2>&1 &
+          for _ in $(seq 1 180); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/login || true)
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 0.5
+          done
+          echo "server did not become ready (last status: $code)" >&2
+          # Dump the WHOLE dev log, not a tail. The failure that matters is the
+          # FIRST error during environment startup; a 50-line tail only ever
+          # showed the last request's downstream 503, which hid the cause.
+          cat /tmp/dev.log >&2
+          exit 1
       - name: Wait for Mongo and Mailpit
         run: |
           for _ in $(seq 1 600); do
@@ -291,41 +319,24 @@ jobs:
           # two are asked separately because neither one answering says anything
           # about the other. Mailpit publishes an info endpoint; Mongo is asked for
           # a TCP connection, which is all the driver needs.
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 120); do
             mail=$(curl -sf http://localhost:8025/api/v1/info > /dev/null && echo yes || echo no)
             db=$(nc -z localhost 27019 && echo yes || echo no)
             if [ "$mail" = yes ] && [ "$db" = yes ]; then exit 0; fi
-            sleep 2
+            sleep 0.5
           done
           echo "Mongo and Mailpit did not become ready (mailpit=$mail mongo=$db)" >&2
           docker compose -f docker-compose.dev.yml -p riverbed ps >&2
           exit 1
-      - name: Boot dev server
+      # The first request to a route in the dev server compiles it. Lane mismatch used
+      # to pay for these two one after the other, so ask for both at once here. The
+      # answers do not matter (the import is a 401 with no token) and a failure here
+      # is not a verdict: the gates below ask for the same routes and do judge them.
+      - name: Compile the API routes the gates use
         run: |
-          # Probe /login, NOT /. The homepage is database-driven since the UI
-          # overhaul (src/app/_frontend/index.tsx loads the `home` marketing
-          # page and throws notFound() when it is missing), and CI's Mongo is
-          # ephemeral and never seeded, so `/` is a guaranteed 404 here and this
-          # step could never pass. /login has no loader and no content
-          # dependency, so it answers the question this step actually asks: is
-          # the server up and serving? Homepage RENDERING stays covered by
-          # gate-pages-render.mjs and gate-content.mjs, which seed the pages
-          # themselves.
-          # The launcher, NOT `pnpm dev`: that script runs through the env
-          # wrapper, and CI holds no age key (eng-pipeline#51, #53). The job env
-          # above names every value the server needs.
-          node scripts/dev.mjs > /tmp/dev.log 2>&1 &
-          for _ in $(seq 1 45); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/login || true)
-            if [ "$code" = "200" ]; then exit 0; fi
-            sleep 2
-          done
-          echo "server did not become ready (last status: $code)" >&2
-          # Dump the WHOLE dev log, not a tail. The failure that matters is the
-          # FIRST error during environment startup; a 50-line tail only ever
-          # showed the last request's downstream 503, which hid the cause.
-          cat /tmp/dev.log >&2
-          exit 1
+          curl -s --max-time 60 -o /dev/null -w "health %{http_code} %{time_total}s\n" http://localhost:3000/api/health &
+          curl -s --max-time 60 -o /dev/null -w "import %{http_code} %{time_total}s\n" -X POST http://localhost:3000/app-feeds/import-opml &
+          wait
       # The lane guard, proven by being MADE TO FAIL. It points BASE_URL and
       # MONGODB_URL at different lanes on purpose and asserts the refusal, which is
       # the only way a guard is ever shown to work: a guard that has never failed
