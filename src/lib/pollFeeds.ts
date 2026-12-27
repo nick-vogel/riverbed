@@ -1,6 +1,9 @@
 import type { Payload } from 'payload'
 
+import type { Feed } from '../payload-types'
+
 import { fetchFeed } from './feedFetcher'
+import { hostKeysOf, runPerHost } from './hostPool'
 import { pollJitterMinutes } from './pollJitter'
 import { subredditPlaceholderTitleFor } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
@@ -8,6 +11,17 @@ import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
 
 const HOURLY_MINUTES = 60
 const BACKOFF_CAP_MINUTES = 24 * 60
+
+/**
+ * How many feeds one poll cycle fetches at once, across DISTINCT hosts only.
+ *
+ * Two feeds on one host never overlap, and every Reddit feed counts as one host,
+ * so this number cannot weaken either politeness budget. See `hostPool.ts`.
+ */
+export const POLL_CONCURRENCY = 6
+
+// Bounds the `in` list of one pre-check query. An ordinary feed fits in one.
+const GUID_HASH_CHUNK = 500
 
 // Effective interval: per-feed override or hourly default, doubled per
 // consecutive failure, capped at daily; reset happens when a poll succeeds.
@@ -84,6 +98,49 @@ type FetchAndPersistResult = {
   retryAfter: Date | null
 }
 
+// One shared import, still lazy because `feedClaim` opens a Mongo client as it
+// loads. Feeds are now fetched concurrently, and vitest hands the REAL module to
+// a second caller that imports a mocked one while the first import is still
+// resolving, so a per-call `import()` would send unit tests to a live database.
+let feedClaimModule: Promise<typeof import('./feedClaim')> | undefined
+const loadFeedClaim = () => (feedClaimModule ??= import('./feedClaim'))
+
+// Which of these hashes this feed already holds, so the caller can skip a create
+// that is certain to fail on the unique (feed, guidHash) index. Nearly every item
+// in a poll is one the feed already has.
+//
+// AN OPTIMISATION, NEVER THE DEDUPE. The unique index is the dedupe, and the
+// caller keeps its duplicate-key catch for an item that lands between this read
+// and its create. That is also why a failed read is logged and not thrown: an
+// empty or partial answer costs some refused inserts, while a throw here would
+// cost the feed its poll and end the whole cycle.
+const existingGuidHashes = async (
+  payload: Payload,
+  feedId: string,
+  hashes: string[],
+): Promise<Set<string>> => {
+  const known = new Set<string>()
+  try {
+    for (let i = 0; i < hashes.length; i += GUID_HASH_CHUNK) {
+      const existing = await payload.find({
+        collection: 'items',
+        where: {
+          and: [{ feed: { equals: feedId } }, { guidHash: { in: hashes.slice(i, i + GUID_HASH_CHUNK) } }],
+        },
+        depth: 0,
+        limit: 0,
+        pagination: false,
+        select: { guidHash: true },
+        overrideAccess: true,
+      })
+      for (const doc of existing.docs) known.add(doc.guidHash)
+    }
+  } catch (err) {
+    payload.logger.warn(`poll: guidHash pre-check failed for feed ${feedId} (${String(err)}); inserting without it`)
+  }
+  return known
+}
+
 // The shared "fetch + dedupe + observation fields" half of a feed fetch —
 // used by BOTH the scheduled poll cycle and a reader's manual refresh
 // (AC 33). Deliberately does NOT touch `consecutiveFailures`, `nextDueAt`,
@@ -115,7 +172,7 @@ export const fetchAndPersistFeed = async (
   //
   // Taken AFTER the log line's subject is known but BEFORE any network work, so
   // a denied claim costs one insert attempt and nothing else.
-  const { claimFeedForFetch } = await import('./feedClaim')
+  const { claimFeedForFetch } = await loadFeedClaim()
   if (!(await claimFeedForFetch(String(feed.id)))) {
     payload.logger.info(`poll: skipping ${feed.canonicalUrl} (${source}) — fetched within the claim window`)
     return { status: 0, notModified: false, newItems: 0, throttled: true, rateLimited: false, retryAfter: null }
@@ -234,7 +291,10 @@ export const fetchAndPersistFeed = async (
         observation.title = result.feedTitle
       }
     }
-    for (const item of result.items ?? []) {
+    const items = result.items ?? []
+    const known = await existingGuidHashes(payload, String(feed.id), [...new Set(items.map((i) => i.guidHash))])
+    for (const item of items) {
+      if (known.has(item.guidHash)) continue
       try {
         await payload.create({
           collection: 'items',
@@ -256,7 +316,8 @@ export const fetchAndPersistFeed = async (
         })
         newItems += 1
       } catch {
-        // duplicate guidHash: already have it
+        // duplicate guidHash: it arrived after the pre-check, or twice in this
+        // document
       }
     }
   }
@@ -330,7 +391,9 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
   })
   summary.due = due.docs.length
 
-  for (const feed of due.docs) {
+  // Every tally below is a synchronous `+=` with no await inside it, so feeds
+  // finishing in any order cannot lose a count.
+  const pollOne = async (feed: Feed): Promise<void> => {
     const result = await fetchAndPersistFeed(payload, feed, 'scheduled', jobId)
 
     // A denied claim means someone else fetched this feed seconds ago. It is
@@ -348,7 +411,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
     // the time the next cycle runs.
     if (result.throttled) {
       summary.throttled += 1
-      continue
+      return
     }
 
     // An upstream 429 is the THIRD outcome, and it is not a failure (AC 2).
@@ -467,7 +530,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
         data: { nextDueAt: nextDueAt.toISOString() },
         overrideAccess: true,
       })
-      continue
+      return
     }
 
     const failures = result.error ? (feed.consecutiveFailures ?? 0) + 1 : 0
@@ -537,6 +600,11 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
       overrideAccess: true,
     })
   }
+
+  // Keyed on `resolvedUrl` as well as `url`, because the request lands on both. A
+  // feed whose own host is not Reddit but which redirects there spends the Reddit
+  // budget, and has to queue with the Reddit feeds to keep that budget true.
+  await runPerHost(due.docs, POLL_CONCURRENCY, (feed) => hostKeysOf(feed.url, feed.resolvedUrl), pollOne)
 
   // Bounded, best-effort favicon revalidation (AC 24): at most K eligible
   // domains this cycle, each on a 3s ceiling with errors swallowed. This repo
