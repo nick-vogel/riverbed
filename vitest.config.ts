@@ -55,6 +55,10 @@ export default defineConfig({
     // One guarded fix-up for jsdom's localStorage; see the file's own note. It
     // is a no-op in the node environment, which is every file but one.
     setupFiles: ['./vitest.setup.ts'],
-    maxWorkers: 2,
+    // Two on a developer's machine, where several sessions run the suite at once
+    // (riverbed#1). CI has a runner to itself, and a public repository's hosted
+    // Linux runner has four cores, so there it uses all of them. GitHub sets
+    // `CI=true` on every run.
+    maxWorkers: process.env.CI ? 4 : 2,
   },
 })

@@ -25,8 +25,10 @@
 // changed it, so leg 2 OBSERVES the placeholder live in the database while the
 // child is paused, and fails if it never appears. That observation is about the
 // database rather than about anything the child says it did.
-// `GATE_CONTENT_THROW_AFTER_SEED` is a number of milliseconds to pause before
-// throwing, which makes the observation a wait rather than a race.
+// `GATE_CONTENT_THROW_AFTER_SEED` is the longest the child pauses before
+// throwing, in milliseconds, which makes the observation a wait rather than a
+// race. This gate closes the child's stdin once it has seen the placeholder, and
+// the child throws then instead of sitting out the rest of the pause.
 //
 // THE COMPARISON IS INDEPENDENT OF THE FIX. It is the whole page document minus
 // the three fields a write necessarily moves, not the field list the restore
@@ -221,12 +223,12 @@ await compareAgainstBefore('leg 1')
 
 // Spawned asynchronously rather than with `spawnSync`, because the whole point of
 // this leg is to READ THE DATABASE WHILE THE CHILD IS STILL ALIVE.
-console.log(`\nleg 2: gate-content.mjs, thrown ${PAUSE_MS}ms after the rewrite`)
+console.log(`\nleg 2: gate-content.mjs, thrown once the rewrite is observed, or after ${PAUSE_MS}ms`)
 let sawPlaceholder = false
 const child = spawn('node', [TARGET], {
   cwd: REPO_ROOT,
   env: { ...process.env, GATE_CONTENT_THROW_AFTER_SEED: String(PAUSE_MS) },
-  stdio: ['ignore', 'pipe', 'pipe'],
+  stdio: ['pipe', 'pipe', 'pipe'],
 })
 let thrownOutput = ''
 child.stdout.on('data', (d) => {
@@ -246,6 +248,7 @@ while (alive && !sawPlaceholder) {
   const live = await readPage('home')
   if (holdsPlaceholder(live)) {
     sawPlaceholder = true
+    child.stdin.end()
     console.log(`observed mid-run: home holds the placeholder, ${(live.layout ?? []).length} blocks`)
   }
 }
