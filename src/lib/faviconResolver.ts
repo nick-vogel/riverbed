@@ -23,7 +23,7 @@ const BACKFILL_K = 20 // at most this many domain-less feeds resolved per poll c
 
 // Validate the bytes ARE a real image (magic-byte sniff), so a corrupted or
 // HTML-error-page "favicon" can never be stored as if it were valid.
-export const sniffImageMime = (buf: Buffer): string | null => {
+const sniffImageMime = (buf: Buffer): string | null => {
   if (buf.length < 4) return null
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
   if (buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) return 'image/x-icon'
@@ -45,7 +45,7 @@ const EXT: Record<string, string> = {
   'image/svg+xml': 'svg',
 }
 
-export const registrableDomain = (url: string): string | null => {
+const registrableDomain = (url: string): string | null => {
   try {
     return getDomain(new URL(url).hostname) ?? null
   } catch {
