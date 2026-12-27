@@ -292,3 +292,15 @@ None. (Live-infrastructure gates, including `scripts/access-matrix.mjs`, could n
 
 ## Verdict
 **Not ready to open a PR.** Fix **Finding 1 (MEDIUM)** so `node scripts/gate-optimistic-sources.mjs` passes with all 24 transports derived (restoring `renameSubscription` and `moveSubscriptionFolder` to AC 21 Check 3), and run the live `scripts/access-matrix.mjs` check required by Issue `#23`. **Findings 2 and 3 (LOW)** can be fixed alongside or tracked as follow-ups.
+
+## Remediation: 2026-12-27
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `1c47cbb` folding two feed requests hid them from the optimistic source gate | red→green: `node scripts/gate-optimistic-sources.mjs` (22 of 24 transports before, 24 after). `gate-emdash-oracle`, `gate-module-boundary`, typecheck, lint and 1,727 tests pass. | 0 | proved by execution |
+| 2 (LOW) | skipped | | | deferred: findings below MEDIUM stay out of the fix pass |
+| 3 (LOW) | skipped | | | deferred: findings below MEDIUM stay out of the fix pass |
+
+## Approach decisions
+
+- Finding 1: `src/lib/feedManageActions.ts` goes back to its text on main, instead of the recommended change to the gate. The gate's rule that a transport is an exported async function that calls `fetch` itself is on purpose, and the fold saved a few lines. Loosening a safety check for that is a bad trade, and it does not belong in a cleanup.
