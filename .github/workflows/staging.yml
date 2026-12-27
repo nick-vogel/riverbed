@@ -1,0 +1,112 @@
+name: Deploy Staging
+
+# Manual staging deploys. Builds a linux/amd64 image from any branch, tag, or
+# commit SHA, pushes it to GHCR under :staging and :staging-sha-<short>, and
+# triggers the Dokploy staging deploy webhook.
+#
+# Never touches :latest or release version tags, never fires the production
+# webhook, and leaves VITE_OPENPANEL_* empty so staging traffic stays out of
+# production analytics.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag, or commit SHA to deploy to staging (defaults to the dispatched ref)'
+        required: false
+        type: string
+        default: ''
+
+# Serialize staging deploys independently of production releases (`release-deploy`).
+# cancel-in-progress is false so a push or webhook call is never cut off mid-flight.
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Holds staging's own DOKPLOY_WEBHOOK_URL secret, isolated from the
+    # production environment and its required-reviewer gate.
+    environment: staging
+    steps:
+      - name: Resolve the target ref to a commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ inputs.ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          encoded=$(jq -rn --arg r "${TARGET_REF}" '$r | @uri')
+          sha=$(gh api "repos/${{ github.repository }}/commits/${encoded}" --jq .sha)
+          {
+            echo "ref=${TARGET_REF}"
+            echo "sha=${sha}"
+            echo "short=${sha:0:7}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved ${TARGET_REF} -> ${sha}"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.resolve.outputs.sha }}
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push staging image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:staging
+            ${{ env.IMAGE }}:staging-sha-${{ steps.resolve.outputs.short }}
+          # VITE_OPENPANEL_CLIENT_ID and VITE_OPENPANEL_API_URL are intentionally
+          # omitted so Dockerfile defaults both to "" and src/lib/op.ts ships
+          # analytics disabled on staging.
+          #
+          # No provenance/sbom attestations, matching release.yml so each tag is
+          # one manifest with no orphan untagged package versions in GHCR.
+          provenance: false
+          sbom: false
+
+      - name: Inspect the pushed manifest
+        env:
+          REF: ${{ env.IMAGE }}:staging-sha-${{ steps.resolve.outputs.short }}
+        run: docker buildx imagetools inspect "${REF}"
+
+      - name: Trigger the Dokploy staging deploy
+        env:
+          WEBHOOK: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+          REF: ${{ steps.resolve.outputs.ref }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          SHORT: ${{ steps.resolve.outputs.short }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WEBHOOK}" ]; then
+            echo "::error::DOKPLOY_WEBHOOK_URL is empty in the staging environment."
+            echo "Add DOKPLOY_WEBHOOK_URL to the 'staging' GitHub environment, then re-dispatch." >&2
+            exit 1
+          fi
+          curl -fsS -X POST "${WEBHOOK}" -o /dev/null -w 'webhook HTTP %{http_code}\n'
+          {
+            echo "### Staging deployed"
+            echo "- Ref: \`${REF}\`"
+            echo "- Commit: \`${SHA}\`"
+            echo "- Image: \`${IMAGE}:staging\` (\`${IMAGE}:staging-sha-${SHORT}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
