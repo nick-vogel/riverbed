@@ -215,28 +215,20 @@ export const bodyTemplateWouldFallBack = (body: string | null | undefined): bool
     extraction: 'none',
   }).ok
 
-// The save path's entry point: renders body + filename together and reports
-// each half's fallback separately. `usedFallback` stays the OR of the two,
-// because it drives the save-time "your template is broken" warning and that
-// warning is about the template as a whole.
+// The save path's entry point: renders body + filename together. Each half
+// falls back on its own, and `usedFallback` is the OR of the two, because it
+// drives the save-time "your template is broken" warning and that warning is
+// about the template as a whole.
 export const renderCapture = (
   template: { body: string; filenamePattern: string } | null,
   vars: CaptureVars,
   savedAt: Date,
-): {
-  markdown: string
-  filename: string
-  usedFallback: boolean
-  bodyUsedFallback: boolean
-  filenameUsedFallback: boolean
-} => {
+): { markdown: string; filename: string; usedFallback: boolean } => {
   const body = renderCaptureBody(template?.body, vars)
   const filename = renderCaptureFilename(template?.filenamePattern, savedAt)
   return {
     markdown: body.markdown,
     filename: filename.filename,
     usedFallback: body.usedFallback || filename.usedFallback,
-    bodyUsedFallback: body.usedFallback,
-    filenameUsedFallback: filename.usedFallback,
   }
 }

@@ -257,8 +257,6 @@ describe('renderCapture', () => {
     const result = renderCapture({ body: '{{title}}', filenamePattern: '{{title}}-capture.md' }, VARS, savedAt)
     expect(result.markdown).toBe('Example Article')
     expect(result.markdown).not.toBe(renderBody(DEFAULT_BODY_TEMPLATE, VARS).text)
-    expect(result.bodyUsedFallback).toBe(false)
-    expect(result.filenameUsedFallback).toBe(true)
     // The save-time warning still fires: it is about the template as a whole.
     expect(result.usedFallback).toBe(true)
     expect(result.filename).toBe(renderFilename(DEFAULT_FILENAME_PATTERN, savedAt).text)
@@ -268,16 +266,14 @@ describe('renderCapture', () => {
     const result = renderCapture({ body: '{{nope}}', filenamePattern: 'YYYY-capture.md' }, VARS, savedAt)
     expect(result.filename).toBe('2026-capture.md')
     expect(result.filename).not.toBe(renderFilename(DEFAULT_FILENAME_PATTERN, savedAt).text)
-    expect(result.bodyUsedFallback).toBe(true)
-    expect(result.filenameUsedFallback).toBe(false)
     expect(result.usedFallback).toBe(true)
     expect(result.markdown).toBe(renderBody(DEFAULT_BODY_TEMPLATE, VARS).text)
   })
 
   it('reports neither half as fallen back when both render', () => {
     const result = renderCapture({ body: '{{title}}', filenamePattern: 'YYYY-capture.md' }, VARS, savedAt)
-    expect(result.bodyUsedFallback).toBe(false)
-    expect(result.filenameUsedFallback).toBe(false)
+    expect(result.markdown).toBe('Example Article')
+    expect(result.filename).toBe('2026-capture.md')
     expect(result.usedFallback).toBe(false)
   })
 
