@@ -7,8 +7,8 @@
 // subscription after a click. A 200 says nothing about any of them.
 //
 // ⚠ THE `md` BOUNDARY IS READ FROM THE STYLESHEET AND PINNED, NEVER HARD-CODED.
-// `globals.css` defines the variant as `@media (width >= theme(--breakpoint-md))`
-// with `--breakpoint-md: 48rem`, and `rem` in a media query resolves against the
+// `globals.css` declares `--breakpoint-md: 48rem`, which Tailwind builds the `md:`
+// variant from, and `rem` in a media query resolves against the
 // browser's DEFAULT font size — so the CSS boundary MOVES with the reader's font
 // setting while a `768` literal does not. At Chrome's "Very large" (24px) the CSS
 // `md` is 1152px. A gate hard-coding 768 passes at the default font size and
