@@ -2,9 +2,10 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import type { RefreshOutcome as RefreshOutcomeDoc } from '@/payload-types'
 
-import type { ReadScope } from './readScope'
+import { outstandingJob } from './outstandingJob'
 import { readPollOutcome } from './pollOutcome'
-import { UNGROUPED_FOLDER } from './ungroupedFolder'
+import { type ReadScope, scopeFeedIds } from './readScope'
+import { relId } from './relId'
 import { feedScopeWithFloors, floorsFromSubscriptions } from './unreadSummary'
 
 // "Is there anything new?" — and nothing else.
@@ -73,7 +74,6 @@ export async function probeNewItems(opts: {
   scope?: ReadScope
 }): Promise<ProbeResult> {
   const { payload, req, user, cursor, windowFloor = null } = opts
-  const { feed: scopeFeed = null, folder: scopeFolder = null } = opts.scope ?? {}
 
   const subs = await payload.find({
     collection: 'subscriptions',
@@ -97,7 +97,6 @@ export async function probeNewItems(opts: {
     req,
   })
 
-  const feedIds: string[] = []
   const folderByFeed = new Map<string, string | null>()
   for (const sub of subs.docs) {
     // A POPULATED OBJECT ONLY, exactly as `floorsFromSubscriptions` and
@@ -113,10 +112,8 @@ export async function probeNewItems(opts: {
     // already in the live database and no hook will ever reach them. Agreeing
     // with the summary is what makes those harmless.
     const feed = typeof sub.feed === 'object' && sub.feed ? sub.feed : null
-    const feedId = feed ? String(feed.id) : null
-    if (!feedId) continue
-    feedIds.push(feedId)
-    folderByFeed.set(feedId, sub.folder ? String(typeof sub.folder === 'object' ? sub.folder.id : sub.folder) : null)
+    if (!feed) continue
+    folderByFeed.set(String(feed.id), sub.folder ? String(relId(sub.folder)) : null)
   }
 
   const outcome = await readOutcome({ payload, req, user })
@@ -125,17 +122,8 @@ export async function probeNewItems(opts: {
     ...(outcome?.jobId ? { outcomeJobId: outcome.jobId } : {}),
   }
 
-  // Scope narrowing mirrors `computeUnreadSummary` exactly, so the dot cannot
-  // disagree with the list about which feeds are in view.
-  let scopeFeedIds = feedIds
-  if (scopeFeed && folderByFeed.has(scopeFeed)) {
-    scopeFeedIds = [scopeFeed]
-  } else if (scopeFolder) {
-    scopeFeedIds = feedIds.filter((id) =>
-      scopeFolder === UNGROUPED_FOLDER ? folderByFeed.get(id) === null : folderByFeed.get(id) === scopeFolder,
-    )
-  }
-  if (scopeFeedIds.length === 0) {
+  const inScope = scopeFeedIds(opts.scope, folderByFeed)
+  if (inScope.length === 0) {
     return { ok: true, hasNew: false, cursor, ...outcomeFields }
   }
 
@@ -190,7 +178,7 @@ export async function probeNewItems(opts: {
     collection: 'items',
     where: {
       and: [
-        feedScopeWithFloors(scopeFeedIds, floorByFeed),
+        feedScopeWithFloors(inScope, floorByFeed),
         { createdAt: { greater_than: cursor } },
         ...(windowFloor ? [{ publishedAt: { greater_than_equal: windowFloor } }] : []),
         ...(liveCycleJob ? [{ createdByJob: { not_equals: liveCycleJob } }] : []),
@@ -231,29 +219,13 @@ export async function probeNewItems(opts: {
  * upserted rather than appended — it therefore keeps saying `pending` forever if
  * the cycle that wrote it died before its terminal write. Trusting the status
  * alone would apply that dead cycle's exclusion FOREVER, permanently hiding the
- * items it had already persisted before dying. The three rules below are
- * `readPendingKick`'s, in `scopeRefresh.ts`, which holds their canonical
- * statement and the full argument for each: completed, permanently failed, and
- * gone all mean nothing will ever write that terminal.
- *
- * `try/catch` rather than `disableErrors: true`, and the difference from
- * `pollFeedsHandler`'s read of the same collection is deliberate. That handler
- * runs inside a cycle-failure `catch`, so a second one nested in it would be a
- * reader's trap; this function has no surrounding catch for a swallowed throw to
- * collide with, and `findByID` throwing `NotFound` IS the gone case.
+ * items it had already persisted before dying. `outstandingJob` holds the rules.
  */
 async function liveCycleJobId(payload: Payload): Promise<string | null> {
   const record = await readPollOutcome(payload)
   if (!record || record.status !== 'pending' || !record.jobId) return null
 
-  try {
-    const job = await payload.findByID({ collection: 'payload-jobs', id: record.jobId, overrideAccess: true })
-    if (job.completedAt || job.hasError === true) return null
-    return record.jobId
-  } catch {
-    // The job row is gone, so that cycle will never write its terminal status.
-    return null
-  }
+  return (await outstandingJob(payload, record.jobId)) ? record.jobId : null
 }
 
 /**
