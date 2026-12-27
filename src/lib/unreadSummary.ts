@@ -226,6 +226,57 @@ async function unreadCountsByFeed(opts: {
 }
 
 /**
+ * Every item id this user has marked read (`readAt` present and non-null).
+ *
+ * Uses a lean Mongoose projection when available so a user with tens of
+ * thousands of read items does not pay for Payload's per-document `afterRead`
+ * hydration loop just to pluck `item` ids, and lets Mongo serve the query
+ * directly from the `{ user, readAt, item }` index. Falls back to the Local API
+ * when no Mongoose model is present.
+ *
+ * `ItemStates.access.read` is `ownerOnly` and the collection carries no
+ * `afterRead` hooks, so filtering by `user.id` here is access-equivalent.
+ */
+export async function readActedItemIds(opts: {
+  payload: Payload
+  req: PayloadRequest
+  user: { id: string | number }
+}): Promise<string[]> {
+  const { payload, req, user } = opts
+  const model = (payload.db as Partial<Payload['db']> | undefined)?.collections?.['item-states'] as
+    | {
+        base?: { Types?: { ObjectId?: new (id: string) => unknown } }
+        find?: (
+          filter: Record<string, unknown>,
+          projection: Record<string, 0 | 1>,
+        ) => { lean: () => Promise<Array<{ item?: unknown }>> }
+      }
+    | undefined
+  const ObjectId = model?.base?.Types?.ObjectId
+  if (model && typeof model.find === 'function' && ObjectId) {
+    const rawId = String(user.id)
+    const userId = /^[0-9a-f]{24}$/i.test(rawId) ? new ObjectId(rawId) : user.id
+    const rows = await model
+      .find({ user: userId, readAt: { $exists: true, $ne: null } }, { item: 1, _id: 0 })
+      .lean()
+    return rows.map((row) => String(row.item))
+  }
+
+  const actedStates = await payload.find({
+    collection: 'item-states',
+    where: {
+      and: [{ user: { equals: user.id } }, { readAt: { exists: true } }],
+    },
+    depth: 0,
+    pagination: false,
+    select: { item: true },
+    overrideAccess: false,
+    req,
+  })
+  return actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
+}
+
+/**
  * The cursor a list read issues: the newest ARRIVAL in scope, read or not.
  *
  * **Read state is deliberately absent, and that is the whole point.** The probe
@@ -439,7 +490,7 @@ export async function computeUnreadSummary(opts: {
   // the read already showed it, which is a redundant dot the next read clears.
   // That is the direction the deleted `cursorFromItems` was careful to fail in,
   // and the plan's Step 2 is explicit about not trading it away.
-  const [cursor, actedStates] = await Promise.all([
+  const [cursor, actedItemIds] = await Promise.all([
     newestArrivalCursor({
       payload,
       req,
@@ -447,19 +498,8 @@ export async function computeUnreadSummary(opts: {
       floorByFeed,
       fallback: new Date().toISOString(),
     }),
-    payload.find({
-      collection: 'item-states',
-      where: {
-        and: [{ user: { equals: user.id } }, { readAt: { exists: true } }],
-      },
-      depth: 0,
-      pagination: false,
-      select: { item: true },
-      overrideAccess: false,
-      req,
-    }),
+    readActedItemIds({ payload, req, user }),
   ])
-  const actedItemIds = actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
 
   const readList = async (
     listFeedIds: string[],

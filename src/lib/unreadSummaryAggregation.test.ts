@@ -3,7 +3,7 @@ import type { PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 
 import { payloadStandIn, type Store } from './__fixtures__/payloadStandIn'
-import { computeUnreadSummary } from './unreadSummary'
+import { computeUnreadSummary, readActedItemIds } from './unreadSummary'
 
 // The unread counts come from one Mongo aggregation, and the lists from narrow
 // finds. The badge and the list are two queries in two languages that must admit
@@ -175,5 +175,52 @@ describe('computeUnreadSummary with a listScope', () => {
     expect(summary.listScopeItems).toBeUndefined()
     expect(ran()).toMatchObject({ aggregate: 1 })
     expect(ran()).not.toHaveProperty('list(5000)')
+  })
+})
+
+describe('readActedItemIds', () => {
+  it('uses a lean Mongoose projection on the user and readAt filter when available', async () => {
+    const userHex = '507f1f77bcf86cd799439011'
+    const itemA = '507f1f77bcf86cd799439012'
+    const itemB = '507f1f77bcf86cd799439013'
+    class FakeObjectId {
+      constructor(public readonly value: string) {}
+      toString() {
+        return this.value
+      }
+    }
+    const calls: Array<{ filter: Record<string, unknown>; projection: Record<string, 0 | 1> }> = []
+    const payload = {
+      db: {
+        collections: {
+          'item-states': {
+            base: { Types: { ObjectId: FakeObjectId } },
+            find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => {
+              calls.push({ filter, projection })
+              return {
+                lean: async () => [{ item: new FakeObjectId(itemA) }, { item: new FakeObjectId(itemB) }],
+              }
+            },
+          },
+        },
+      },
+      find: async () => {
+        throw new Error('Local API find must not run when Mongoose model is available')
+      },
+    }
+
+    const ids = await readActedItemIds({
+      payload: payload as never,
+      req: {} as never,
+      user: { id: userHex },
+    })
+
+    expect(ids).toEqual([itemA, itemB])
+    expect(calls).toHaveLength(1)
+    expect(calls[0].filter).toEqual({
+      user: new FakeObjectId(userHex),
+      readAt: { $exists: true, $ne: null },
+    })
+    expect(calls[0].projection).toEqual({ item: 1, _id: 0 })
   })
 })

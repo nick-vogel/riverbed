@@ -82,27 +82,16 @@ export const Route = createFileRoute('/app-items/mark-all')({
         if (scopeFeedIds.length === 0) return Response.json({ ok: true, markedIds: [] })
 
         // Every UNREAD item in scope = items in these feeds minus the ones the
-        // user has already acted on (readAt set). Same anti-join as the unread
-        // list, but returning ids only.
-        const actedStates = await payload.find({
-          collection: 'item-states',
-          where: { and: [{ user: { equals: user.id } }, { readAt: { exists: true } }] },
-          depth: 0,
-          pagination: false,
-          select: { item: true },
-          overrideAccess: false,
-          req,
-        })
-        const actedItemIds = actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
-
-        // Scoped by the SAME per-subscription history floor the reader list and
-        // the sidebar counts use. Without it "Mark all read" marks items the
-        // user was never shown: a feed capped at 10 reports "Marked 10 items"
-        // from the floored client-side count while the server marks the
-        // publisher's whole backlog. That fills Recently Read with hundreds of
-        // articles they explicitly declined and never saw, and leaves an
-        // item-states row per item that every later unread query must exclude.
-        const { feedScopeWithFloors, floorsFromSubscriptions } = await import('../lib/unreadSummary')
+        // user has already acted on (readAt set), scoped by the SAME
+        // per-subscription history floor the reader list and sidebar counts use.
+        // Without the floor "Mark all read" marks items the user was never
+        // shown: a feed capped at 10 reports "Marked 10 items" from the floored
+        // client-side count while the server marks the publisher's whole
+        // backlog. That fills Recently Read with hundreds of articles they
+        // explicitly declined and never saw, and leaves an item-states row per
+        // item that every later unread query must exclude.
+        const { feedScopeWithFloors, floorsFromSubscriptions, readActedItemIds } = await import('../lib/unreadSummary')
+        const actedItemIds = await readActedItemIds({ payload, req, user })
         const floorByFeed = floorsFromSubscriptions(subs.docs)
 
         const unread = await payload.find({
