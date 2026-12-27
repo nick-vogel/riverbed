@@ -2,17 +2,17 @@ import { createServerFn } from '@tanstack/react-start'
 
 import type { Post } from '../payload-types'
 
+import { pageMeta, resolveOgImage } from './pageMeta'
+
 // Blog data access for the /blog routes (UI-overhaul Phase 4, AC 17) and the
 // RSS feed (AC 18). Same shape as marketingPage.functions.ts: richText (lexical)
 // bodies are converted to HTML server-side (convertLexicalToHTMLAsync, the
 // first-party converter already shipped with @payloadcms/richtext-lexical — no
 // new dependency, and it sidesteps this repo's CJS-in-server-route crash class)
 // so the client only ever does dangerouslySetInnerHTML. Reads run with
-// overrideAccess: false and no user context, so canReadPost yields published
+// overrideAccess: false and no user context, so publishedOrAdmin yields published
 // posts only; a draft slug resolves to null → the route 404s. Per-request, no
 // caching, so a publish is live on the very next request (AC 17's round trip).
-
-const DEFAULT_OG_IMAGE = '/og-default.png'
 
 export type PostSummary = {
   id: string
@@ -46,9 +46,7 @@ export type RenderedPost = {
   dateModifiedISO: string
   metaTitle?: string | null
   metaDescription?: string | null
-  // Fully-qualified (protocol + host): the post's own ogImage if set, else the
-  // site-wide default. Never a bare path — unfurlers require an absolute URL
-  // (the same rule marketingPage.functions.ts documents).
+  // From `resolveOgImage`, so always fully-qualified.
   ogImageUrl: string
   // Fully-qualified canonical URL of the post (used by JSON-LD + the RSS link).
   url: string
@@ -132,9 +130,7 @@ export const renderPost = async (post: Post): Promise<RenderedPost> => {
       })
     : ''
   const d = dateFor(post)
-  const ogImage = typeof post.ogImage === 'object' && post.ogImage ? post.ogImage : null
   const origin = getServerSideURL()
-  const ogPath = ogImage?.url || DEFAULT_OG_IMAGE
   return {
     id: String(post.id),
     slug: post.slug,
@@ -151,7 +147,7 @@ export const renderPost = async (post: Post): Promise<RenderedPost> => {
     dateModifiedISO: post.updatedAt ? new Date(post.updatedAt).toISOString() : d.dateISO,
     metaTitle: post.metaTitle,
     metaDescription: post.metaDescription,
-    ogImageUrl: ogPath.startsWith('http') ? ogPath : `${origin}${ogPath}`,
+    ogImageUrl: resolveOgImage(post.ogImage, origin),
     url: `${origin}/blog/${post.slug}`,
   }
 }
@@ -247,23 +243,16 @@ export const getPostBySlugFn = createServerFn({ method: 'GET' })
   })
 
 // Shared by the /blog/$slug route head(). Pure function (no RPC round trip).
-export const postMeta = (post: RenderedPost) => {
-  const title = post.metaTitle || `${post.title} | Riverbed blog`
-  // Fall back to the excerpt so every post ships a meta description even when
-  // the SEO field is left blank (a missing description is an SEO-score hit).
-  const description = post.metaDescription || post.excerpt || undefined
-  return [
-    { title },
-    ...(description ? [{ name: 'description', content: description }] : []),
-    { property: 'og:title', content: title },
-    ...(description ? [{ property: 'og:description', content: description }] : []),
-    { property: 'og:image', content: post.ogImageUrl },
-    { property: 'og:type', content: 'article' },
-    { property: 'article:published_time', content: post.dateISO },
-    ...(post.author ? [{ property: 'article:author', content: post.author }] : []),
-    { name: 'twitter:card', content: 'summary_large_image' },
-    { name: 'twitter:title', content: title },
-    ...(description ? [{ name: 'twitter:description', content: description }] : []),
-    { name: 'twitter:image', content: post.ogImageUrl },
-  ]
-}
+export const postMeta = (post: RenderedPost) =>
+  pageMeta({
+    title: post.metaTitle || `${post.title} | Riverbed blog`,
+    // Fall back to the excerpt so every post ships a meta description even when
+    // the SEO field is left blank (a missing description is an SEO-score hit).
+    description: post.metaDescription || post.excerpt || undefined,
+    image: post.ogImageUrl,
+    type: 'article',
+    extra: [
+      { property: 'article:published_time', content: post.dateISO },
+      ...(post.author ? [{ property: 'article:author', content: post.author }] : []),
+    ],
+  })
