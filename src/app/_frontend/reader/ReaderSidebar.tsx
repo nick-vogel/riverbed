@@ -282,9 +282,9 @@ export function ReaderSidebar({
   // names all of them, and the superseded branch is the worked example of what
   // happens when the code covers a narrower set than the definition does.
   // ONE merge per render, destructured twice below. `resolveCapabilities` runs
-  // two filter passes plus two spreads, and this module renders on every scroll
-  // frame of the virtualized list, so calling it again inside
-  // `resolveContainment` doubled that for nothing.
+  // two filter passes plus two spreads, and on `/demo` this module still renders
+  // on every scroll frame of the virtualized list, so calling it again inside
+  // `resolveContainment` doubled that for nothing. (`/reader` memoizes it.)
   const resolvedCapabilities = resolveCapabilities(capabilities)
   const canEditTree = resolvedCapabilities.folderEditing
   // The rail and the mobile drawer both live inside `ui/sidebar.tsx`, which is

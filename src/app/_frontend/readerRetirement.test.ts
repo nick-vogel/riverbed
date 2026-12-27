@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  applyScrollActivity,
   applyTouchEvent,
   decideGridRetirement,
   decideListRetirement,
   isTouchPauseActive,
   nextRetirementDueAt,
+  NO_SCROLL_ACTIVITY,
   NO_TOUCH_GESTURE,
   type RetirementCandidate,
   type RetirementView,
+  SCROLL_PAUSE_IDLE_MS,
+  SCROLL_PAUSE_MAX_MS,
+  type ScrollActivityEvent,
+  scrollPauseRemainingMs,
   TOUCH_PAUSE_MAX_MS,
   touchGestureEnded,
 } from './readerRetirement'
@@ -278,5 +284,75 @@ describe('the touch pause (#128)', () => {
   // failure mode of the other answer is a pause that never expires.
   it('9. a gesture with no start stamp does not pause', () => {
     expect(isTouchPauseActive({ touches: 1, startedAt: null }, T)).toBe(false)
+  })
+})
+
+describe('the scroll pause', () => {
+  const T = 1_000
+  const after = (...events: ScrollActivityEvent[]) => events.reduce(applyScrollActivity, NO_SCROLL_ACTIVITY)
+  const wheel = (at: number): ScrollActivityEvent => ({ kind: 'wheel', at })
+  const scroll = (at: number, scrollTop = 500): ScrollActivityEvent => ({ kind: 'scroll', at, scrollTop })
+  const ownWrite = (scrollTop: number): ScrollActivityEvent => ({ kind: 'own-write', scrollTop })
+
+  it('1. a list nothing has moved is never paused', () => {
+    expect(scrollPauseRemainingMs(NO_SCROLL_ACTIVITY, T)).toBe(0)
+  })
+
+  // Both sources, because a wheel at rest and a scrollbar drag each send only one
+  // of the two.
+  it.each([
+    ['wheel', wheel(T)],
+    ['scroll', scroll(T)],
+  ])('2. a %s event pauses until the list has been still for the idle window', (_, event) => {
+    expect(scrollPauseRemainingMs(after(event), T)).toBe(SCROLL_PAUSE_IDLE_MS)
+    expect(scrollPauseRemainingMs(after(event), T + SCROLL_PAUSE_IDLE_MS - 1)).toBe(1)
+    expect(scrollPauseRemainingMs(after(event), T + SCROLL_PAUSE_IDLE_MS)).toBe(0)
+  })
+
+  it('3. each event in a burst restarts the idle window', () => {
+    expect(scrollPauseRemainingMs(after(wheel(T), scroll(T + 100)), T + 200)).toBe(SCROLL_PAUSE_IDLE_MS - 100)
+  })
+
+  it('4. a burst that never stops releases the pass at the bound', () => {
+    let activity = NO_SCROLL_ACTIVITY
+    for (let at = T; at <= T + SCROLL_PAUSE_MAX_MS; at += 100) activity = applyScrollActivity(activity, wheel(at))
+    expect(scrollPauseRemainingMs(activity, T + SCROLL_PAUSE_MAX_MS - 1)).toBe(1)
+    expect(scrollPauseRemainingMs(activity, T + SCROLL_PAUSE_MAX_MS)).toBe(0)
+  })
+
+  it('5. a stop starts a new burst with a bound of its own', () => {
+    const second = T + SCROLL_PAUSE_MAX_MS
+    expect(scrollPauseRemainingMs(after(wheel(T), wheel(second)), second)).toBe(SCROLL_PAUSE_IDLE_MS)
+  })
+
+  // The pass writes `scrollTop`, and the browser may round it before reporting it.
+  it.each([1274, 1274.6, 1273])("6. the reader's own write of 1274 reported back as %d pauses nothing", (reported) => {
+    expect(scrollPauseRemainingMs(after(ownWrite(1274), scroll(T, reported)), T)).toBe(0)
+  })
+
+  it('7. a scroll that lands elsewhere is somebody scrolling, whatever was written before it', () => {
+    expect(scrollPauseRemainingMs(after(ownWrite(1274), scroll(T, 900)), T)).toBe(SCROLL_PAUSE_IDLE_MS)
+  })
+
+  it('8. one write excuses one event', () => {
+    const activity = after(ownWrite(1274), scroll(T, 1274), scroll(T + 10, 1274))
+    expect(scrollPauseRemainingMs(activity, T + 10)).toBe(SCROLL_PAUSE_IDLE_MS)
+  })
+
+  // The write's echo must not end a pause somebody else's scrolling holds.
+  it('9. an own write during a burst leaves the burst running', () => {
+    const activity = after(wheel(T), ownWrite(1274), scroll(T + 10, 1274))
+    expect(scrollPauseRemainingMs(activity, T + 10)).toBe(SCROLL_PAUSE_IDLE_MS - 10)
+  })
+
+  // #128 measured on the device that a pass during touch momentum lands exactly,
+  // so the lift's deferred pass must not be held behind it.
+  it('10. momentum after a touch pauses nothing', () => {
+    expect(scrollPauseRemainingMs(after(wheel(T), { kind: 'touch' }, scroll(T + 10), scroll(T + 20)), T + 20)).toBe(0)
+  })
+
+  it('11. a wheel takes the list back from a touch', () => {
+    const activity = after({ kind: 'touch' }, wheel(T), scroll(T + 10))
+    expect(scrollPauseRemainingMs(activity, T + 10)).toBe(SCROLL_PAUSE_IDLE_MS)
   })
 })
