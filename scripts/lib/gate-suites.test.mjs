@@ -103,9 +103,9 @@ describe('--shard', () => {
 describe('runMembers', () => {
   // It ends its process, so it is driven as one. A module that only exports stands in
   // for a gate that passes, and a file that is not there for one that fails.
-  const run = (members) => {
+  const run = (members, { argv = [], only = '' } = {}) => {
     const code = `import { runMembers } from './scripts/lib/gate-suites.mjs'
-      runMembers({ command: 'gate:test', argv: [], only: '', members: ${JSON.stringify(members)} })`
+      runMembers(${JSON.stringify({ command: 'gate:test', argv, only, members })})`
     const { status, stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
@@ -123,6 +123,19 @@ describe('runMembers', () => {
   it('fails on an empty member set rather than passing over nothing', () => {
     const { status, out } = run([])
     expect(out).toContain('no gate to run')
+    expect(status).toBe(1)
+  })
+
+  it('lists a GATE_ONLY match from the shard that holds it', () => {
+    const { status, out } = run(['gate-poll.mjs', 'gate-seo.mjs'], { argv: ['--list', '--shard=2/2'], only: 'gate-seo' })
+    expect(out).toBe('  gate-seo.mjs\n')
+    expect(status).toBe(0)
+  })
+
+  it('blames the shard, not the suite, when GATE_ONLY names a member of another shard', () => {
+    const { status, out } = run(['gate-poll.mjs', 'gate-seo.mjs'], { argv: ['--list', '--shard=1/2'], only: 'gate-seo' })
+    expect(out).toContain('GATE_ONLY names no gate in this shard')
+    expect(out).not.toContain('does not run')
     expect(status).toBe(1)
   })
 })

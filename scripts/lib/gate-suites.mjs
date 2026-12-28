@@ -146,13 +146,15 @@ export const runMembers = ({ command, members, argv = process.argv.slice(2), onl
   runFromRepoRoot()
   let selected
   try {
-    selected = pickOnly({ command, members: pickShard({ members, argv }), only })
+    const inShard = pickShard({ members, argv })
+    selected = pickOnly({ command, members, only }).filter((f) => inShard.includes(f))
   } catch (err) {
     console.error(`${command}: FAIL: ${err.message}`)
     process.exit(1)
   }
   if (selected.length === 0) {
-    console.error(`${command}: FAIL: no gate to run, so a PASS here would mean nothing.`)
+    const why = only ? 'GATE_ONLY names no gate in this shard' : 'no gate to run'
+    console.error(`${command}: FAIL: ${why}, so a PASS here would mean nothing.`)
     process.exit(1)
   }
   if (argv.includes('--list')) {
