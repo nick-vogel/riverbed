@@ -141,3 +141,32 @@ Two proven breaks: one MEDIUM and one LOW.
 
 - **Merge blocker:** 1 (MEDIUM), the timing comparison in `gate-probe.mjs`.
 - **Follow-up:** 2 (LOW), the mention that counts as a run.
+
+## Remediation: 2026-12-28
+
+Scope: findings 1 and 2, one commit each.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `d1fbbcb` | red to green: `DELAY_MS=60` with `repro/probe-margin-latency.mjs` exited 1, now 0. The 0 ms control exits 0 both ways | 0 | proved by execution |
+| 2 (LOW) | `5a7efc1` | red to green: `repro/gate-home-trailing-comment.mjs` exited 1, now 0. Two of the three unit cases in `gate-suites.test.mjs` were red before. `ci.yml` gives the same nine gates | 0 | proved by execution |
+
+Finding 1, the deliberate breaks in `app-reader.probe.ts`, one run each, all restored:
+
+| Break | Added delay | Probe above the bare request | Limit | Margin check |
+| --- | --- | --- | --- | --- |
+| summary read as well as its own queries | 0 ms | 64.1 ms | 26.6 ms | red |
+| summary read as well as its own queries | 60 ms | 70.2 ms | 29.7 ms | red |
+| summary read in place of its own queries | 0 ms | 46.3 ms | 24.1 ms | red |
+| summary read in place of its own queries | 60 ms | 55.0 ms | 31.4 ms | red |
+| its own queries four times | 0 ms | 21.9 ms | 22.9 ms | green |
+| its own queries four times | 60 ms | 29.4 ms | 27.2 ms | red |
+
+So the check catches a probe that does the summary's work, and a probe that costs four times as much sits right at the limit. In place of its own queries, the plain `probe < summary` check stayed green and only the margin check failed.
+
+After the fixes: `pnpm typecheck`, `pnpm lint` and `pnpm test` (126 files, 1730 tests) passed. `gate-probe` passed five direct live runs, with the probe 6.6 to 8.7 ms above the bare request against limits of 22.0 to 25.4 ms. The request suite passed 15 of 15 in one run.
+
+## Approach decisions
+
+- A gate that compares two request times takes the time of a bare authenticated request off both sides first, so a slower machine moves neither.
+- `gatesRunBy` counts a command only where it starts the line or the `run:` value.
