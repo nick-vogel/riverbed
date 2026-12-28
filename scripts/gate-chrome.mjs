@@ -187,8 +187,11 @@ assert(topWithBanner > 0, `baseline: shell is pushed down while the passkey bann
 // Permanent dismiss. Wait for the banner to actually detach (state wait, not a
 // fixed delay) before asserting — the shell reflows to top:0 as it leaves.
 await page.click('[data-testid="passkey-banner"] >> button:text-is("Do not ask again")')
-await page.waitForSelector('[data-testid="passkey-banner"]', { state: 'detached', timeout: 8000 })
-assert((await page.$('[data-testid="passkey-banner"]')) === null, 'banner gone after dismiss')
+const bannerGone = await page
+  .waitForSelector('[data-testid="passkey-banner"]', { state: 'detached', timeout: 8000 })
+  .then(() => true)
+  .catch(() => false)
+assert(bannerGone, 'banner gone after dismiss')
 assert((await page.$('[data-testid="passkey-prompt"]')) === null, 'prompt gone after dismiss')
 const topAfterDismiss = await shellTop()
 assert(topAfterDismiss === 0, `no residual bar: app shell sits at top:0 after dismiss (top=${topAfterDismiss})`)

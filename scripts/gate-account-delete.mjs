@@ -564,13 +564,14 @@ async function runCascade() {
   }
 }
 
-// The Better Auth user, session, account, verification and passkey stores hold
-// no rows for the deleted user, EACH MATCHED BY THAT STORE'S ACTUAL IDENTIFYING
-// KEY (session/account/passkey key on userId; user keys on email; verification
-// is matched by value === the BA user id OR the email-OTP identifier form), and
-// the Payload users doc is gone. Magic-link verification rows carry neither the
-// email nor the user id, so they are unmatchable residue, left to expire, and
-// deliberately NOT asserted against — the recorded decision, not a guess.
+// The Better Auth user, session, account and verification stores hold no rows
+// for the deleted user, EACH MATCHED BY THAT STORE'S ACTUAL IDENTIFYING KEY
+// (session/account key on userId; user keys on email; verification is matched by
+// value === the BA user id OR the email-OTP identifier form), and the Payload
+// users doc is gone. Magic-link verification rows carry neither the email nor
+// the user id, so they are unmatchable residue, left to expire, and deliberately
+// NOT asserted against — the recorded decision, not a guess. This case enrols no
+// passkey, so the `isolation` case covers that store.
 async function runIdentity() {
   const assert = assertFor('AC13')
   const EMAIL = `Gate-Account-Delete-${stamp}-Identity@Riverbed.test`
@@ -614,16 +615,11 @@ async function runIdentity() {
     const sessBefore = await db.collection('session').countDocuments({ userId: anyId(baId) })
     const verBefore = await db.collection('verification').countDocuments(verFilter)
     const acctBefore = await db.collection('account').countDocuments({ userId: anyId(baId) })
-    const pkBefore = await db.collection('passkey').countDocuments({ userId: anyId(baId) })
     const otpBefore = await db.collection('authOtpCounters').countDocuments({ email: emailLc })
     assert(sessBefore >= 1, `before-count: session holds ${sessBefore} row(s) keyed by userId`)
     assert(verBefore >= 1, `before-count: verification holds ${verBefore} matchable row(s) (value === BA id, or the OTP identifier form)`)
     assert(otpBefore >= 1, `before-count: authOtpCounters holds ${otpBefore} row(s) keyed by the lowercased email`)
     assert(acctBefore === 1, `before-count: account holds ${acctBefore} row(s) keyed by userId`)
-    // Recorded honestly rather than asserted non-zero: this case drives no
-    // WebAuthn ceremony, so the passkey store's non-vacuous two-user proof
-    // belongs to Step 7's isolation fixtures.
-    console.log(`note: [AC13] passkey rows before: ${pkBefore} (no WebAuthn path here; asserted empty after, keyed by userId)`)
 
     const link = await deleteLinkFor(EMAIL)
     assert(Boolean(link), 'the deletion email carries the callback link')
@@ -634,7 +630,6 @@ async function runIdentity() {
     assert((await db.collection('user').countDocuments({ _id: baId })) === 0, 'user: the deleted BA id resolves to no row')
     assert((await db.collection('session').countDocuments({ userId: anyId(baId) })) === 0, `session: ${sessBefore} row(s) before, 0 after (keyed by userId)`)
     assert((await db.collection('account').countDocuments({ userId: anyId(baId) })) === 0, `account: ${acctBefore} row(s) before, 0 after (keyed by userId)`)
-    assert((await db.collection('passkey').countDocuments({ userId: anyId(baId) })) === 0, `passkey: ${pkBefore} row(s) before, 0 after (keyed by userId)`)
     assert(
       (await db.collection('verification').countDocuments(verFilter)) === 0,
       `verification: ${verBefore} matchable row(s) before, 0 after (value === BA id, or OTP identifier form; magic-link rows are unmatchable and not asserted)`,

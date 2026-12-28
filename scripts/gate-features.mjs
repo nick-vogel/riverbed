@@ -320,8 +320,11 @@ try {
   await mpage.waitForSelector('[data-testid="nav-mobile-toggle"]')
   assert(!(await mpage.locator('[data-testid="nav-features-mobile"]').count()), 'mobile drawer is closed initially (no drawer item in the DOM)')
   await mpage.click('[data-testid="nav-mobile-toggle"]')
-  await mpage.waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
-  assert(await mpage.locator('[data-testid="nav-features-mobile"]').isVisible(), 'Features item appears in the mobile drawer after opening the hamburger')
+  const drawerItemShown = await mpage
+    .waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
+    .then(() => true)
+    .catch(() => false)
+  assert(drawerItemShown, 'Features item appears in the mobile drawer after opening the hamburger')
   assert((await mpage.getAttribute('[data-testid="nav-features-mobile"]', 'aria-current')) === 'page', 'mobile drawer Features item is active on /features')
 
   // The drawer is a DISCLOSURE, and these assert the two things it was actually
@@ -399,8 +402,11 @@ try {
 
   // The hamburger still closes its own menu — the behaviour the modal broke.
   await mpage.click('[data-testid="nav-mobile-toggle"]')
-  await mpage.waitForSelector('[data-testid="nav-features-mobile"]', { state: 'detached' })
-  assert(!(await mpage.locator('[data-testid="nav-features-mobile"]').count()), 'the hamburger closes the drawer it opened')
+  const drawerClosed = await mpage
+    .waitForSelector('[data-testid="nav-features-mobile"]', { state: 'detached' })
+    .then(() => true)
+    .catch(() => false)
+  assert(drawerClosed, 'the hamburger closes the drawer it opened')
 
   // FOCUS RETURN, and the setup is the whole assertion.
   //

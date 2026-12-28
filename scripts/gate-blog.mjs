@@ -257,8 +257,11 @@ try {
     await mpage.goto(`${BASE}/blog`, { waitUntil: 'networkidle' })
     await mpage.waitForSelector('[data-testid="nav-mobile-toggle"]')
     await mpage.click('[data-testid="nav-mobile-toggle"]')
-    await mpage.waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
-    assert(await mpage.locator('[data-testid="nav-features-mobile"]').isVisible(), 'Features item appears in the /blog mobile drawer')
+    const drawerItemShown = await mpage
+      .waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
+      .then(() => true)
+      .catch(() => false)
+    assert(drawerItemShown, 'Features item appears in the /blog mobile drawer')
     await mobile.close()
   } finally {
     await browser.close()
