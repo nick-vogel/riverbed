@@ -62,5 +62,5 @@ export async function refreshFeedNow(feedId: string): Promise<RefreshResult> {
   if (res.status === 429) return { ok: false, refreshDenied: true }
   // A proxy answers an error with an HTML page, which is a failed refresh.
   const json = await res.json().catch(() => null)
-  return { ok: Boolean(json?.ok), newItems: json?.newItems }
+  return { ok: Boolean(json?.ok) && json.outcome !== 'failed', newItems: json?.newItems }
 }

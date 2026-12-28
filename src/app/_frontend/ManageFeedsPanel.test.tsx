@@ -151,6 +151,7 @@ describe('an action on a feed', () => {
   type Answer = () => Promise<Response>
   const drop: Answer = () => Promise.reject(new TypeError('Failed to fetch'))
   const badGateway: Answer = () => Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 }))
+  const feedDown: Answer = () => Promise.resolve(Response.json({ ok: true, outcome: 'failed', newItems: 0 }))
   const works: Answer = () => Promise.resolve(Response.json({ ok: true, doc: { id: 'sub-1' } }))
 
   /** Open the panel on one feed, with this answer for every action. */
@@ -190,6 +191,7 @@ describe('an action on a feed', () => {
     ['unsubscribe', 'dropped', drop, 'Unsubscribe did not complete. Try again.'],
     ['refresh', 'dropped', drop, 'Refresh did not complete.'],
     ['refresh', 'answered by a proxy error page', badGateway, 'Refresh did not complete.'],
+    ['refresh', 'unable to fetch the feed', feedDown, 'Refresh did not complete.'],
   ] as const)('says so when %s is %s, and can be tried again', async (action, _how, answer, message) => {
     await openWith(answer)
     actions[action]()
