@@ -33,7 +33,6 @@
     "@openpanel/web": "^1.4.1",
     "@payloadcms/db-mongodb": "4.0.0-beta.15",
     "@payloadcms/db-vercel-postgres": "4.0.0-beta.15",
-    "@payloadcms/next": "4.0.0-beta.15",
     "@payloadcms/richtext-lexical": "4.0.0-beta.15",
     "@payloadcms/storage-s3": "4.0.0-beta.15",
     "@payloadcms/tanstack-start": "4.0.0-beta.15",
@@ -57,7 +56,6 @@
     "jsdom": "^29.1.1",
     "lucide-react": "0.563.0",
     "mongodb": "^7.9.1",
-    "next": "16.5.0",
     "next-themes": "^0.4.6",
     "nitro": "3.0.260610-beta",
     "nodemailer": "^9.0.3",
@@ -104,11 +102,10 @@
     "vitest": "^4.1.10"
   },
   "dependencyNotes": {
-    "//": "Dependencies nothing under src/ or scripts/ imports, which are NOT removable. RVBD #112 part 5 tested every candidate against a real production build; pg, graphql and @remotion/cli are what survived. next is pinned because @payloadcms/next requires it. zod is pinned because the production build externalizes it. Do not delete a line here without reading its note.",
+    "//": "Dependencies nothing under src/ or scripts/ imports, which are NOT removable. RVBD #112 part 5 tested every candidate against a real production build; pg, graphql and @remotion/cli are what survived. zod is pinned because the production build externalizes it. Do not delete a line here without reading its note.",
     "pg": "A REAL SILENT PEER, proven by a red build: removing this line fails with 'Rolldown failed to resolve import \"pg\"'. The cause, the repro and the upstream fix are docs/payload-v4-feedback.md item 23; do not restate them here.",
     "zod": "A direct dependency of payload@4.0.0-beta.15 (^4.6.0) that the production build still cannot resolve unless the app hoists it. Removing this line fails with 'Rolldown failed to resolve import \"zod\"'. See docs/payload-v4-feedback.md item 24.",
-    "graphql": "A required, non-optional peerDependency of both payload and @payloadcms/next, so the application is the party that must provide it. A build without it passes only because pnpm auto-installs peers, which loses the version pin rather than proving the dependency unnecessary.",
-    "next": "Peer of @payloadcms/next. 4.0.0-beta.15 requires next >=16.4.5 <17. Pinned to 16.5.0, the version Payload's own templates ship, so the peer is not left to auto-install.",
+    "graphql": "A required, non-optional peerDependency of both payload and @payloadcms/tanstack-start, so the application is the party that must provide it. A build without it passes only because pnpm auto-installs peers, which loses the version pin rather than proving the dependency unnecessary.",
     "@remotion/cli": "Provides the 'remotion' binary that docs/plans reaches for as 'npx remotion render' and 'npx remotion bundle'. Nothing else in the tree provides it, and no build can prove it either way, which is why it needs a stated reason instead."
   },
   "engines": {
@@ -123,7 +120,6 @@
       "@payloadcms/richtext-lexical": "4.0.0-beta.15",
       "@payloadcms/drizzle": "4.0.0-beta.15",
       "@payloadcms/graphql": "4.0.0-beta.15",
-      "@payloadcms/next": "4.0.0-beta.15",
       "@payloadcms/db-mongodb": "4.0.0-beta.15",
       "@payloadcms/db-vercel-postgres": "4.0.0-beta.15",
       "@payloadcms/storage-s3": "4.0.0-beta.15",
