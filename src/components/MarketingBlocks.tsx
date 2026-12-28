@@ -208,6 +208,11 @@ function WaitlistForm({ buttonLabel }: { buttonLabel: string }) {
     e.preventDefault()
     if (status === 'submitting') return
     const value = email.trim()
+    if (!value) {
+      setError('Enter your email to join.')
+      setStatus('error')
+      return
+    }
     setStatus('submitting')
     setError(null)
     try {
