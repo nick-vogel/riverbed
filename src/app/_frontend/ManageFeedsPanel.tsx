@@ -185,8 +185,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               onKeyDown={(e) => {
-                // An input method uses these keys to accept or drop a candidate.
-                if (e.nativeEvent.isComposing) return
+                // An input method uses these keys to accept or drop a candidate. Some
+                // browsers end composition before the key arrives, and 229 marks that key.
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
                 if (e.key === 'Enter') void rename(s.id, renameDraft)
                 if (e.key === 'Escape') setRenamingId(null)
               }}

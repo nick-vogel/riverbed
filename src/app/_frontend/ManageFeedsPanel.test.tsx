@@ -221,14 +221,18 @@ describe('an action on a feed', () => {
     expect(refreshButton().disabled).toBe(false)
   })
 
-  it('leaves Enter and Escape to the input method while it is composing a name', async () => {
+  it.each([
+    ['during composition', { isComposing: true }],
+    // The key that ends composition can arrive after it, marked only by this code.
+    ['as composition ends', { keyCode: 229 }],
+  ])('leaves Enter and Escape to the input method %s', async (_when, mark) => {
     const server = await openWith(works)
     fireEvent.click(screen.getByRole('button', { name: 'Rename The Verge' }))
     const field = screen.getByDisplayValue('The Verge')
     fireEvent.change(field, { target: { value: 'にほん' } })
 
-    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
-    fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Enter', ...mark })
+    fireEvent.keyDown(field, { key: 'Escape', ...mark })
     expect(server.requests).toEqual([])
     expect(screen.getByDisplayValue('にほん')).toBeTruthy()
 
