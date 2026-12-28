@@ -169,13 +169,18 @@ assert(
 const feedsBefore = await db.collection('feeds').countDocuments({})
 const subsBefore = folderized.docs.length
 const second = await (await post('/app-feeds/import-opml', { opml: OPML })).json()
-let done2 = false
-for (let i = 0; i < 60 && !done2; i++) {
+assert(second.ok && second.importId, 're-import accepted and queued')
+let report2 = null
+for (let i = 0; i < 60 && !report2; i++) {
   const res = await fetch(`${BASE}/api/opml-imports/${second.importId}`, { headers: { Cookie: cookie } })
   const doc = await res.json()
-  if (doc?.status === 'done') done2 = true
+  if (doc?.status === 'done') report2 = doc
   else await sleep(2000)
 }
+assert(
+  report2?.reused === 3 && report2?.skipped === 1,
+  `the re-import completed, with every survivor reused (reused ${report2?.reused}, skipped ${report2?.skipped})`,
+)
 const feedsAfter = await db.collection('feeds').countDocuments({})
 const subsAfter = (await fetch(`${BASE}/api/subscriptions?limit=100`, { headers: { Cookie: cookie } }).then((r) => r.json())).docs.length
 assert(feedsBefore === feedsAfter, `re-import creates zero new feeds (${feedsBefore} -> ${feedsAfter})`)

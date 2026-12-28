@@ -193,24 +193,23 @@ assert(count(homeHtml, 'feature-card') === 3, 'homepage renders three feature ca
 assert(count(homeHtml, 'block-editorial-quote') === 1, 'homepage renders the editorialQuote block')
 const homeDoc = (await api('GET', `/marketing-pages?where[slug][equals]=home&depth=1&limit=1`, { token: adminToken })).json?.docs?.[0]
 const editorialBlock = (homeDoc?.layout ?? []).find((b) => b.blockType === 'editorialQuote')
-if (editorialBlock?.emphasis) {
-  // ⚠ THE STORED PHRASE IS COMPARED IN ITS ESCAPED FORM. React escapes `'`, `"`,
-  // `&`, `<` and `>` on the way into the markup, so the seeded emphasis "it
-  // isn't your fault" reaches the page as `it isn&#x27;t your fault`. The raw
-  // comparison that stood here therefore reported a missing highlight against a
-  // page that renders one correctly, and it would have passed only for a phrase
-  // with no punctuation in it.
-  const escaped = editorialBlock.emphasis
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#x27;')
-  assert(
-    homeHtml.includes(`text-ember-strong">${escaped}<`),
-    'editorialQuote highlights its emphasis phrase in an ember span',
-  )
-}
+assert(Boolean(editorialBlock?.emphasis), 'the homepage editorialQuote block carries an emphasis phrase')
+// ⚠ THE STORED PHRASE IS COMPARED IN ITS ESCAPED FORM. React escapes `'`, `"`,
+// `&`, `<` and `>` on the way into the markup, so the seeded emphasis "it
+// isn't your fault" reaches the page as `it isn&#x27;t your fault`. The raw
+// comparison that stood here therefore reported a missing highlight against a
+// page that renders one correctly, and it would have passed only for a phrase
+// with no punctuation in it.
+const escapedEmphasis = (editorialBlock?.emphasis ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#x27;')
+assert(
+  homeHtml.includes(`text-ember-strong">${escapedEmphasis}<`),
+  'editorialQuote highlights its emphasis phrase in an ember span',
+)
 
 const privacyHtml = await fetch(`${BASE}/privacy`).then((r) => r.text())
 assert(homeHtml.includes('data-testid="nav-features"'), 'Features nav item renders on the homepage (desktop bar)')
@@ -321,8 +320,11 @@ try {
   await mpage.waitForSelector('[data-testid="nav-mobile-toggle"]')
   assert(!(await mpage.locator('[data-testid="nav-features-mobile"]').count()), 'mobile drawer is closed initially (no drawer item in the DOM)')
   await mpage.click('[data-testid="nav-mobile-toggle"]')
-  await mpage.waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
-  assert(await mpage.locator('[data-testid="nav-features-mobile"]').isVisible(), 'Features item appears in the mobile drawer after opening the hamburger')
+  const drawerItemShown = await mpage
+    .waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
+    .then(() => true)
+    .catch(() => false)
+  assert(drawerItemShown, 'Features item appears in the mobile drawer after opening the hamburger')
   assert((await mpage.getAttribute('[data-testid="nav-features-mobile"]', 'aria-current')) === 'page', 'mobile drawer Features item is active on /features')
 
   // The drawer is a DISCLOSURE, and these assert the two things it was actually
@@ -400,8 +402,11 @@ try {
 
   // The hamburger still closes its own menu — the behaviour the modal broke.
   await mpage.click('[data-testid="nav-mobile-toggle"]')
-  await mpage.waitForSelector('[data-testid="nav-features-mobile"]', { state: 'detached' })
-  assert(!(await mpage.locator('[data-testid="nav-features-mobile"]').count()), 'the hamburger closes the drawer it opened')
+  const drawerClosed = await mpage
+    .waitForSelector('[data-testid="nav-features-mobile"]', { state: 'detached' })
+    .then(() => true)
+    .catch(() => false)
+  assert(drawerClosed, 'the hamburger closes the drawer it opened')
 
   // FOCUS RETURN, and the setup is the whole assertion.
   //

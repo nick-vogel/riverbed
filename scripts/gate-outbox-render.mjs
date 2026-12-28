@@ -132,7 +132,21 @@ assert(typeof token === 'string' && token.length > 0, 'bridge token minted')
 const poll = async () => {
   const res = await fetch(`${BASE}/app-outbox`, { headers: { Authorization: `Token ${token}` } })
   const json = await res.json()
-  return { json, finds: Number(res.headers.get('x-riverbed-finds')), status: res.status }
+  return { json, status: res.status }
+}
+// Counts the queries MONGO ran for one poll, off the profiler. A number the route
+// reports about itself misses any query nobody remembered to count.
+const pollCountingFinds = async () => {
+  await db.command({ profile: 0 })
+  await db.collection('system.profile').drop().catch(() => {})
+  await db.command({ profile: 2 })
+  const polled = await poll()
+  await db.command({ profile: 0 })
+  const finds = await db.collection('system.profile').countDocuments({
+    op: 'query',
+    ns: { $in: ['saves', 'items', 'feeds', 'capture-templates'].map((c) => `${db.databaseName}.${c}`) },
+  })
+  return { ...polled, finds }
 }
 const setTemplate = async (body, filenamePattern = 'YYYY-MM-DD_HH-mm-ss-capture.md') => {
   const existing = (await ctx.request.get(`${BASE}/api/capture-templates?limit=1`).then((r) => r.json()))?.docs?.[0]
@@ -271,9 +285,9 @@ for (let i = 0; i < 12; i += 1) {
 
 // Measure at 5 entries...
 for (let i = 0; i < 5; i += 1) await ctx.request.post(`${BASE}/app-save`, { data: { itemId: bulkItems[i], why: `bulk why ${i}` } })
-const at5 = await poll()
+const at5 = await pollCountingFinds()
 const finds5 = at5.finds
-assert(Number.isFinite(finds5) && finds5 > 0, `query count is instrumented (${finds5} finds at ${at5.json.items.length} entries)`)
+assert(finds5 >= 4, `the profiler saw the saves, template, items and feeds reads (${finds5} finds at ${at5.json.items.length} entries)`)
 
 // ...then stage enough DISTINCT-item saves to exceed the route's page limit.
 //
@@ -332,7 +346,7 @@ assert(
   `staged MORE pending saves than the page limit (${pendingTotal} > ${PAGE_LIMIT}) — without this the bound assertion cannot fail`,
 )
 
-const atFull = await poll()
+const atFull = await pollCountingFinds()
 assert(
   atFull.json.items.length === PAGE_LIMIT,
   `response is bounded to exactly the page limit (${atFull.json.items.length} === ${PAGE_LIMIT})`,

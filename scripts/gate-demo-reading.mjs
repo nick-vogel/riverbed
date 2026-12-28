@@ -54,39 +54,20 @@ const assert = (cond, m, detail = '') => {
 // value came from one module or from three. Duplication is only visible in the
 // code, which is why this half exists at all.
 //
-// ⚠ THE EXCLUSION LIST HAS THREE ENTRIES, NOT THE TWO THE SPEC NAMES. The third
-// shipped with Phase 1 and postdates the spec's scoping note:
-// `reader/ReaderSidebar.tsx` carries `104` inside a comment about reserved digit
-// widths ("10, 104, 436…"), unrelated to `ROW_HEIGHTS`. Writing the list
-// complete here is cheaper than discovering it as a failing run.
+// Comments are stripped first, because `reader/ReaderSidebar.tsx` names the
+// number in prose. This reads the whole module, so it holds "only `shared.ts`
+// carries a 104" and not which constant does: the measured row height below is
+// what holds `ROW_HEIGHTS` to it.
+const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 {
   const manifest = JSON.parse(readFileSync('src/app/_frontend/reader-modules.json', 'utf8'))
   const scanned = [...manifest.modules.map((m) => m.path), 'src/app/_frontend/demo.tsx']
-  const hits = scanned.filter((path) => {
-    let src
-    try {
-      src = readFileSync(path, 'utf8')
-    } catch {
-      return false
-    }
-    return /\b104\b/.test(src)
-  })
-  const EXPECTED = 'src/app/_frontend/reader/shared.ts'
-  const KNOWN_COMMENT_HITS = ['src/app/_frontend/reader/ReaderSidebar.tsx']
-  const unexpected = hits.filter((p) => p !== EXPECTED && !KNOWN_COMMENT_HITS.includes(p))
-  assert(hits.includes(EXPECTED), `AC 8: ROW_HEIGHTS' 104 lives in ${EXPECTED}`)
-  assert(unexpected.length === 0, 'AC 8: no manifest module or demo.tsx re-declares 104', unexpected.join(', '))
-  // The exclusion is only honest while the excluded hit really IS a comment, so
-  // that is checked rather than asserted. Strip comments and require the number
-  // to be gone; a `104` that survives stripping is code and the exclusion is
-  // hiding a real second declaration.
-  //
-  // ⚠ A PER-LINE `^\s*(//|\*)` TEST IS NOT ENOUGH, and it failed here first. The
-  // occurrence sits on a CONTINUATION line inside a JSX `{/* … */}` block, which
-  // starts with neither marker, so the naive test called a comment code.
-  const sidebarSrc = readFileSync(KNOWN_COMMENT_HITS[0], 'utf8')
-  const withoutComments = sidebarSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-  assert(!/\b104\b/.test(withoutComments), 'AC 8: the ReaderSidebar 104 exclusion is a COMMENT, not code')
+  const hits = scanned.filter((path) => /\b104\b/.test(code(readFileSync(path, 'utf8'))))
+  assert(
+    hits.join() === 'src/app/_frontend/reader/shared.ts',
+    'AC 8: of the manifest modules and demo.tsx, only reader/shared.ts carries 104 in code',
+    hits.join(', '),
+  )
 }
 
 // AC 3 (step 5): the deliberate cross-route note is a PAIR, and both halves
@@ -129,11 +110,6 @@ const assert = (cond, m, detail = '') => {
   // measured off the wire, and they also cover a call that is present but never
   // reached, which no source search can.
   //
-  // `code()` survives because the rowRef parity check below still needs it, and
-  // for the reason skipping it once broke this block: each note NAMES the other's
-  // event in order to forbid it, so a raw search reads the warning as the
-  // violation.
-  const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 
   // The SAME instrument, applied to a parity claim a browser cannot see.
   //
@@ -146,8 +122,7 @@ const assert = (cond, m, detail = '') => {
   //
   // ⚠ READ FROM THE COMMENT-STRIPPED SOURCE, like every other assertion in this
   // block. Both files carry long comments about the observer, so a raw read is
-  // satisfied by a commented-out cleanup sitting near the declaration, which is
-  // the same trap the `104` exclusion and the analytics pair both pay for.
+  // satisfied by a commented-out cleanup sitting near the declaration.
   const rowRefBody = (src) => {
     const stripped = code(src)
     const at = stripped.indexOf('const rowRef =')

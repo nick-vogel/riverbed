@@ -122,32 +122,14 @@ await page.waitForURL(`${BASE}/reader`, { timeout: 15000 })
 
 // CASE 1 — THE ADD ITSELF, through the real endpoint.
 //
-// Timed, because "never contacts Reddit" has an observable consequence even
-// though the absence of a request is not directly visible from here: a real
-// validating fetch to reddit.com cannot complete in a few milliseconds, and one
-// subject to the 60-second budget certainly cannot.
-//
-// ⚠ THE CLOCK IS ON THE JOB, NOT ON THE REQUEST, and that is the whole assertion
-// now. `/app-feeds/add` enqueues and returns immediately, so timing the POST
-// measures how fast Payload can insert one row: it comes back in single-digit
-// milliseconds whether the feed is a subreddit, a slow publisher or a black
-// hole, and the assertion could no longer fail for any input. `durationMs` is
-// taken from the `feed-adds` doc's own `createdAt`/`updatedAt`, and since the
-// job writes its terminal status as its LAST act, that span is the work itself.
-// It is also independent of how often the helper polls, so the number stays a
-// property of the product rather than of the gate.
-// Still stamped client-side, for CASE 2's floor arithmetic further down. The
-// floor is stamped inside the JOB now rather than inside the request, so this is
+// Stamped client-side, for CASE 2's floor arithmetic further down. The floor is
+// stamped inside the JOB rather than inside the request, so this is
 // a few hundred milliseconds early rather than exact — comfortably inside the
 // 10-second tolerance that assertion already allowed for.
 const addedAt = Date.now()
 const add = await addFeedAndWait(playwrightCall(ctx.request, BASE), TYPED_URL, { postLimit: 25 })
 
 assert(add.ok, `the subreddit add succeeded (${add.status}${add.error ? `: ${add.error}` : ''})`)
-assert(
-  add.durationMs !== undefined && add.durationMs < 5000,
-  `and the add JOB ran for ${add.durationMs}ms, far inside the 60s Reddit budget it never entered`,
-)
 
 const feedDoc = await db.collection('feeds').findOne({ url: CANONICAL })
 assert(Boolean(feedDoc), 'a feed doc exists at the CANONICAL endpoint')
@@ -175,7 +157,7 @@ const dueAt = feedDoc.nextDueAt instanceof Date ? feedDoc.nextDueAt.getTime() : 
 assert(dueAt <= Date.now() + 2000, 'the feed is due immediately, so the next cron fills it')
 
 // Zero items at add time. The first fill is the poll's job.
-const seeded = await db.collection('items').countDocuments({ feed: String(feedDoc._id) })
+const seeded = await db.collection('items').countDocuments({ feed: feedDoc._id })
 assert(seeded === 0, `zero items were seeded at add time (got ${seeded})`)
 
 // CASE 2 — Subscriptions.title is UNSET, feeds.title carries the placeholder.

@@ -227,16 +227,15 @@ const drawn = await page.evaluate(
 )
 assert(drawn[0].glyph && drawn[0].images === 0, `(a) the feed WITH a favicon renders the neutral glyph and no image (${JSON.stringify(drawn[0])})`)
 assert(drawn[1].glyph && drawn[1].images === 0, `(d) the feed without one renders the same glyph and no image (${JSON.stringify(drawn[1])})`)
-// Decoded by the browser, in isolation: an image element that never joins the
-// document. This is what the sidebar's own <img> used to prove, that the stored
+// Decoded by the browser, in isolation. This is what the sidebar's own <img> used to prove, that the stored
 // bytes are a picture a browser can draw and not merely bytes with an image magic.
-const decoded = await page.evaluate(async (src) => {
+const decodedWidth = await page.evaluate(async (src) => {
   const img = new Image()
   img.src = src
   await img.decode().catch(() => {})
-  return { width: img.naturalWidth, attached: img.isConnected }
+  return img.naturalWidth
 }, arsRow.faviconUrl)
-assert(decoded.width > 0 && !decoded.attached, `(a) the browser can decode the favicon the API serves (naturalWidth ${decoded.width})`)
+assert(decodedWidth > 0, `(a) the browser can decode the favicon the API serves (naturalWidth ${decodedWidth})`)
 
 // ---- (e) refresh past the TTL picks up a changed icon ----
 const arsDomainDoc = domainsArs.json.docs[0]

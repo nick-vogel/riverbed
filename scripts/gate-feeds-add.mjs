@@ -505,7 +505,7 @@ for (;;) {
 }
 
 assert(
-  importClosedAt !== null && importClosedAt <= 10_000,
+  importClosedAt !== null && importClosedAt <= DIALOG_CLOSE_MS,
   `OPML import closes the dialog immediately, the background import frees the UI (${
     importClosedAt === null ? 'still open' : `${importClosedAt}ms`
   })`,

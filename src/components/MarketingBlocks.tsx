@@ -616,7 +616,7 @@ export function MarketingBlocks({ blocks }: { blocks: RenderedBlock[] }) {
                     <div className={block.flip ? 'md:order-2' : 'md:order-1'}>
                       {block.eyebrow && (
                         <div
-                          className={`mb-3 text-xs font-bold tracking-[0.1em] uppercase ${emberRow ? 'text-ember-strong' : 'text-primary'}`}
+                          className={`mb-3 text-xs font-bold tracking-[0.1em] uppercase ${emberRow ? 'text-ember-text' : 'text-primary'}`}
                         >
                           {block.eyebrow}
                         </div>

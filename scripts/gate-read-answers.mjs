@@ -244,6 +244,13 @@ assert(
   `case C: a superseded read reports no count either (got ${JSON.stringify(textC)})`,
 )
 
+// `settledToastText` also answers null when the toast is still loading at its
+// deadline, so the dismissal needs its own check.
+assert(
+  (await page.locator('[data-sonner-toast].riverbed-read-toast').count()) === 0,
+  "case C: the superseded read's loading toast was dismissed, not left spinning",
+)
+
 await page.unroute('**/app-reader/unread**')
 await browser.close()
 await mongo.close()
