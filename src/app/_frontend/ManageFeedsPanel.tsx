@@ -111,7 +111,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       setError('Rename did not save. Try again.')
       return
     }
-    setRenamingId(null)
+    setRenamingId((open) => (open === subId ? null : open))
     await reload()
   }
 

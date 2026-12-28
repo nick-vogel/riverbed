@@ -348,6 +348,16 @@ describe('two actions that overlap', () => {
     unsubscribeFirst()
     expect(held).toHaveLength(2)
   })
+
+  it('leaves the next rename open, with its text, when the one before it saves', async () => {
+    const { answer } = await openTwoFeeds()
+    fireEvent.click(screen.getByRole('button', { name: 'Rename One' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Two' }))
+    fireEvent.change(screen.getByDisplayValue('Two'), { target: { value: 'Second, half typed' } })
+    await answer(0, saved())
+    expect(screen.getByDisplayValue('Second, half typed')).toBeTruthy()
+  })
 })
 
 // The stub cuts a list the way Payload does: 10 when no limit is named, all of them
