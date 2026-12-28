@@ -49,9 +49,12 @@ const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hy
   if (typed === 'after hydration') fireEvent.change(field, { target: { value: EMAIL } })
   expect(field.value).toBe(typed === 'never' ? '' : EMAIL)
 
-  // The event and not a click, because `required` stops a click on an empty field
+  // An empty field gets the event and not a click, because `required` stops a click
   // before the form's own check runs.
-  await act(async () => fireEvent.submit(field.form!))
+  await act(async () => {
+    if (typed === 'never') fireEvent.submit(field.form!)
+    else fireEvent.click(form.getByRole('button', { name: 'Join' }))
+  })
   return { sent, form, field }
 }
 
