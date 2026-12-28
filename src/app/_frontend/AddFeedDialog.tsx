@@ -410,7 +410,7 @@ function AddFeedForm({
           <Button type="button" variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button type="button" data-testid="opml-import" disabled={!opmlText} onClick={startOpmlImport}>
+          <Button type="button" data-testid="opml-import" disabled={!opmlText || adding} onClick={startOpmlImport}>
             Import
           </Button>
         </div>

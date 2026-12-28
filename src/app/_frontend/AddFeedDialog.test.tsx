@@ -180,6 +180,20 @@ describe('adding a feed to a new folder', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('still adds the feed when Import is pressed while its folder is being made', async () => {
+    const { server, added } = setUp()
+    const finishCreate = holdCreate(server)
+    subscribe('https://wanted.example')
+    fireEvent.mouseDown(screen.getByTestId('tab-opml'), { button: 0 })
+    fireEvent.change(await screen.findByTestId('opml-file'), { target: { files: [new File(['<opml/>'], 'feeds.opml')] } })
+    await screen.findByText(/feeds\.opml/)
+    await act(() => new Promise<void>((done) => setTimeout(done, 20)))
+    fireEvent.click(screen.getByTestId('opml-import'))
+    await finishCreate()
+
+    expect(added).toEqual([{ url: 'https://wanted.example', folder: 'News' }])
+  })
+
   it('says so when the folder request is dropped, and can be tried again', async () => {
     const { server, added } = setUp()
     server.beforeCreate = () => Promise.reject(new TypeError('Failed to fetch'))
