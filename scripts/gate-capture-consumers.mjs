@@ -21,6 +21,7 @@
 //   - src/app/_frontend/demo.tsx  -> gate-demo.mjs (golden capture diff)
 //   - video/Walkthrough.tsx       -> video/Walkthrough.test.ts (body once) +
 //                                    a real Remotion bundle
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 
@@ -78,35 +79,53 @@ const SERVER_ONLY_MODULES = ['articleToMarkdown', 'turndown']
 // (RVBD #115 part 4). It is browser-bundled and it now imports
 // `captureDefaults.ts` directly, so the bundle-purity worry the hand copy was
 // built around is answered HERE, by assertion, instead of by a second copy.
-const BROWSER_BUNDLED = [
-  'src/app/_frontend/demo.tsx',
-  'src/app/_frontend/readerFixtureAdapter.ts',
-  'src/app/_frontend/reader.tsx',
-  'video/Walkthrough.tsx',
-]
-// Only these two BUILD a capture, so only these two must source the
-// pre-converted field. Asserting it of `demo.tsx` after the rewrite was the
-// failure this gate reported, and re-pointing is the fix rather than deleting
-// the assertion: the property it protects is unchanged, only its address moved.
-const CAPTURE_BUILDERS = ['src/app/_frontend/readerFixtureAdapter.ts', 'video/Walkthrough.tsx']
-for (const file of BROWSER_BUNDLED) {
-  const src = readFileSync(file, 'utf8')
-  const specifiers = [
+//
+// ⚠ EVERY FILE EACH ENTRY REACHES IS SCANNED, not the entry alone: an import one
+// level down puts the converter in the bundle just the same. The import graph is
+// `measure-module-graph.mjs`'s, the one `gate-module-boundary.mjs` reads. That
+// tool walks `src/` only, so the video is entered through the `src/` modules it
+// imports.
+const specifiersOf = (src) =>
+  [
     ...src.matchAll(/^\s*import\s[^'"]*from\s*['"]([^'"]+)['"]/gm),
     ...src.matchAll(/^\s*import\s*['"]([^'"]+)['"]/gm),
     ...src.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g),
     ...src.matchAll(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g),
   ].map((m) => m[1])
-  const offenders = specifiers.filter((s) => SERVER_ONLY_MODULES.some((mod) => s.includes(mod)))
+const reachedFrom = (entry) =>
+  execFileSync('node', ['scripts/measure-module-graph.mjs', '--from', entry], { encoding: 'utf8' })
+    .split('\n')
+    .map((l) => /^ {2}(src\/\S+)/.exec(l)?.[1])
+    .filter(Boolean)
+const BROWSER_BUNDLED = {
+  'src/app/_frontend/demo.tsx': reachedFrom('src/app/_frontend/demo.tsx'),
+  'src/app/_frontend/readerFixtureAdapter.ts': reachedFrom('src/app/_frontend/readerFixtureAdapter.ts'),
+  'src/app/_frontend/reader.tsx': reachedFrom('src/app/_frontend/reader.tsx'),
+  'video/Walkthrough.tsx': [
+    'video/Walkthrough.tsx',
+    ...specifiersOf(readFileSync('video/Walkthrough.tsx', 'utf8'))
+      .filter((s) => s.startsWith('../src/'))
+      .flatMap((s) => reachedFrom(`${s.slice(3)}.ts`)),
+  ],
+}
+// Only these two BUILD a capture, so only these two must source the
+// pre-converted field. Asserting it of `demo.tsx` after the rewrite was the
+// failure this gate reported, and re-pointing is the fix rather than deleting
+// the assertion: the property it protects is unchanged, only its address moved.
+const CAPTURE_BUILDERS = ['src/app/_frontend/readerFixtureAdapter.ts', 'video/Walkthrough.tsx']
+for (const [file, bundled] of Object.entries(BROWSER_BUNDLED)) {
+  const offenders = bundled.flatMap((path) =>
+    specifiersOf(readFileSync(path, 'utf8'))
+      .filter((s) => SERVER_ONLY_MODULES.some((mod) => s.includes(mod)))
+      .map((s) => `${s} in ${path}`),
+  )
   assert(
-    offenders.length === 0,
-    `${file} does not import the server-only converter${offenders.length ? ` (found: ${offenders.join(', ')})` : ''}`,
+    bundled.includes(file) && offenders.length === 0,
+    `${file} does not reach the server-only converter through any of its ${bundled.length} file(s)${offenders.length ? ` (found: ${offenders.join(', ')})` : ''}`,
   )
   if (CAPTURE_BUILDERS.includes(file)) {
-    assert(
-      /articleBodyMarkdown/.test(src),
-      `${file} sources its article body from the pre-converted fixture field`,
-    )
+    const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    assert(/articleBodyMarkdown/.test(code), `${file} sources its article body from the pre-converted fixture field`)
   }
 }
 
