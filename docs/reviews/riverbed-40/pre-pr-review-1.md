@@ -35,6 +35,8 @@
 - **A gate that signs in clears the sign-in counters first, for itself.** The precedent is the block in `scripts/gate-article.mjs:60-66`, also used by `gate-poll.mjs` and `gate-opml.mjs`. A gate does not clean up its counters for the next one.
 - **`GATE_ONLY` is checked against the whole suite, then narrowed.** The precedent is `gate-reader-suite.mjs`, which picks from all members first and applies `--fast` after, with its own message for an empty result.
 - **Fixture feeds come from `scripts/lib/feed-fixture.mjs` on a free port, under a path that carries the run's stamp.**
+- **A gate that must see a state before a job finishes serves that job's feed late,** with `{ body, delayMs }` in `feed-fixture.mjs`. The check itself keeps its limit.
+- **The shard count comes from `strategy.job-total`,** so the matrix list is the only place it is written.
 
 ## Confirmed Issues
 
@@ -219,3 +221,20 @@ Tests added: 19, of which 17 in `gate-suites.test.mjs` and 2 in `palette.test.ts
 ## Verdict
 
 **Not ready to merge until finding 1 is fixed.** It is a small change to two gate scripts. Findings 2 to 5 are LOW and do not block. They are each a few lines, so fixing them in the same pass is cheaper than a follow-up.
+
+## Remediation: 2026-12-28
+
+Scope: findings 1 to 5 and item A. The minor notes were left out on purpose.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `b786385` | red to green: `gate-c-limits` through the request suite, then `gate-a-methods`. `gate-b-flag closed` after the same: its magic-link send answered 429 before and 200 after, with no mail either way | 0 | proved by execution |
+| 2 (LOW) | `ca5da32` | `pickShard` over `REQUEST_GATES`: 12 of 15 with 3 runners and a divisor of 4, 15 of 15 when the two match. GitHub's contexts reference gives `strategy.job-total` as the number of jobs in the matrix, not zero-based | 0 | open until the next CI run shows 1/3, 2/3 and 3/3 |
+| 3 (LOW) | `cfd42c4` | red to green: `GATE_ONLY=typo node scripts/gate-demo-suite.mjs --list` exited 0, now 1 | 2, the header lines the brief asks for | proved by execution |
+| 4 (LOW) | `1dba4e7` | red to green: `scripts/lib/gate-suites.test.mjs`, the test for a gate in another shard | 0 | proved by execution |
+| 5 (LOW) | `9625b2f` | each text read against the code it describes | text corrections only | not needed |
+| A | `b8405ae` | red to green: a scratch copy of the gate that waits 2.1 s before the kick and 300 ms before the read, 2 of 2 red without the delay and 2 of 2 green with it. Unit test in `scripts/lib/feed-fixture.test.mjs` | 3, the reason for the delay | proved by execution |
+
+Item A, what was measured: with no delay, `pending` lasted 1439 to 1672 ms in 3 local runs, because the app spaces requests to one host by 2 seconds and the gate has just added a feed there. The check fails only when that spacing runs out before the kick. With the one-second delay it lasted 1078 to 2569 ms in 3 runs.
+
+After the last fix: `pnpm typecheck`, `pnpm lint` and `pnpm test` (126 files, 1728 tests) passed. Live on this lane, `gate-c-limits` then `gate-a-methods` passed, the request suite passed 15 of 15, and `gate-kick-refresh` passed three more times. `--list` exits 0 for all four suites: 75 reader, 16 demo, 15 request and 4 site members. The reader suite needs `BASE_URL`, `MAILPIT_URL` and `MONGODB_URL` named even for `--list`.
