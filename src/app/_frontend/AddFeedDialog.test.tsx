@@ -98,6 +98,7 @@ describe('adding a feed to a new folder', () => {
   const setUp = () => {
     const saved: { id: string; name: string }[] = []
     const added: { url: string; folder: string | null }[] = []
+    const imported: string[] = []
     /** Set to hold or drop a create. It runs before the folder is saved. */
     const server = { beforeCreate: (): Promise<void> => Promise.resolve() }
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -124,13 +125,13 @@ describe('adding a feed to a new folder', () => {
             onOpenChange={setOpen}
             folders={FOLDERS}
             onAddFeed={(url, _limit, folderId) => added.push({ url, folder: saved.find((f) => f.id === folderId)?.name ?? null })}
-            onImportOpml={() => {}}
+            onImportOpml={(text) => imported.push(text)}
           />
         </>
       )
     }
     render(<Owner />)
-    return { server, added }
+    return { server, added, imported }
   }
 
   const subscribe = (url: string) => {
@@ -180,8 +181,8 @@ describe('adding a feed to a new folder', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('still adds the feed when Import is pressed while its folder is being made', async () => {
-    const { server, added } = setUp()
+  it('adds the feed first when a file is chosen while its folder is being made, then can import the file', async () => {
+    const { server, added, imported } = setUp()
     const finishCreate = holdCreate(server)
     subscribe('https://wanted.example')
     fireEvent.mouseDown(screen.getByTestId('tab-opml'), { button: 0 })
@@ -189,9 +190,13 @@ describe('adding a feed to a new folder', () => {
     await screen.findByText(/feeds\.opml/)
     await act(() => new Promise<void>((done) => setTimeout(done, 20)))
     fireEvent.click(screen.getByTestId('opml-import'))
+    expect(imported).toEqual([])
     await finishCreate()
 
     expect(added).toEqual([{ url: 'https://wanted.example', folder: 'News' }])
+    fireEvent.click(screen.getByTestId('opml-import'))
+    expect(imported).toEqual(['<opml/>'])
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('says so when the folder request is dropped, and can be tried again', async () => {

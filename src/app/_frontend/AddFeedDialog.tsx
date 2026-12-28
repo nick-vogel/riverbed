@@ -141,6 +141,7 @@ function AddFeedForm({
   }, [open])
 
   const [tab, setTab] = useState<'url' | 'opml'>('url')
+  const shownTab = useRef(tab)
 
   // Shared by both tabs: how many posts each added feed seeds. One choice for
   // the whole dialog, because it means the same thing on either path and a
@@ -199,7 +200,7 @@ function AddFeedForm({
     // user cannot see. See `effectivePostLimit`.
     onAddFeed(url, effectivePostLimit(url, postLimit), folderId)
     setAdding(false)
-    close()
+    if (shownTab.current === 'url') close()
   }
 
   // Shared by the file picker and drag-and-drop. Accepts .opml/.xml; anything
@@ -255,7 +256,7 @@ function AddFeedForm({
   }
 
   return (
-    <Tabs value={tab} onValueChange={(v) => setTab(v as 'url' | 'opml')}>
+    <Tabs value={tab} onValueChange={(v) => setTab((shownTab.current = v as 'url' | 'opml'))}>
       <TabsList className="grid w-full grid-cols-2">
         <TabsTrigger value="url" data-testid="tab-url">
           By URL
