@@ -85,6 +85,12 @@ const fixture = vi.hoisted(() => {
       folderUnread: 0,
       feeds: [{ feedId: 'feed-2', subscriptionId: 'sub-2', feedTitle: 'Second Outlet', feedUrl: 'https://second.invalid/f', unreadCount: 0 }],
     },
+    {
+      folderId: 'folder-3',
+      folderName: 'Third',
+      folderUnread: 0,
+      feeds: [{ feedId: 'feed-3', subscriptionId: 'sub-3', feedTitle: 'Quiet Outlet', feedUrl: 'https://quiet.invalid/f', unreadCount: 0 }],
+    },
   ]
   const unread = { items, folders, totalUnread: 60, cursor: null, windowFloor: null }
   return {
@@ -152,6 +158,12 @@ vi.mock('./reader/ReaderSidebar', async () => {
           </button>
           <button type="button" onClick={() => onSelectScope({ feed: null, folder: 'folder-2' })}>
             Folder 2
+          </button>
+          <button type="button" onClick={() => onSelectScope({ feed: null, folder: 'folder-3' })}>
+            Empty folder
+          </button>
+          <button type="button" onClick={() => onSelectScope({ feed: 'feed-3', folder: null })}>
+            Slow feed
           </button>
         </>
       )
@@ -280,6 +292,12 @@ beforeEach(() => {
         }),
       )
     }
+    if (raw.startsWith('/app-reader/unread?feed=feed-3')) return new Promise(() => {})
+    if (raw.startsWith('/app-reader/unread?folder=folder-3')) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true, scoped: true, items: [], cursor: null, windowFloor: null }), { status: 200 }),
+      )
+    }
     const path = raw.split('?')[0]
     return Promise.resolve(new Response(JSON.stringify(answers[path] ?? { ok: true }), { status: 200 }))
   })
@@ -390,10 +408,11 @@ describe('leaving the list and coming back', () => {
 
   describe('when the river already holds rows of both feeds', () => {
     const click = async (name: string) => {
-      const before = list()
+      const before = document.querySelector('[data-testid="unread-list"]')
       fireEvent.click(screen.getByRole('button', { name }))
       await advance(100)
-      if (list() !== before) installScroller(list())
+      const after = document.querySelector<HTMLElement>('[data-testid="unread-list"]')
+      if (after && after !== before) installScroller(after)
     }
     const scrollDown = async () => {
       list().scrollTop = 15 * ROW
@@ -430,6 +449,24 @@ describe('leaving the list and coming back', () => {
       await click('Feed 2')
       await scrollDown()
       await click('All feeds')
+      await click('Feed 2')
+      expect(list().scrollTop).toBe(0)
+    })
+
+    it.each([
+      ['a folder with nothing unread', 'Empty folder'],
+      ['a feed that has not loaded yet', 'Slow feed'],
+    ])('starts at the top on returning by way of %s', async (_name, between) => {
+      await scrollDown()
+      await click(between)
+      expect(document.querySelector('[data-testid="unread-list"]')).toBeNull()
+      await click('All feeds')
+      expect(list().scrollTop).toBe(0)
+    })
+
+    it('starts at the top on picking a feed from the Outbox', async () => {
+      await scrollDown()
+      await click('Outbox')
       await click('Feed 2')
       expect(list().scrollTop).toBe(0)
     })

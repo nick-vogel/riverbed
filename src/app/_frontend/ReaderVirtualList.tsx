@@ -47,9 +47,8 @@ type ReaderVirtualListProps = Omit<React.ComponentProps<typeof ReaderItemList>, 
    * mounting a DIFFERENT scope so switching feeds never scrolls past unread
    * rows and silently auto-marks them read.
    *
-   * Good for one mount, which clears it. A scope change remounts this by `key`,
-   * and the outgoing list saves its offset only after the incoming one has read
-   * this, so an uncleared value would reopen that scope part-way down.
+   * The page clears it on every scope change, after the outgoing list has saved,
+   * so a scope left part-way down reopens at the top.
    */
   savedOffsetRef: React.RefObject<SavedListOffset>
   /** Trigger 1 of the retirement pass. Has to be stable. */
@@ -84,7 +83,6 @@ export function ReaderVirtualList({
   // first frame callback already find the virtualizer there.
   useIsomorphicLayoutEffect(() => {
     virtualizerRef.current = virtualizer
-    savedOffsetRef.current = { scope: scopeKey, offset: 0 }
     return () => {
       savedOffsetRef.current = { scope: scopeKey, offset: virtualizer.scrollOffset ?? 0 }
       virtualizerRef.current = null

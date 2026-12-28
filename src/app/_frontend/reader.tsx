@@ -4232,6 +4232,10 @@ function ReaderPage() {
   const virtualizerRef = useRef<ReaderVirtualizer | null>(null)
   const listScopeKey = selectedFeed ? `feed:${selectedFeed}` : selectedFolder ? `folder:${selectedFolder}` : 'all'
   const savedListOffsetRef = useRef<SavedListOffset>({ scope: listScopeKey, offset: 0 })
+  // Here and not in the list: a scope with no rows renders no list to clear it.
+  useEffect(() => {
+    savedListOffsetRef.current = { scope: listScopeKey, offset: 0 }
+  }, [listScopeKey])
   const onVisibleRangeChange = useCallback(() => retirementPassRef.current(), [])
 
   // #128 round two. The witness answers one question and only one: was the
