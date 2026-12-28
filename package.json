@@ -104,7 +104,7 @@
     "pg": "A REAL SILENT PEER, proven by a red build: removing this line fails with 'Rolldown failed to resolve import \"pg\"'. The cause, the repro and the upstream fix are docs/payload-v4-feedback.md item 23; do not restate them here.",
     "zod": "A direct dependency of payload@4.0.0-beta.15 (^4.6.0) that the production build still cannot resolve unless the app hoists it. Removing this line fails with 'Rolldown failed to resolve import \"zod\"'. See docs/payload-v4-feedback.md item 24.",
     "graphql": "A required, non-optional peerDependency of both payload and @payloadcms/tanstack-start, so the application is the party that must provide it. A build without it passes only because pnpm auto-installs peers, which loses the version pin rather than proving the dependency unnecessary.",
-    "tslib": "Part of a build workaround, not an import. The tslib alias in vite.config.ts points at node_modules/tslib, and pnpm puts it there only while it is a direct dependency. Without it the build still passes and the built server fails on its first request. Read the comment on that alias before you touch this line.",
+    "tslib": "Part of a build workaround, not an import. The tslib alias in vite.config.ts points at node_modules/tslib, and pnpm puts it there only while it is a direct dependency. Without it the build fails with 'Could not load node_modules/tslib/tslib.es6.mjs'. Read the comment on that alias before you touch this line.",
     "@remotion/cli": "Provides the 'remotion' binary that docs/plans reaches for as 'npx remotion render' and 'npx remotion bundle'. Nothing else in the tree provides it, and no build can prove it either way, which is why it needs a stated reason instead."
   },
   "engines": {

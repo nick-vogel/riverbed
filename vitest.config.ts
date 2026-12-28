@@ -8,10 +8,10 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 export default defineConfig({
   // ⚠ NOT INHERITED FROM `vite.config.ts`. When a `vitest.config.*` exists,
   // vitest loads it INSTEAD of the vite config rather than merging the two, so
-  // the project's `@/` → `src/` alias is absent here unless it is restated. The
-  // pure-unit test files never noticed, because every one of them imports by
-  // relative path; the render tests mount real components, and
-  // `ReaderShell.tsx` imports `@/components/ui/sidebar`, which failed to resolve.
+  // the project's `@/` → `src/` alias is absent here unless it is restated. Any
+  // test that reaches a runtime `@/` import fails without it: the render tests
+  // through `ReaderShell.tsx`, and `useNewItemsProbe.test.ts` through
+  // `@/lib/asVoidHandler`.
   //
   // ⚠ THE SAME MAPPING IS NOW DECLARED IN THREE PLACES: here, `vite.config.ts`
   // for the build, and `tsconfig.json`'s `paths` for the type checker. They must
