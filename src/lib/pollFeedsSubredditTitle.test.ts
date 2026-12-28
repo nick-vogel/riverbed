@@ -34,9 +34,7 @@ const SUBREDDIT_URL = 'https://www.reddit.com/r/rustjerk/top/.rss?t=day'
 let nextFetch: FetchResult = { status: 200, notModified: false, items: [] }
 
 vi.mock('./feedClaim', () => ({
-  CLAIM_WINDOW_SECONDS: 60,
   claimFeedForFetch: vi.fn(async () => true),
-  releaseFeedClaim: vi.fn(async () => {}),
 }))
 
 vi.mock('./feedFetcher', () => ({

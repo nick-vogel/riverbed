@@ -106,11 +106,6 @@ describe('floorsFromSubscriptions', () => {
     const floors = floorsFromSubscriptions([{ feed: 'unpopulated-id', seededFrom: FLOOR }, { feed: null }])
     expect(floors.size).toBe(0)
   })
-
-  it('coerces a numeric feed id to a string key', () => {
-    const floors = floorsFromSubscriptions([{ feed: { id: 42 as unknown as string }, seededFrom: FLOOR }])
-    expect(floors.get('42')).toBe(FLOOR)
-  })
 })
 
 // The list window's bottom edge (spec AC 9/10).

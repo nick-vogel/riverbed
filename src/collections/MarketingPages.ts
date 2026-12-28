@@ -1,7 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
 import { isAdmin } from '../access/roles'
-import { canReadMarketingPage } from '../access/marketingPages'
+import { publishedOrAdmin } from '../access/publishedOrAdmin'
 
 // Public marketing/showcase pages (v1.5). Purpose-built block set derived
 // from Riverbed's own product — deliberately small, not the template's
@@ -29,7 +29,7 @@ export const MarketingPages: CollectionConfig = {
   access: {
     create: isAdmin,
     delete: isAdmin,
-    read: canReadMarketingPage,
+    read: publishedOrAdmin,
     update: isAdmin,
   },
   admin: {

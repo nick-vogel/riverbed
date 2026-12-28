@@ -1,7 +1,7 @@
 import { Readability } from '@mozilla/readability'
 import { createRequire } from 'node:module'
 
-import { fetchArticleHtml } from './feedFetcher'
+import { fetchPageHtml } from './feedFetcher'
 
 // jsdom is CJS and pulls in whatwg-url, which breaks the Vite server-route
 // module runner's CJS interop (__cjs_module_runner_transform TypeError) —
@@ -52,7 +52,7 @@ export const extractArticle = async (url: string): Promise<ExtractResult> => {
   // `interactive`: this is reached from POST /app-items/:id/open, which carries
   // no bound of its own, so a background budget here would be the whole wait a
   // reader sees on opening a Reddit self-text post.
-  const fetched = await fetchArticleHtml(url, 'interactive')
+  const fetched = await fetchPageHtml(url, 'interactive')
   if ('error' in fetched) return { status: 'failed' }
   return extractFromHtml(fetched.html, fetched.finalUrl)
 }

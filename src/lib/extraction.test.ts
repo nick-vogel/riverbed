@@ -1,15 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { extractArticle, extractFromHtml } from './extraction'
-import { fetchArticleHtml } from './feedFetcher'
+import { fetchPageHtml } from './feedFetcher'
 
-// Only `fetchArticleHtml` is replaced; every other export delegates to the real
+// Only `fetchPageHtml` is replaced; every other export delegates to the real
 // module, so nothing else in this file changes behaviour. The stub is what lets
 // the scope assertion below read the argument `extractArticle` passes, which is
 // the one thing neither `tsc` nor the return value can tell us.
 vi.mock('./feedFetcher', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./feedFetcher')>()
-  return { ...actual, fetchArticleHtml: vi.fn() }
+  return { ...actual, fetchPageHtml: vi.fn() }
 })
 
 const wrap = (body: string) =>
@@ -64,8 +64,8 @@ describe('extractFromHtml — heading preservation (AC 9)', () => {
 describe('extractArticle — fetch scope (AC 10)', () => {
   const REDDIT_POST = 'https://www.reddit.com/r/selfhosted/comments/abc123/a_self_text_post/'
 
-  it("asks fetchArticleHtml for the 'interactive' budget, never the background one", async () => {
-    vi.mocked(fetchArticleHtml).mockResolvedValue({
+  it("asks fetchPageHtml for the 'interactive' budget, never the background one", async () => {
+    vi.mocked(fetchPageHtml).mockResolvedValue({
       html: wrap(`<h1>A self-text post</h1>${para(1)}${para(2)}${para(3)}`),
       finalUrl: REDDIT_POST,
     })
@@ -73,8 +73,8 @@ describe('extractArticle — fetch scope (AC 10)', () => {
     const res = await extractArticle(REDDIT_POST)
     expect(res.status).toBe('ok')
 
-    expect(fetchArticleHtml).toHaveBeenCalledTimes(1)
-    const [url, scope] = vi.mocked(fetchArticleHtml).mock.calls[0]
+    expect(fetchPageHtml).toHaveBeenCalledTimes(1)
+    const [url, scope] = vi.mocked(fetchPageHtml).mock.calls[0]
     expect(url).toBe(REDDIT_POST)
     expect(scope).toBe('interactive')
   })

@@ -2,6 +2,8 @@ import { createServerFn } from '@tanstack/react-start'
 
 import { assertNever } from '@/lib/assertNever'
 
+import { pageMeta, resolveOgImage } from './pageMeta'
+
 // Rendered, not raw — richText (lexical) fields are converted to HTML
 // server-side here (convertLexicalToHTMLAsync, the first-party converter
 // already shipped with @payloadcms/richtext-lexical, no new dependency —
@@ -46,43 +48,24 @@ type RenderedMarketingPage = {
   slug: string
   metaTitle?: string | null
   metaDescription?: string | null
-  // Fully-qualified URL (protocol + host, not just a path) — the page's own
-  // `ogImage` if set, else the site-wide default (AC 8's fallback, so every
-  // shared page unfurls with a picture, per S7). Never null: `/og-default.png`
-  // is always the floor. A relative path here is a real bug, not a style
-  // choice — Twitter/LinkedIn card validators and unfurlers require an
-  // absolute og:image/twitter:image URL and silently render no image
-  // otherwise (a review caught this: the previous version emitted a bare
-  // path, which passed its own gate's substring check while being broken
-  // against a real deployed host).
+  // From `resolveOgImage`, so always fully-qualified and never null.
   ogImageUrl: string
   blocks: RenderedBlock[]
 }
-
-const DEFAULT_OG_IMAGE = '/og-default.png'
 
 // Shared by every marketing route's head() (AC 8: unique title + meta
 // description + OG/Twitter tags per page, homepage's own image or the
 // site-wide default). Pure function, not a server function — no need to
 // round-trip this through the RPC boundary.
-export const marketingPageMeta = (page: RenderedMarketingPage) => {
-  const title = page.metaTitle || page.title
-  const description = page.metaDescription || undefined
-  return [
-    { title },
-    ...(description ? [{ name: 'description', content: description }] : []),
-    { property: 'og:title', content: title },
-    ...(description ? [{ property: 'og:description', content: description }] : []),
-    { property: 'og:image', content: page.ogImageUrl },
-    { property: 'og:type', content: 'website' },
-    { name: 'twitter:card', content: 'summary_large_image' },
-    { name: 'twitter:title', content: title },
-    ...(description ? [{ name: 'twitter:description', content: description }] : []),
-    { name: 'twitter:image', content: page.ogImageUrl },
-  ]
-}
+export const marketingPageMeta = (page: RenderedMarketingPage) =>
+  pageMeta({
+    title: page.metaTitle || page.title,
+    description: page.metaDescription || undefined,
+    image: page.ogImageUrl,
+    type: 'website',
+  })
 
-// Public, unauthenticated read — the same `canReadMarketingPage` access rule
+// Public, unauthenticated read — the same `publishedOrAdmin` access rule
 // (published-or-admin) applies via overrideAccess: false, but this loader
 // always runs with no user context, so in practice it only ever sees
 // published pages. Per-request, no caching, so a publish is live on the
@@ -192,10 +175,7 @@ export const getMarketingPageBySlugFn = createServerFn({ method: 'GET' })
       }),
     )
 
-    const ogImage = typeof page.ogImage === 'object' && page.ogImage ? page.ogImage : null
     const { getServerSideURL } = await import('../utilities/getURL')
-    const origin = getServerSideURL()
-    const ogPath = ogImage?.url || DEFAULT_OG_IMAGE
 
     return {
       id: String(page.id),
@@ -203,7 +183,7 @@ export const getMarketingPageBySlugFn = createServerFn({ method: 'GET' })
       slug: page.slug,
       metaTitle: page.metaTitle,
       metaDescription: page.metaDescription,
-      ogImageUrl: ogPath.startsWith('http') ? ogPath : `${origin}${ogPath}`,
+      ogImageUrl: resolveOgImage(page.ogImage, getServerSideURL()),
       blocks,
     }
   })
