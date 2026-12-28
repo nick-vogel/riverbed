@@ -3,7 +3,9 @@
 //   (a) the retired `dismiss` action is rejected at the HTTP surface (400);
 //   (b) the mark endpoint's returned `state` carries neither `pinned` nor
 //       `dismissedAt` — read = done, one field;
-//   (c) a bulk mark-all lands its items in GET /app-reader/recently-read.
+//   (c) an item marked read is in GET /app-reader/recently-read, and marking it
+//       unread again takes it out;
+//   (d) a bulk mark-all lands its items in GET /app-reader/recently-read.
 import { chromium } from 'playwright'
 import { MongoClient } from 'mongodb'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
@@ -120,7 +122,15 @@ assert(readRes.status() === 200 && readJson.ok && Boolean(readJson.state?.readAt
 const stateKeys = Object.keys(readJson.state ?? {})
 assert(!stateKeys.includes('pinned') && !stateKeys.includes('dismissedAt'), `returned state carries no pinned/dismissedAt (keys: ${stateKeys.join(',')})`)
 
-// (c) Step 6 AC 7 invariant: a BULK mark-all lands its items in Recently Read
+// (c) an unread item keeps its state row with a null readAt, so the query must filter it.
+const recentlyReadIds = async () =>
+  (await ctx.request.get(`${BASE}/app-reader/recently-read`).then((r) => r.json())).items.map((i) => i.id)
+assert((await recentlyReadIds()).includes(itemShape), 'an item marked read is in Recently Read')
+const unreadRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'unread' } })
+assert(unreadRes.status() === 200, `mark unread succeeds (${unreadRes.status()})`)
+assert(!(await recentlyReadIds()).includes(itemShape), 'an item marked unread again is not in Recently Read')
+
+// (d) Step 6 AC 7 invariant: a BULK mark-all lands its items in Recently Read
 // the same way a single Mark read does — it reuses the one item-states write
 // path, so "read = done" applies to the whole batch too.
 const bulkItem = (
