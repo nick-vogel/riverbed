@@ -29,7 +29,7 @@ export const mkCyclePayload = (feeds: Doc[]) => {
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     find: async ({ collection }: { collection: string }) => {
       if (collection === 'subscriptions') return { docs: docs.map((d) => ({ feed: d.id })) }
-      if (collection === 'feeds') return { docs }
+      if (collection === 'feeds') return { docs: docs.map((d) => ({ ...d })) }
       return { docs: [] }
     },
     update: async (args: { collection: string; id: unknown; data: Doc }) => {
