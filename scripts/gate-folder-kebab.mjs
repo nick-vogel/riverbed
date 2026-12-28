@@ -59,12 +59,9 @@ assert((await page.locator(`[data-testid="folder-row"][data-folder-id="${folderI
 
 // ---------- the Unsorted pseudo-folder has NO kebab ----------
 const ungrouped = page.locator('[data-testid="folder-group"]', { has: page.locator('[data-folder-id=""]') })
-if (await ungrouped.count()) {
-  await ungrouped.first().hover()
-  assert((await ungrouped.first().locator('[data-testid="folder-row-menu-trigger"]').count()) === 0, 'the Unsorted pseudo-folder has NO rename/delete kebab')
-} else {
-  console.log('ok: (no Unsorted row present to check — skipped)')
-}
+assert((await ungrouped.count()) === 1, 'the Unsorted pseudo-folder renders in the sidebar')
+await ungrouped.hover()
+assert((await ungrouped.locator('[data-testid="folder-row-menu-trigger"]').count()) === 0, 'the Unsorted pseudo-folder has NO rename/delete kebab')
 
 // A second (empty) folder "Zebra" so folder ordering is observable. It lives in
 // the sidebar via the empty-folder merge path — exactly the path that was NOT
