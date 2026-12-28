@@ -149,11 +149,17 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     await reload()
   }
 
+  const leaving = useRef(new Set<string>())
   const unsubscribe = async (id: string) => {
+    if (leaving.current.has(id)) return
+    leaving.current.add(id)
     clearMessages()
     const ok = await unsubscribeFeed(id).catch(() => false)
     if (ok) await reload()
-    else setError('Unsubscribe did not complete. Try again.')
+    else {
+      leaving.current.delete(id)
+      setError('Unsubscribe did not complete. Try again.')
+    }
   }
 
   const q = query.trim().toLowerCase()

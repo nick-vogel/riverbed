@@ -325,6 +325,29 @@ describe('two actions that overlap', () => {
     await answer(0, refused())
     expect(alerts()).toEqual(['Move did not save. Try again.'])
   })
+
+  const unsubscribeFirst = () => fireEvent.click(screen.getAllByRole('button', { name: 'Unsubscribe' })[0]!)
+
+  it('sends one unsubscribe for two presses, and does not call it failed', async () => {
+    const { held, answer, drop } = await openTwoFeeds()
+    unsubscribeFirst()
+    unsubscribeFirst()
+    drop('sub-1')
+    await answer(0, saved())
+    await answer(1, refused())
+    expect(alerts()).toEqual([])
+    expect(held).toHaveLength(1)
+    expect(screen.queryByText('One')).toBeNull()
+  })
+
+  it('sends the unsubscribe again when the first one failed', async () => {
+    const { held, answer } = await openTwoFeeds()
+    unsubscribeFirst()
+    await answer(0, refused())
+    expect(alerts()).toEqual(['Unsubscribe did not complete. Try again.'])
+    unsubscribeFirst()
+    expect(held).toHaveLength(2)
+  })
 })
 
 // The stub cuts a list the way Payload does: 10 when no limit is named, all of them
