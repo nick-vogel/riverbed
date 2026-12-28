@@ -24,6 +24,8 @@
 // promise that `/reader` did not move, and it is the phase-close instrument.
 // This one owns `/demo`.
 //
+// Flags: `--list` prints the members. Env: GATE_ONLY=<part of a name> runs the
+// members that match.
 // Env: BASE_URL, MAILPIT_URL and MONGODB_URL, all three or none of them. Each
 // member re-proves the lane for itself; this suite proves only its own.
 import { demoMembers, runMembers } from './lib/gate-suites.mjs'
@@ -83,10 +85,6 @@ const MEMBER_FLOOR = 16
 const members = demoMembers()
 
 console.log(`gate:demo — ${members.length} member(s) (floor ${MEMBER_FLOOR})`)
-for (const m of members) console.log(`  ${m}`)
-console.log('')
-
-if (process.argv.includes('--list')) process.exit(0)
 
 if (members.length < MEMBER_FLOOR) {
   console.error(`gate:demo: FAIL — ${members.length} members resolved, below the floor of ${MEMBER_FLOOR}. The selection rule is broken, not the product.`)
