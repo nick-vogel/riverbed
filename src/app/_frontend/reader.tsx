@@ -5756,7 +5756,7 @@ function ReaderPage() {
               if (!next) setAddFeedPrefill(null)
             }}
             folders={allFolders}
-            defaultFolderId={selectedFolder && selectedFolder !== UNGROUPED_FOLDER ? selectedFolder : null}
+            defaultFolderId={view === 'unread' && selectedFolder && selectedFolder !== UNGROUPED_FOLDER ? selectedFolder : null}
             initialUrl={addFeedPrefill}
             onAddFeed={asVoidHandler(runAddFeed)}
             onImportOpml={asVoidHandler(runOpmlImport)}
