@@ -377,6 +377,14 @@ await failCase('abort', 'abort')
     // nothing and must say so rather than reporting green.
     assert(false, 'AC 3 (auto): the River auto-mark did not fire, so this case asserted NOTHING')
   } else {
+    // The optimistic half has to happen first, or the rollback below is a
+    // rollback of nothing. Same guard as `failCase`.
+    const dimmed = await dimOf(autoId)
+    assert(dimmed === 0.6, `AC 3 (auto): the row is dimmed while the request is open (content opacity ${dimmed}, expected 0.6)`)
+    const during = await riverCount()
+    assert(during === beforeAuto - markRequests, `AC 3 (auto): the count dropped by one per open mark (${beforeAuto} -> ${during}, ${markRequests} open)`)
+    assert((await rowFor(autoId).locator('[data-testid="undo"]').count()) === 1, 'AC 3 (auto): the row carries its Undo badge while the request is open')
+
     release('500')
     await sleep(1200)
 

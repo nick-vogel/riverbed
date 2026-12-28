@@ -998,6 +998,7 @@ try {
   // of the failure, inside the trap.
   await openReader()
   const itemM = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  assert(Boolean(itemM), 'Case H: a target row is present')
   if (itemM) {
     // Confirm from the item's own sheet, and fail it.
     await rowFor(itemM).locator('[data-testid="open-item"]').click()
