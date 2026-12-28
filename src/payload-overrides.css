@@ -45,10 +45,6 @@
   --font-family-mono: 'Geist Mono', ui-monospace, monospace;
 }
 
-div.table {
-  display: block;
-}
-
 /*
  * Backport newer @payloadcms/next nav-link styling onto the older
  * @payloadcms/ui DefaultNav that ships in payloadcms-next-4.0.0-beta.0.tgz.

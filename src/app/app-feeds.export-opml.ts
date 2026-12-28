@@ -22,7 +22,6 @@ export const Route = createFileRoute('/app-feeds/export-opml')({
         const { payload, user, req } = auth
 
         const { buildExportQuery, buildOpml, exportFilename, toExportRows } = await import('../lib/opmlExport')
-        const { decodeEntities } = await import('../lib/textDecode')
 
         // `req` is threaded so access control runs as this user, and the query
         // shape (owner `where`, `depth`, `pagination: false`) lives in
@@ -31,7 +30,7 @@ export const Route = createFileRoute('/app-feeds/export-opml')({
         const subs = await payload.find({ ...buildExportQuery(user.id), req })
 
         const now = new Date()
-        const xml = buildOpml(toExportRows(subs.docs, decodeEntities), now)
+        const xml = buildOpml(toExportRows(subs.docs), now)
 
         return new Response(xml, {
           headers: {

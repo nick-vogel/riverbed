@@ -12,12 +12,8 @@
 
 const REDDIT_APEX = 'reddit.com'
 
-// The named non-fetch outcome both interactive refresh paths report for a
-// Reddit-hosted feed (AC 11). It is NOT a failure and NOT a silent success: the
-// feed is on a once-daily contract, and the user is entitled to be told that
-// rather than watching Refresh appear to do nothing. Phase 3's AC 16a renders
-// it. Exported as a constant so the endpoint, the panel and the tests cannot
-// drift onto three spellings of the same string.
+// The outcome the per-feed refresh route reports for a Reddit-hosted feed (AC 11):
+// not fetched, and not a failure, because the feed is on a once-daily contract.
 export const REDDIT_NON_FETCH_OUTCOME = 'reddit-scheduled'
 
 // True when `hostname` is `reddit.com` itself or any subdomain of it. Expects

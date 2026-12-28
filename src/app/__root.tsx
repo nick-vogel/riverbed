@@ -57,7 +57,7 @@ export const Route = createRootRoute({
 // `postcss-wrap-layer.js`), and Payload's UI styles live in earlier layers
 // such as `payload-default`. With cascade layers, the layer declared LAST
 // wins, so `tailwind` must be ordered after Payload's layers for the
-// frontend's typography/utilities (e.g. the `prose` hero heading) to apply.
+// frontend's utilities to apply.
 // Previously this happened only by accident — `globals.css` was injected by
 // client JS after hydration, so it loaded last (causing a FOUC). Now that the
 // stylesheet is render-blocking, we pin the layer order explicitly so the

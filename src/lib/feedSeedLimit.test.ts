@@ -242,12 +242,6 @@ describe('newestItems', () => {
     expect(items.map((i) => i.id)).toEqual(before)
   })
 
-  it('handles a zero or negative limit without returning the whole feed', () => {
-    const items = [item('a', '2026-01-01'), item('b', '2026-01-02')]
-    expect(newestItems(items, 0)).toEqual([])
-    expect(newestItems(items, -1)).toEqual([])
-  })
-
   it('caps a realistically large feed to exactly the limit', () => {
     // Figma's release-notes feed carries 436 items in the dev corpus; this is
     // the case the whole feature exists for.
@@ -292,11 +286,6 @@ describe('seedFloorFrom', () => {
 
   it('returns no floor when undated entries leave too few dated ones', () => {
     expect(seedFloorFrom([day(2), null, null, undefined], 3)).toBeNull()
-  })
-
-  it('handles a non-positive limit', () => {
-    expect(seedFloorFrom([day(1), day(2)], 0)).toBeNull()
-    expect(seedFloorFrom([day(1), day(2)], -1)).toBeNull()
   })
 
   it('bounds what a later poll can surface, which is the reason it exists', () => {

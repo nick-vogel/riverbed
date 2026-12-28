@@ -371,12 +371,8 @@ describe('the loopback fetch escape hatch', () => {
     // refused by the `isIP() === 0` fall-through, NOT by the expander: `isIP`
     // rejects them first, so `expandIpv6` never sees them.
     //
-    // Mutation proved the distinction matters. Flipping the expander's own
-    // `if (!g) return true` to `return false` leaves this test green, because
-    // nothing here reaches that line — so the assertion cannot be read as
-    // covering it. That branch is DEFENSIVE AND UNTESTED: `isIP` and the expander
-    // would have to disagree about what is valid v6 for it to run at all, which is
-    // exactly why it is written to refuse.
+    // An address with a zone suffix, such as `fe80::1%eth0`, is what reaches the
+    // expander's own refusal, and nothing here has one.
     setEnv(undefined, 'test')
     expect(isForbiddenIp('fe80::1::2')).toBe(true) // two compressions, not valid
     expect(isForbiddenIp('12345::1')).toBe(true) // group too long

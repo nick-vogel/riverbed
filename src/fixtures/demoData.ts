@@ -3,10 +3,10 @@
 // (its own webpack bundler), so it must stay portable.
 //
 // Real-publication sample content (The Verge / Ars Technica) with evergreen,
-// representative headlines — illustrative demo data, not real articles. One
-// river-mode feed (several items, to demo scroll-past auto-mark) and one
-// triage-mode feed (a couple items, to demo keep/dismiss). Every item carries a
-// stored articleBody so the article view never needs a live fetch. `river-1` is
+// representative headlines — illustrative demo data, not real articles. Two
+// feeds: one with several items, to demo scroll-past auto-mark, and one with a
+// couple. The reading mode is global, so it is not stored here. Every item carries
+// a stored articleBody so the article view never needs a live fetch. `river-1` is
 // the NAMED fixture item the golden-oracle capture diff (gate-demo) is built
 // against — its fields are referenced literally in that gate's hand-authored
 // expected output, so don't change them without updating the golden fixture too.
@@ -19,7 +19,6 @@ export type DemoFolder = {
 export type DemoFeed = {
   id: string
   title: string
-  mode: 'river' | 'triage'
 }
 
 export type DemoItem = {
@@ -42,8 +41,8 @@ export type DemoItem = {
 }
 
 export const DEMO_FEEDS: DemoFeed[] = [
-  { id: 'feed-river', title: 'The Verge', mode: 'river' },
-  { id: 'feed-triage', title: 'Ars Technica', mode: 'triage' },
+  { id: 'feed-river', title: 'The Verge' },
+  { id: 'feed-triage', title: 'Ars Technica' },
 ]
 
 export const DEMO_FOLDERS: DemoFolder[] = [

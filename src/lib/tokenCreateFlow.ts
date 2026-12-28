@@ -9,7 +9,7 @@ import type { CreateTokenResult } from './tokenCreate'
 // staleness guard was testing the wrong condition, and neither it nor the
 // `loadSettings` placement could be pinned by a test. Reverting either left the
 // whole suite green. `tokenCreate.ts` had already shown the shape of the
-// answer, so the flow follows it: pass the effects in, return what happened.
+// answer, so the flow follows it: pass the effects in, so a test can watch them.
 
 type TokenCreateFlowDeps = {
   create: (label: string) => Promise<CreateTokenResult>
@@ -32,15 +32,6 @@ type TokenCreateFlowDeps = {
   onError: (message: string) => void
 }
 
-type TokenCreateFlowOutcome = {
-  /** True when the token was shown to the user. */
-  revealed: boolean
-  /** True when the list behind the dialog was refreshed successfully. */
-  refreshed: boolean
-  /** True when the result arrived after the user had moved on. */
-  stale: boolean
-}
-
 /**
  * @param startGeneration `deps.generation()` captured BEFORE the call.
  */
@@ -48,7 +39,7 @@ export const runCreateTokenFlow = async (
   deps: TokenCreateFlowDeps,
   label: string,
   startGeneration: number,
-): Promise<TokenCreateFlowOutcome> => {
+): Promise<void> => {
   const result = await deps.create(label)
   const stale = deps.generation() !== startGeneration
 
@@ -56,7 +47,7 @@ export const runCreateTokenFlow = async (
     // A failure the user has walked away from is not worth reporting: the
     // message would render in a dialog they reopened for something else.
     if (!stale) deps.onError(result.error)
-    return { revealed: false, refreshed: false, stale }
+    return
   }
 
   // Reveal BEFORE refreshing the list: the secret is the thing the user is
@@ -74,10 +65,5 @@ export const runCreateTokenFlow = async (
   // blip on the list fetch rendered "Could not create that token" underneath
   // the token it had just created, and the natural response to that is to close
   // and create a duplicate.
-  const refreshed = await deps
-    .loadSettings()
-    .then(() => true)
-    .catch(() => false)
-
-  return { revealed: !stale, refreshed, stale }
+  await deps.loadSettings().catch(() => {})
 }

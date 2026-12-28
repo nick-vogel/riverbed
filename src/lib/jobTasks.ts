@@ -2,14 +2,14 @@ import type { Payload, TaskHandlerArgs, TypedJobs } from 'payload'
 
 import type { User } from '../payload-types'
 
+import { relId } from './relId'
+
 // Both ends of the jobs queue: `triggerJobNow`, which is how a request enqueues
 // a task and starts it, and the task HANDLERS that run on the other side.
 //
 // The handlers are here rather than in `payload.config.ts` so they can be
-// TESTED, and that reason is not cosmetic. Inline
-// in the config these handlers were unreachable from vitest — importing
-// `payload.config.ts` pulls in the entire Payload config (and fails on the
-// `@/*` alias, which tsconfig declares and vitest does not).
+// TESTED, because importing `payload.config.ts` pulls in the entire Payload
+// config.
 //
 // These handlers used to build a heartbeat and thread it into every long task,
 // because Payload's queue had no lease and a job whose process died wedged
@@ -283,7 +283,7 @@ export const addFeedHandler = async ({ input, job, req }: TaskArgs<'addFeed'>) =
   // must read `failed`, never `queued` forever: the client's poll bounds out on
   // `queued` and leaves the user with a toast that says nothing useful.
   try {
-    const userId = typeof doc.user === 'object' && doc.user ? doc.user.id : doc.user
+    const userId = relId(doc.user)
     const user = (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true })) as User
     const localReq = await createPayloadRequest({ payload, user })
 

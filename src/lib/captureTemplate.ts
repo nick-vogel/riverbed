@@ -63,7 +63,7 @@ export type CaptureVars = {
 // definition.
 //
 // This lives here, and never in articleToMarkdown.ts, because this module is
-// imported by the client bundle (demo.tsx) and the Remotion bundle
+// imported by the client bundle (readerFixtureAdapter.ts) and the Remotion bundle
 // (video/Walkthrough.tsx) — putting it there would pull turndown into both,
 // and the consumer gate only scans direct import specifiers.
 export const collapseLineBreaks = (value: string): string => {
@@ -105,8 +105,8 @@ const BODY_TOKENS = new Set<keyof CaptureVars>([
 // otherwise each hand-roll this branch, which is how the two would drift.
 //
 // `none` covers a URL-less item as well as an unattempted one. The open route
-// returns failed without persisting anything for a URL-less item
-// (app-items.$id.open.ts:30-32), so extractionStatus stays 'none' forever;
+// (app-items.$id.open.ts) returns failed without persisting anything for a
+// URL-less item, so extractionStatus stays 'none' forever;
 // reporting `failed` here would tell a template author an attempt was made
 // when none ever was, and no later poll will change it.
 export const deriveExtractionState = (input: {
@@ -135,8 +135,8 @@ export const renderBody = (template: string, vars: CaptureVars): { text: string;
     // depends on the stored snapshot and the live render being interchangeable
     // for a bridge client — a sanitizer at each call site is two chances to
     // drift. It also has to be `renderBody` rather than the renderCapture*
-    // wrappers, because three callers (demo.tsx, Walkthrough.tsx, and
-    // bodyTemplateWouldFallBack below) reach this function directly.
+    // wrappers, because three callers (readerFixtureAdapter.ts,
+    // Walkthrough.tsx, and bodyTemplateWouldFallBack below) reach this function directly.
     return FEED_CONTROLLED_TOKENS.has(key) ? collapseLineBreaks(vars[key]) : vars[key]
   })
   return { text, ok }
@@ -215,28 +215,20 @@ export const bodyTemplateWouldFallBack = (body: string | null | undefined): bool
     extraction: 'none',
   }).ok
 
-// The save path's entry point: renders body + filename together and reports
-// each half's fallback separately. `usedFallback` stays the OR of the two,
-// because it drives the save-time "your template is broken" warning and that
-// warning is about the template as a whole.
+// The save path's entry point: renders body + filename together. Each half
+// falls back on its own, and `usedFallback` is the OR of the two, because it
+// drives the save-time "your template is broken" warning and that warning is
+// about the template as a whole.
 export const renderCapture = (
   template: { body: string; filenamePattern: string } | null,
   vars: CaptureVars,
   savedAt: Date,
-): {
-  markdown: string
-  filename: string
-  usedFallback: boolean
-  bodyUsedFallback: boolean
-  filenameUsedFallback: boolean
-} => {
+): { markdown: string; filename: string; usedFallback: boolean } => {
   const body = renderCaptureBody(template?.body, vars)
   const filename = renderCaptureFilename(template?.filenamePattern, savedAt)
   return {
     markdown: body.markdown,
     filename: filename.filename,
     usedFallback: body.usedFallback || filename.usedFallback,
-    bodyUsedFallback: body.usedFallback,
-    filenameUsedFallback: filename.usedFallback,
   }
 }

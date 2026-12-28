@@ -24,9 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const claimResults: boolean[] = []
 vi.mock('./feedClaim', () => ({
-  CLAIM_WINDOW_SECONDS: 60,
   claimFeedForFetch: vi.fn(async () => claimResults.shift() ?? true),
-  releaseFeedClaim: vi.fn(async () => {}),
 }))
 
 vi.mock('./feedFetcher', () => ({

@@ -78,7 +78,5 @@ export const jitterBucketCount = (intervalMinutes: number): number =>
  * Always one of 0, 15, 30 or 45, and always added to the interval by the caller,
  * never subtracted. Pure in its two arguments.
  */
-export const pollJitterMinutes = (seed: string, intervalMinutes: number): number => {
-  const buckets = jitterBucketCount(intervalMinutes)
-  return buckets <= 1 ? 0 : hashBucket(seed, buckets) * POLL_JITTER_STEP_MINUTES
-}
+export const pollJitterMinutes = (seed: string, intervalMinutes: number): number =>
+  hashBucket(seed, jitterBucketCount(intervalMinutes)) * POLL_JITTER_STEP_MINUTES

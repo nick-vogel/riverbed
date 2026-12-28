@@ -14,9 +14,9 @@
 //      SATISFIED its own fail-closed guard with another checkout's MONGODB_URL.
 //   4. `gate-demo-suite.mjs` had the identical defect, one file away.
 //   5. Gates that are themselves PARENTS spawn migration scripts from cwd, so
-//      anchoring the suites' children was not enough: `gate-folders.mjs`,
-//      `gate-read-model.mjs` and `gate-capture-migration.mjs` are run directly,
-//      never through a suite, and their children ran against another checkout.
+//      anchoring the suites' children was not enough: `gate-folders.mjs` and
+//      `gate-read-model.mjs` are run directly, never through a suite, and their
+//      children ran against another checkout.
 //
 // Every one of those was fixed by anchoring the specific path someone had found.
 // That is losing: the fix arrives one instance at a time, and instance six is a

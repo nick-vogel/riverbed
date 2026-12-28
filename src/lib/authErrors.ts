@@ -10,14 +10,11 @@
 // https://, so Better Auth rejected the browser's origin with a 403, and this
 // function reported it as closed registration. That sent debugging toward the
 // registration flag and the user store for an hour, while the actual cause was
-// one missing character in an env var. Only the response's own message may
-// claim that state now; everything else surfaces what the server actually
-// said, because a wrong explanation costs more than no explanation.
-const SIGNUP_DISABLED_RE = /sign.?up.*disabled|not allowed/i
-
+// one missing character in an env var. This function never claims that state
+// now: it shows what the server said, because a wrong explanation costs more
+// than no explanation. The server does not report closed registration on these
+// routes. The login page shows it from /auth-meta.
 export const friendlyError = (status: number, message?: string): string => {
   if (status === 429) return message || 'Too many attempts. Wait a few minutes and try again.'
-  if (SIGNUP_DISABLED_RE.test(message || ''))
-    return 'Registration is closed right now. If you already have an account, use the email you registered with.'
   return message || 'Something went wrong. Try again.'
 }
