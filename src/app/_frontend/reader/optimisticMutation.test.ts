@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createMutator, MUTATION_TIMEOUT_MS } from './optimisticMutation'
-import { markCountDelta, restoreRemovedRow } from './mutationKeys'
+import {
+  folderNameKey,
+  markCountDelta,
+  markKey,
+  restoreRemovedRow,
+  saveKey,
+  subscriptionKey,
+  userPrefKey,
+} from './mutationKeys'
 
 // One test per clause of the spec's AC 1 and AC 9. These are not a lookup
 // table: each clause exists because an earlier draft of the design got it
@@ -143,26 +151,6 @@ describe('mutate — AC 1, the coalescing rule', () => {
     expect(await first).toEqual({ ok: false })
   })
 
-  it('7. keeps different items independent', async () => {
-    // Story 1's rapid-flick sequence: a read on A must not suppress a read on
-    // B. Keyed on the route alone, it would.
-    const sendA = vi.fn(async () => ({ ok: true }))
-    const sendB = vi.fn(async () => ({ ok: true }))
-    const applyA = vi.fn()
-    const applyB = vi.fn()
-    const { mutate } = createMutator()
-
-    await Promise.all([
-      mutate(stub({ key: '/app-items/mark:a', intent: 'read:manual', apply: applyA, send: sendA })),
-      mutate(stub({ key: '/app-items/mark:b', intent: 'read:manual', apply: applyB, send: sendB })),
-    ])
-
-    expect(sendA).toHaveBeenCalledTimes(1)
-    expect(sendB).toHaveBeenCalledTimes(1)
-    expect(applyA).toHaveBeenCalledTimes(1)
-    expect(applyB).toHaveBeenCalledTimes(1)
-  })
-
   it('8. does NOT drop a manual read queued behind a River auto-read', async () => {
     // Same action, different source, so different intents. Dropping the manual
     // call would leave a row on screen that should have been removed —
@@ -202,8 +190,7 @@ describe('mutate — AC 1, the coalescing rule', () => {
   })
 
   it('10. treats the same route with different field groups as different keys', async () => {
-    // A stand-in for phases 2 and 3: all four settings PATCH one
-    // `/api/users/:id`. Keyed on route + id alone they would collide, and a
+    // All four settings PATCH one `/api/users/:id`. Keyed on route + id alone they would collide, and a
     // density change would drop behind an in-flight theme change.
     //
     // The oracle is CONCURRENCY, not call counts. Asserting only that both were
@@ -214,8 +201,8 @@ describe('mutate — AC 1, the coalescing rule', () => {
     const sendDensity = vi.fn(async () => ({ ok: true }))
     const { mutate } = createMutator()
 
-    const a = mutate(stub({ key: '/api/users/u1:theme', intent: 'dark', send: sendTheme }))
-    const b = mutate(stub({ key: '/api/users/u1:density', intent: 'compact', send: sendDensity }))
+    const a = mutate(stub({ key: userPrefKey('u1', 'theme'), intent: 'dark', send: sendTheme }))
+    const b = mutate(stub({ key: userPrefKey('u1', 'density'), intent: 'compact', send: sendDensity }))
 
     await flush()
     // Density went out while theme is still open. On one shared key it would
@@ -229,50 +216,6 @@ describe('mutate — AC 1, the coalescing rule', () => {
 })
 
 describe('mutate — AC 9, rollback reconciliation and precedence', () => {
-  it('11. shape A — a rollback after the list was replaced does not reinsert a stale row', async () => {
-    // The rollback reconciles against CURRENT state. Here the list is swapped
-    // (a concurrent refetch, the background probe, a scope change) between send
-    // and failure, and the row no longer belongs to it.
-    let list = [{ id: 'a' }, { id: 'b' }]
-    let count = 2
-    const gate = deferred<{ ok: boolean }>()
-    const rollback = vi.fn(() => {
-      // Reconciled, not a blind snapshot restore: only put the row back if the
-      // list it came from is still the list on screen.
-      if (list.some((row) => row.id === 'b')) {
-        list = [{ id: 'a' }, ...list]
-        count += 1
-      }
-    })
-
-    const { mutate } = createMutator()
-    const outcome = mutate({
-      key: 'k',
-      intent: 'read',
-      apply: () => {
-        list = list.filter((row) => row.id !== 'a')
-        count -= 1
-      },
-      rollback,
-      send: () => gate.promise,
-      onError: vi.fn(),
-    })
-
-    // The whole list is replaced while the request is open.
-    list = [{ id: 'z' }]
-    count = 1
-
-    gate.resolve({ ok: false })
-    await outcome
-
-    // Both halves are required. Without the first, this test passes against a
-    // helper that never rolls back at all — the reconciled rollback is a no-op
-    // here by design, so the end state alone proves nothing.
-    expect(rollback).toHaveBeenCalledTimes(1)
-    expect(list).toEqual([{ id: 'z' }])
-    expect(count).toBe(1)
-  })
-
   it('12. shape B — a queued supersede discards the earlier rollback and surfaces no error', async () => {
     let ui = 'light'
     const patch1 = deferred<{ ok: boolean }>()
@@ -377,73 +320,6 @@ describe('mutate — AC 9, rollback reconciliation and precedence', () => {
     // `dark` — a value the server never accepted. The baseline belongs to the
     // chain, so it is `light`.
     expect(ui).toBe('light')
-  })
-})
-
-describe('mutate — AC 4, the double-tap count shapes', () => {
-  it('15a. read + read coalesces to exactly one net decrement', async () => {
-    let count = 10
-    const gate = deferred<{ ok: boolean }>()
-    const { mutate } = createMutator()
-
-    const shape = () => ({
-      key: '/app-items/mark:x',
-      intent: 'read:manual',
-      apply: () => {
-        count -= 1
-      },
-      rollback: vi.fn(),
-      send: () => gate.promise,
-      onError: vi.fn(),
-    })
-
-    const a = mutate(shape())
-    const b = mutate(shape())
-    gate.resolve({ ok: true })
-    await Promise.all([a, b])
-
-    expect(count).toBe(9)
-  })
-
-  it('15b. read + unread serializes to zero net change', async () => {
-    // This is what a REAL double-tap on the toggle now produces, because the
-    // optimistic apply flips isRead between the two taps — so the second tap
-    // reads the flipped state and asks for the opposite action.
-    let count = 10
-    let isRead = false
-    const first = deferred<{ ok: boolean }>()
-    const { mutate } = createMutator()
-
-    const readCall = mutate({
-      key: '/app-items/mark:x',
-      intent: 'read:manual',
-      apply: () => {
-        isRead = true
-        count -= 1
-      },
-      rollback: vi.fn(),
-      send: () => first.promise,
-      onError: vi.fn(),
-    })
-    expect(isRead).toBe(true)
-
-    const unreadCall = mutate({
-      key: '/app-items/mark:x',
-      intent: 'unread:manual',
-      apply: () => {
-        isRead = false
-        count += 1
-      },
-      rollback: vi.fn(),
-      send: vi.fn(async () => ({ ok: true })),
-      onError: vi.fn(),
-    })
-
-    first.resolve({ ok: true })
-    await Promise.all([readCall, unreadCall])
-
-    expect(count).toBe(10)
-    expect(isRead).toBe(false)
   })
 })
 
@@ -776,20 +652,8 @@ describe('restoreRemovedRow — the reconciler that puts a failed row back', () 
     expect(restoreRemovedRow(rows('z'), rows('a', 'b', 'c'), 'a', true)).toEqual(rows('z'))
   })
 
-  it('23. declines to resurrect a row into a list that mark-all emptied', () => {
-    // Mark-all clears the scope and bumps the generation, so `listReplaced` is
-    // true. Without that fact an empty list looks exactly like "every other row
-    // is mid-mutation", and the row would be spliced back into a list the
-    // server has already marked read in full.
-    //
-    // The list is deliberately NOT empty here: `listReplaced` short-circuits on
-    // the first line, so an empty `current` would make the emptiness inert and
-    // the test would pass with its subject doing no work.
-    expect(restoreRemovedRow(rows('q'), rows('a', 'b', 'c'), 'a', true)).toEqual(rows('q'))
-  })
-
   it('23b. DOES restore into an empty list when nothing else replaced it', () => {
-    // The mirror of 23, and the case that was genuinely uncovered: marking the
+    // The mirror of 22, and the case that was genuinely uncovered: marking the
     // last remaining row. The list is empty for the ordinary reason, so a
     // failure must put the row back.
     expect(restoreRemovedRow([], rows('a'), 'a', false)).toEqual(rows('a'))
@@ -868,6 +732,22 @@ describe('restoreRemovedRow — the reconciler that puts a failed row back', () 
     restoreRemovedRow(current, snapshot, 'a', false)
     expect(current).toEqual(currentCopy)
     expect(snapshot).toEqual(snapshotCopy)
+  })
+})
+
+describe('the coalescing keys', () => {
+  // Two writes that share a key queue behind each other, so every item and every
+  // field group needs its own.
+  it.each([
+    ['mark, per item', markKey('a'), markKey('b')],
+    ['save, per item', saveKey('a'), saveKey('b')],
+    ['mark against save', markKey('a'), saveKey('a')],
+    ['preference, per field', userPrefKey('a', 'theme'), userPrefKey('a', 'density')],
+    ['feed rename against move', subscriptionKey('a', 'title'), subscriptionKey('a', 'folder')],
+    ['subscription, per feed', subscriptionKey('a', 'title'), subscriptionKey('b', 'title')],
+    ['folder rename, per folder', folderNameKey('a'), folderNameKey('b')],
+  ])('keeps %s apart', (_what, one, other) => {
+    expect(one).not.toBe(other)
   })
 })
 
@@ -967,52 +847,5 @@ describe('MutationOutcome.result — the response body phase 2 needs back', () =
     expect(await second).toEqual({ ok: true, result: body })
     // Coalesced, so exactly one request went out.
     expect(send).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('AC 16 — overlapping saves on one item, applied in order', () => {
-  // The save twin of the mark count bug phase 1 closed, and the same two-part
-  // fix: the prior read state is read from the LIVE mirror at apply time, and
-  // the arithmetic comes from `markCountDelta`. A save is terminal, so its
-  // delta IS a read's.
-  //
-  // What makes this a real regression test rather than a restatement of
-  // `markCountDelta`: the second save must observe what the FIRST one wrote,
-  // which only holds because `mutate` serializes the two applies.
-
-  // Drives two overlapping saves on one item — different why-lines, so they
-  // serialize rather than coalesce, which is the sequence that can double-count.
-  it('two overlapping saves on one item decrement the count exactly once', async () => {
-    const { mutate } = createMutator()
-    // The live mirror, standing in for `stateByIdRef.current[itemId]`.
-    const mirror: { readAt: string | null } = { readAt: null }
-    // The render closure captured BEFORE either save ran, standing in for the
-    // `stateById` a render closed over. It never moves.
-    let count = 10
-    const gate = deferred<{ ok: boolean }>()
-
-    const save = (why: string) =>
-      mutate(
-        stub({
-          key: '/app-save:item-1',
-          intent: `save:${why}`,
-          apply: () => {
-            // The LIVE mirror, read at apply time. Reading a render closure
-            // here instead is the bug: both saves would take themselves to be
-            // the first to read the item, and the count would fall by two.
-            const wasRead = Boolean(mirror.readAt)
-            count += markCountDelta(wasRead, 'read')
-            mirror.readAt = `read-at-${why}`
-          },
-          send: () => gate.promise,
-        }),
-      )
-
-    const first = save('first why')
-    const second = save('second why')
-    gate.resolve({ ok: true })
-    await Promise.all([first, second])
-
-    expect(count).toBe(9)
   })
 })

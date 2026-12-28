@@ -527,10 +527,9 @@ try {
 
   // --- AC 16, structural. The unit test CANNOT reach this. ---
   //
-  // `optimisticMutation.test.ts` proves the arithmetic of a simulated stale read;
-  // it injects `readPriorState` and never touches `reader.tsx`, so reverting the
-  // real call site to `stateById[itemId]` leaves all 44 unit tests green. The
-  // repo's own doctrine says as much (`reader/mutationKeys.ts`, on
+  // `optimisticMutation.test.ts` covers `markCountDelta` and never touches
+  // `reader.tsx`, so reverting the real call site to `stateById[itemId]` leaves
+  // every unit test green. The repo's own doctrine says as much (`reader/mutationKeys.ts`, on
   // `markCountDelta`: "A test that drives
   // a fake counter through the helper does NOT prove the closure is gone"). This
   // is the assertion that does.
