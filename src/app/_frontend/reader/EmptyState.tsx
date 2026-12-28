@@ -24,7 +24,7 @@ interface EmptySoftLink {
   label: string
 }
 interface EmptyStateProps {
-  variant?: EmptyStateVariant
+  variant: EmptyStateVariant
   title?: string
   body?: string
   /** primary CTA button; all-caught-up intentionally has none */
@@ -74,15 +74,16 @@ const PRESETS: Record<EmptyStateVariant, { glyph: Glyph; tone: EmptyTone; title:
   'no-unread': {
     glyph: 'read',
     tone: 'muted',
-    title: 'Nothing unread here',
-    body: 'Every story in this feed has been read. Switch to All to see them again.',
-    link: { label: 'Show all stories' },
+    title: 'Nothing read yet',
+    body: 'Stories you read land here, so you can find your way back to one. Go read something first.',
+    link: { label: 'Back to unread' },
   },
   'no-saved': {
     glyph: 'star',
     tone: 'ember',
-    title: 'Nothing saved',
-    body: "Star a story while reading and it'll be waiting for you here.",
+    title: 'Your outbox is empty',
+    body: 'Saved stories wait here until they sync to your vault. Nothing is waiting right now.',
+    link: { label: 'Back to unread' },
   },
   // RVBD #140. A read that FAILED, which is a different claim from `offline`
   // below and must not borrow it. A status code does not prove the browser lost
@@ -106,7 +107,7 @@ const PRESETS: Record<EmptyStateVariant, { glyph: Glyph; tone: EmptyTone; title:
 }
 
 export function EmptyState(props: EmptyStateProps) {
-  const preset = PRESETS[props.variant ?? 'all-caught-up']
+  const preset = PRESETS[props.variant]
   const {
     title = preset.title,
     body = preset.body,
@@ -124,7 +125,7 @@ export function EmptyState(props: EmptyStateProps) {
     <div
       role="status"
       data-testid="empty-state"
-      data-variant={props.variant ?? 'all-caught-up'}
+      data-variant={props.variant}
       className={`flex h-full w-full flex-col items-center justify-center bg-background text-center font-sans text-foreground ${
         compact ? 'px-6 py-8' : 'px-8 py-12'
       }`}

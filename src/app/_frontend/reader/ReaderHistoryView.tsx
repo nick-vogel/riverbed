@@ -52,13 +52,7 @@ export function ReaderHistoryView({ history, selectedId, onOpen, onMarkUnread, o
       {history.length === 0 ? (
         // Empty Recently Read (AC 22): muted, with a soft link back to the
         // unread reading view (there is nothing to fix, just somewhere to go).
-        <EmptyState
-          variant="no-unread"
-          title="Nothing read yet"
-          body="Stories you read land here, so you can find your way back to one. Go read something first."
-          link={{ label: 'Back to unread' }}
-          onLink={onBackToUnread}
-        />
+        <EmptyState variant="no-unread" onLink={onBackToUnread} />
       ) : (
         <div className="p-5">
           {history.map((h) => (
