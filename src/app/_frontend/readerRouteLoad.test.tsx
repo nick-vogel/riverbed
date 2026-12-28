@@ -5,9 +5,11 @@
 // reader with the router's error screen ("Cannot destructure property
 // 'themeOverride' ... as it is undefined"), found on staging on 2026-12-28.
 //
-// The router here is the real one, holding the real route's options. Only the
-// component and the server function are stand-ins.
+// The router here is the real one, holding the real route's options and the app's
+// own search parser (`src/router.tsx`). Only the component and the server function
+// are stand-ins.
 
+import { payloadParseSearch, payloadStringifySearch } from '@payloadcms/tanstack-start/shared'
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,17 +33,21 @@ const mountReader = async (url: string) => {
       return <p>reader {themeOverride}</p>
     },
   })
+  const elsewhere = createRoute({ getParentRoute: () => root, path: '/elsewhere', component: () => <p>elsewhere</p> })
   const router = createRouter({
-    routeTree: root.addChildren([reader]),
+    routeTree: root.addChildren([reader, elsewhere]),
     history: createMemoryHistory({ initialEntries: [url] }),
+    parseSearch: payloadParseSearch,
+    stringifySearch: payloadStringifySearch,
   })
   render(<RouterProvider router={router as never} />)
   await screen.findByText('reader dark')
-  const switchTo = (search: Record<string, string>) =>
+  const navigate = (options: object) =>
     act(async () => {
-      await router.navigate({ to: '/reader', search, replace: true } as never)
+      await router.navigate(options as never)
     })
-  return { router, switchTo }
+  const switchTo = (search: Record<string, string>) => navigate({ to: '/reader', search, replace: true })
+  return { router, switchTo, navigate }
 }
 
 beforeEach(() => {
@@ -79,12 +85,30 @@ describe('the reader route', () => {
     expect(seedFn).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the seed it has when the reader is opened again at the same URL', async () => {
+    const { navigate } = await mountReader('/reader?feed=feed-a')
+    await navigate({ to: '/reader', search: { feed: 'feed-a' } })
+    expect(seedFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes a new seed when the reader is left and reopened on another feed', async () => {
+    const { navigate } = await mountReader('/reader?feed=feed-a')
+    await navigate({ to: '/elsewhere' })
+    expect(screen.queryByText('elsewhere')).not.toBeNull()
+
+    seedFn.mockResolvedValue({ themeOverride: 'light' })
+    await navigate({ to: '/reader', search: { feed: 'feed-b' } })
+
+    expect(seedFn).toHaveBeenLastCalledWith({ data: { feed: 'feed-b', folder: null } })
+    expect(screen.queryByText('reader light')).not.toBeNull()
+  })
+
   it.each([
     ['/reader', { feed: null, folder: null }],
     ['/reader?feed=feed-a', { feed: 'feed-a', folder: null }],
     ['/reader?folder=folder-a', { feed: null, folder: 'folder-a' }],
-    // The router parses a bare number as a number, which is no feed id.
-    ['/reader?feed=12', { feed: null, folder: null }],
+    // The app's parser keeps a bare number a string. The router's default does not.
+    ['/reader?feed=12', { feed: '12', folder: null }],
   ])('seeds %s with its own scope', async (url, scope) => {
     await mountReader(url)
     expect(seedFn).toHaveBeenCalledWith({ data: scope })

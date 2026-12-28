@@ -218,18 +218,24 @@ describe('concurrent callers reserve disjoint slots before sleeping', () => {
 
 // Callers that overlap, on one clock that moves only when a test runs it on. The
 // slots live in the module and outlast a test, so each start is far past the last.
-const timeline = (start: number) => {
+const timeline = (start: number, redirect?: { from: string; to: string; afterMs: number }) => {
   let clock = start
   const sleepers: Array<{ at: number; wake: () => void }> = []
   const wire: Array<{ path: string; at: number }> = []
   const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+  const sleep = (ms: number) => new Promise<void>((wake) => sleepers.push({ at: clock + ms, wake }))
   const deps = (overrides: object = {}) =>
     ({
       now: () => clock,
-      sleep: (ms: number) => new Promise<void>((wake) => sleepers.push({ at: clock + ms, wake })),
+      sleep,
       lookup: async () => ({ address: '93.184.216.34' }),
       fetchImpl: async (url: string) => {
-        wire.push({ path: new URL(url).pathname, at: clock - start })
+        const path = new URL(url).pathname
+        wire.push({ path, at: clock - start })
+        if (path === redirect?.from) {
+          await sleep(redirect.afterMs)
+          return new Response(null, { status: 302, headers: { location: redirect.to } })
+        }
         return new Response(RSS, { status: 200, headers: { 'content-type': 'text/html' } })
       },
       ...overrides,
@@ -284,6 +290,24 @@ describe('a user action while the poll cycle holds a future Reddit slot', () => 
 
     expect(t.sentAt('/poll-2')).toBe(60_000)
     expect(t.sentAt('/opened')).toBe(62_000)
+  })
+})
+
+describe('a redirect that lands while another caller is queued', () => {
+  it('does not pull the queue forward', async () => {
+    const t = timeline(50_000_000, { from: '/chain', to: 'https://old.reddit.com/chain-end', afterMs: 10_000 })
+    const poll = (path: string) => fetchFeed({ url: `https://www.reddit.com${path}`, scope: 'background' }, t.deps())
+    const calls: Promise<unknown>[] = [poll('/chain')]
+    await t.runTo(1_000)
+    calls.push(poll('/second'))
+    await t.runTo(20_000)
+    calls.push(poll('/third'))
+    await t.runTo(200_000)
+    await Promise.all(calls)
+
+    expect(t.sentAt('/chain-end')).toBe(10_000)
+    expect(t.sentAt('/second')).toBe(60_000)
+    expect(t.sentAt('/third')).toBe(120_000)
   })
 })
 
