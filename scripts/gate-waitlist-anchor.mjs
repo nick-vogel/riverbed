@@ -48,8 +48,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const DESKTOP = { width: 1280, height: 900 }
 const PHONE = { width: 375, height: 812 }
 
-// How long a landing may take. It settles in about 1.2 seconds on a warm server;
-// the rest is room for a cold one to compile `/`.
+// How long a landing may take. Room for a slow connection.
 const LANDING_MS = 15_000
 
 let failures = 0
@@ -65,8 +64,8 @@ const assert = (cond, m, detail = '') => {
  * Where the visitor ended up, measured rather than inferred.
  *
  * `inViewport` asks for the WHOLE `#waitlist` box inside the window, not "the
- * element exists", not "the hash is set" and not any overlap: a landing that
- * scrolled 215px past the heading still overlapped.
+ * element exists", not "the hash is set" and not any overlap: a landing scrolled
+ * past the heading still overlaps.
  *
  * It waits for the landing to settle first, because the box moves after the first
  * paint. The browser scrolls to the fragment, hydration shortens the page above it,

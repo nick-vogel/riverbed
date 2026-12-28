@@ -288,9 +288,9 @@ const sheetContent = sheetPanel.locator('[data-testid="article-content"]')
 // message-overstates-predicate shape in the one assertion whose whole job is to
 // notice a fixture element going missing. Seven readings, seven named, seven asserted.
 // "Elements the AC 10 assertions read" rather than "offenders", because only the
-// iframe, the object and the `svg` overflow without their own rule: the video is capped by the unscoped
-// preflight, the URL wraps under `wrap-anywhere`, and the table and the `pre` are
-// contained on purpose and belong to D and E.
+// iframe, the object and the `svg` overflow without their own rule: the video is
+// capped by the unscoped preflight, the URL wraps under `wrap-anywhere`, and the
+// table and the `pre` are contained on purpose and belong to D and E.
 //
 // TWO iframes, not one: assertion G reads a 16/9 embed and a square one, and it can
 // only tell the hardcoded ratio from a per-element one while both are present.

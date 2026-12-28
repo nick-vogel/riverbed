@@ -273,9 +273,8 @@ describe('buildExportQuery — the two load-bearing query properties (AC 5)', ()
   // The `where` is READ AGAINST DOCUMENTS, never compared to a literal.
   // The global rule `tests-can-go-red`: a query is asserted by which documents it
   // admits, because a clause that is PRESENT BUT WRONG passes a shape
-  // comparison. The evaluator models only the operators this query uses and
-  // throws on any other, so a widened clause cannot read as "admits
-  // everything".
+  // comparison. The shared evaluator throws on any operator it does not model,
+  // so a widened clause cannot read as "admits everything".
   const rows = [
     { id: 'sub-1', user: 'user-1' },
     { id: 'sub-2', user: 'user-2' },
