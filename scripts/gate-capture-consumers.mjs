@@ -22,7 +22,7 @@
 //   - video/Walkthrough.tsx       -> video/Walkthrough.test.ts (body once) +
 //                                    a real Remotion bundle
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 
 // Run in THIS checkout, whatever directory the caller is standing in. Must come
@@ -83,11 +83,11 @@ const SERVER_ONLY_MODULES = ['articleToMarkdown', 'turndown']
 // ⚠ EVERY FILE EACH ENTRY REACHES IS SCANNED, not the entry alone: an import one
 // level down puts the converter in the bundle just the same. The import graph is
 // `measure-module-graph.mjs`'s, the one `gate-module-boundary.mjs` reads. That
-// tool walks `src/` only, so the video is entered through the `src/` modules it
-// imports.
+// tool walks `src/` only, so the video is entered through its own files and the
+// `src/` modules they import.
 const specifiersOf = (src) =>
   [
-    ...src.matchAll(/^\s*import\s[^'"]*from\s*['"]([^'"]+)['"]/gm),
+    ...src.matchAll(/^\s*(?:import|export)\s[^'"]*from\s*['"]([^'"]+)['"]/gm),
     ...src.matchAll(/^\s*import\s*['"]([^'"]+)['"]/gm),
     ...src.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g),
     ...src.matchAll(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g),
@@ -97,15 +97,24 @@ const reachedFrom = (entry) =>
     .split('\n')
     .map((l) => /^ {2}(src\/\S+)/.exec(l)?.[1])
     .filter(Boolean)
+const resolveTs = (base) => ['.ts', '.tsx'].map((ext) => base + ext).find((path) => existsSync(path)) ?? base
+const videoFiles = ['video/Walkthrough.tsx']
+for (const file of videoFiles) {
+  for (const s of specifiersOf(readFileSync(file, 'utf8')).filter((s) => s.startsWith('./'))) {
+    const path = resolveTs(`video/${s.slice(2)}`)
+    if (!videoFiles.includes(path)) videoFiles.push(path)
+  }
+}
 const BROWSER_BUNDLED = {
   'src/app/_frontend/demo.tsx': reachedFrom('src/app/_frontend/demo.tsx'),
   'src/app/_frontend/readerFixtureAdapter.ts': reachedFrom('src/app/_frontend/readerFixtureAdapter.ts'),
   'src/app/_frontend/reader.tsx': reachedFrom('src/app/_frontend/reader.tsx'),
   'video/Walkthrough.tsx': [
-    'video/Walkthrough.tsx',
-    ...specifiersOf(readFileSync('video/Walkthrough.tsx', 'utf8'))
+    ...videoFiles,
+    ...videoFiles
+      .flatMap((file) => specifiersOf(readFileSync(file, 'utf8')))
       .filter((s) => s.startsWith('../src/'))
-      .flatMap((s) => reachedFrom(`${s.slice(3)}.ts`)),
+      .flatMap((s) => reachedFrom(resolveTs(s.slice(3)))),
   ],
 }
 // Only these two BUILD a capture, so only these two must source the
