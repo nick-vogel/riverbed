@@ -25,8 +25,9 @@ import { fetchAndPersistFeed } from './pollFeeds'
 // WHAT THIS CANNOT OBSERVE. The payload double MODELS Mongo's merge, and
 // a model is not the thing: this repository has no test database, so "the key
 // was omitted" comes out the way this file says Mongo behaves.
-// `node scripts/gate-reddit-subreddit-add.mjs` is the covering step: it adds a
-// real subreddit through the real server and reads the stored title back.
+// `gate-reddit-subreddit-add.mjs` checks the placeholder and never polls, so no
+// gate covers the correction. By hand: add a subreddit, run a cycle that answers
+// 200, and see `feeds.title` change to the feed's own title.
 
 const REAL_TITLE = 'RustJerk'
 const PLACEHOLDER = 'r/rustjerk'
