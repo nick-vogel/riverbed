@@ -130,3 +130,11 @@ PR #46 is already open, so read this as "before merge".
 ## Verdict
 
 **Ready to merge, with one LOW follow-up.** All three MEDIUM findings and all nine LOW findings of review 1 are closed. Finding 1 above does not block.
+
+## Remediation: 2026-12-28
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (LOW) | `ee71a2d` a file chosen while a feed was being added could not be imported | red to green: the "review 2 finding 1" repro, and `AddFeedDialog.test.tsx`, "adds the feed first when a file is chosen while its folder is being made, then can import the file" | 0 | proved by execution |
+
+`gate-feeds-add` passes with this fix. The other checks of this round are in the closure table of `pre-pr-review-3.md`.

@@ -274,3 +274,34 @@ Checked on a scratch copy: a test of this order goes from red to green, and the 
 ## Verdict
 
 **Not ready to merge: 6 proven breaks, 2 MEDIUM and 4 LOW.** Findings 1 and 2 block the merge. Findings 3 to 6 are follow-ups, and each fix is a few lines in a file this branch already changes.
+
+## Remediation: 2026-12-28
+
+All 6 findings are fixed, one commit each. LOW fixes were approved for this branch. The one finding of `pre-pr-review-2.md` was fixed in the same round and has its own table there.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `4e83515` an email submitted before the page was ready was thrown away | red to green: `MarketingBlocks.test.tsx`, "cannot be submitted until hydration, when the browser would reload the page and lose the email". Live: `early-press` | 0 | proved by execution |
+| 2 (MEDIUM) | `a4335f0` pressing Remove twice reported a removed passkey as not removed | red to green: `AccountPanel.test.tsx`, "sends one removal for two presses, and reports it as removed". The refused and dropped cases now also remove on a second try. Live: `passkey-twice` | 0 | proved by execution |
+| 3 (LOW) | `59a3225` "Try again in a minute" could be wrong after a minute | red to green: `ManageFeedsPanel.test.tsx`, "says a refresh came too soon". Live: `refresh-window` | 1, replaced | proved by execution |
+| 4 (LOW) | `6bc2a17` an older move that failed late said a saved move did not save | red to green: `ManageFeedsPanel.test.tsx`, "says nothing about an older move of the same feed". Live: `late-move` | 3, in the test file: what its stub cannot prove | proved by execution |
+| 5 (LOW) | `cd0c75a` pressing Unsubscribe twice said it did not complete when it did | red to green: `ManageFeedsPanel.test.tsx`, "sends one unsubscribe for two presses". Live: `unsubscribe-twice` | 0 | proved by execution |
+| 6 (LOW) | `48a6a84` a rename that saved closed the next rename and dropped its text | red to green: `ManageFeedsPanel.test.tsx`, "leaves the next rename open, with its text". Live: `rename-next` | 0 | proved by execution |
+
+No agent verified these fixes. None is above MEDIUM, and each proof was run.
+
+Checked at `ee71a2d`:
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm build` and the unit suite in two shards (133 files, 1819 tests) pass. The repro suite passes, 7 of 7.
+- All six cases of `repro/live-breaks.mjs` exit 0. A scratch script also ran the early press in Chromium and WebKit, once with Enter and once with a click: the email stayed, nothing was sent, and the first press after the page was ready sent it once.
+- These gates pass, one at a time: `waitlist`, `waitlist-anchor`, `manage-feeds`, `reddit-refresh-notice`, `d-passkey`, `account-prefs`, `feeds-add` and `subs`. The static gates `optimistic-sources`, `emdash-oracle` and `module-boundary` pass.
+- `gate-analytics` is the only gate that presses the waitlist button, and its press waits for an enabled button. Both waitlist assertions pass. The gate itself fails on one other assertion, `arriving at /demo: exactly one demo_start (got 2)`. `docs/reviews/riverbed-34/pre-pr-review-3.md` recorded the same result on that branch's base version, and `demo.tsx` imports no file this round changed. It needed the blog posts seeded into this lane's database first.
+
+No gate was edited.
+
+## Approach decisions
+
+- **A second press while the first is open (findings 2 and 5):** ignored, by a set of ids in a ref, one guard for each row. A passkey's guard is released on every outcome. A subscription's guard is released only on failure, because its row stays on screen until the reload ends.
+- **Overlapping moves (finding 4):** only the latest move of a feed reports a failure, by a counter in a ref. Precedent: `latestRead` in `src/app/_frontend/ManageFeedsPanel.tsx`.
+- **A server-rendered form with no server fallback (finding 1):** its submit button is disabled until hydration.
+- **The refresh notice (finding 3):** the text changed and the limiter did not. The scheduled poll shares `claimOnce`.
