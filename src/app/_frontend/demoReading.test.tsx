@@ -13,10 +13,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { renderDom } from '../../test/renderDom'
 import { DemoBody } from './demo'
+import type { MarkAction } from './reader/adapter'
 
 /** Set per test: the next this-many saves are refused by the adapter. */
 const control = vi.hoisted(() => ({
   refuseSaves: 0,
+  refuseMarks: false,
   folderEditing: false,
   /** When set, a save that is not refused waits for this first. */
   held: null as Promise<void> | null,
@@ -31,6 +33,8 @@ vi.mock('./readerFixtureAdapter', async (importOriginal) => {
       return {
         ...adapter,
         capabilities: { ...adapter.capabilities, folderEditing: control.folderEditing },
+        mark: (itemId: string, action: MarkAction) =>
+          control.refuseMarks ? Promise.reject(new Error('refused by the test')) : adapter.mark(itemId, action),
         save: (itemId: string, why: string) => {
           if (control.refuseSaves === 0) return Promise.resolve(control.held).then(() => adapter.save(itemId, why))
           control.refuseSaves -= 1
@@ -57,6 +61,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   control.refuseSaves = 0
+  control.refuseMarks = false
   control.folderEditing = false
   control.held = null
   vi.spyOn(console, 'error').mockImplementation(() => {}) // the mutation core logs a refused save
@@ -346,6 +351,70 @@ describe('shortcuts, with an article open', () => {
     const { article } = await openNote()
     press('m')
     expect(within(article).getAllByRole('button', { name: 'Mark read' }).length).toBeGreaterThan(0)
+  })
+
+  describe('opened from Recently read', () => {
+    const THIRD = 'Why every gadget wants to be a subscription'
+    const openRecentlyRead = async () => {
+      await renderDemo()
+      for (const title of [STORY, SECOND, THIRD]) {
+        press('j')
+        press('m')
+        await waitFor(() => expect(screen.queryByRole('heading', { name: title })).toBeNull())
+        await act(() => new Promise<void>((done) => setTimeout(done, 5))) // `readAt` orders the list, to the millisecond
+      }
+      fireEvent.click(screen.getByTestId('nav-recently-read'))
+      await waitFor(() => expect(listed()).toEqual([THIRD, SECOND, STORY]))
+    }
+    const listed = () => screen.queryAllByTestId('history-item').map((row) => row.querySelector('p')!.textContent)
+    const openRow = async (title: string) => {
+      fireEvent.click(within(screen.getByTestId('history-list')).getByText(title))
+      return screen.findByRole('dialog', { name: title })
+    }
+
+    it('m moves on to the next story, and the arrow keys still page', async () => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      press('m')
+      expect(await screen.findByRole('dialog', { name: STORY })).toBeTruthy()
+      await waitFor(() => expect(listed()).toEqual([THIRD, STORY]))
+
+      press('ArrowLeft')
+      expect(await screen.findByRole('dialog', { name: THIRD })).toBeTruthy()
+    })
+
+    it('m goes back a story at the end of the list, and closes the article when none is left', async () => {
+      await openRecentlyRead()
+      await openRow(STORY)
+      for (const [next, left] of [[SECOND, [THIRD, SECOND]], [THIRD, [THIRD]]] as const) {
+        press('m')
+        expect(await screen.findByRole('dialog', { name: next })).toBeTruthy()
+        await waitFor(() => expect(listed()).toEqual(left))
+      }
+
+      press('m')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      await waitFor(() => expect(listed()).toEqual([]))
+    })
+
+    it('stays on the story, and keeps it listed, when m fails', async () => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      control.refuseMarks = true
+      press('m')
+      await act(() => new Promise<void>((done) => setTimeout(done, 600)))
+
+      const article = screen.getByRole('dialog', { name: SECOND })
+      expect(within(article).getAllByText('2 of 3').length).toBeGreaterThan(0)
+      expect(listed()).toEqual([THIRD, SECOND, STORY])
+    })
+
+    it('Mark unread on a row opens nothing', async () => {
+      await openRecentlyRead()
+      fireEvent.click(within(screen.getAllByTestId('history-item')[0]!).getByTestId('mark-unread'))
+      await waitFor(() => expect(listed()).toEqual([SECOND, STORY]))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
   })
 })
 

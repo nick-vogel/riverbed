@@ -1166,18 +1166,20 @@ export function DemoBody() {
     for (const id of toRemove) pending.delete(id)
   }, [openItem])
 
+  const historyToItem = (h: (typeof history)[number]): UnreadItem => ({
+    id: h.id,
+    title: h.title ?? '',
+    summary: h.summary,
+    url: h.url,
+    publishedAt: h.publishedAt,
+    feedId: h.feedId ?? '',
+    feedTitle: h.feedTitle ?? '',
+  })
+
   const navigateSheet = (dir: 1 | -1, { closeAtEnd = false }: { closeAtEnd?: boolean } = {}) => {
     const list: UnreadItem[] =
       sheetSourceRef.current === 'history'
-        ? historyRef.current.map((h) => ({
-            id: h.id,
-            title: h.title ?? '',
-            summary: h.summary,
-            url: h.url,
-            publishedAt: h.publishedAt,
-            feedId: h.feedId ?? '',
-            feedTitle: h.feedTitle ?? '',
-          }))
+        ? historyRef.current.map(historyToItem)
         : items
     const current = openItem ? list.findIndex((i) => i.id === openItem.id) : -1
     if (current < 0) return
@@ -1190,7 +1192,15 @@ export function DemoBody() {
   }
 
   const markUnreadInHistorySheet = async (itemId: string) => {
-    await mark(itemId, 'unread')
+    const list = historyRef.current
+    const at = list.findIndex((h) => h.id === itemId)
+    const { ok } = await mark(itemId, 'unread')
+    if (!ok) return
+    if (openItemRef.current?.id === itemId) {
+      const successor = list[at + 1] ?? list[at - 1]
+      if (successor) void openArticle(historyToItem(successor), 'history') // the sheet shows its own load failure
+      else setOpenItem(null)
+    }
     await loadHistory()
   }
 
