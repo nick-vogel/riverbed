@@ -194,6 +194,9 @@ clock. The step is added only once the count is zero. Budget for the cost: a typ
 builds a full TS program, so it costs roughly what `pnpm typecheck` costs, on a `pull_request`
 run that already bills about three minutes.
 
+> Superseded 2026-12-27: lint is now its own job. The reason above was billed minutes, and the
+> repository has since gone public, where standard runners are free. Wall clock is what is left.
+
 **Documentation.** `CLAUDE.md` gains a Conventions entry naming `pnpm lint`, the four rules in
 one line, and the `void` reason-comment policy. No new `docs/coding-standards.md`: `CLAUDE.md`
 already carries every other convention in this repo, and a second standards file splits the
