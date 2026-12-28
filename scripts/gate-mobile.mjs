@@ -171,7 +171,7 @@ const triageOn = await page
 assert(triageOn, 'flow 5: switched to Triage mode')
 await noHOverflow('Triage mode')
 await page.click('[data-testid="mode-river"]')
-await page.waitForFunction(() => document.querySelector('[data-testid="mode-river"]')?.getAttribute('aria-pressed') === 'true', { timeout: 5000 })
+await page.waitForFunction(() => document.querySelector('[data-testid="mode-river"]')?.getAttribute('aria-pressed') === 'true', undefined, { timeout: 5000 })
 
 const firstId = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
 await page.locator(`[data-testid="unread-item"][data-item-id="${firstId}"]`).click({ position: { x: 12, y: 12 } })

@@ -65,7 +65,7 @@ await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 const manifestLinkHref = await page.getAttribute('link[rel="manifest"]', 'href')
 assert(manifestLinkHref === '/manifest.webmanifest', `reader page links the manifest (${manifestLinkHref})`)
 
-await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then((r) => Boolean(r)), { timeout: 10000 })
+await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then((r) => Boolean(r)), undefined, { timeout: 10000 })
 const swActive = await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => Boolean(r?.active || r?.installing || r?.waiting)))
 assert(swActive, 'service worker registered on the reader route')
 

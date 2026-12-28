@@ -750,6 +750,7 @@ try {
   // delay.
   const sheetSaveInFlight = await page
     .waitForFunction(
+      undefined,
       () => Number(document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count')) >= 1,
       { timeout: 3000 },
     )

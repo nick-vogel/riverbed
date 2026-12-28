@@ -830,6 +830,7 @@ try {
 // reads the config, this reads what actually left the page.
 {
   const seen = [...new Set([...pub, ...app].map((e) => e.name))].sort()
+    undefined,
   const allowed = [...EXPECTED_EVENTS, 'screen_view'].sort()
   const extra = seen.filter((n) => !allowed.includes(n))
   assert(extra.length === 0, `no event outside the fixed set was emitted (saw extra: ${JSON.stringify(extra)})`)

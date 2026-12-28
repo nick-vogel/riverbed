@@ -81,6 +81,7 @@ try {
   // before the await) while the mutation is still in flight.
   await page.waitForFunction(
     () => document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count') === '1',
+    undefined,
     { timeout: 3000 },
   )
   const rowGoneDuringFlight = (await page.locator(`[data-item-id="${markId}"]`).count()) === 0
@@ -103,6 +104,7 @@ try {
   const saveClick = page.click(`[data-item-id="${saveId}"] [data-testid="confirm-save"]`)
   await page.waitForFunction(
     () => document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count') === '1',
+    undefined,
     { timeout: 3000 },
   )
   assert(
@@ -153,6 +155,7 @@ try {
   const reachedTwo = await page
     .waitForFunction(
       () => Number(document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count')) >= 2,
+      undefined,
       { timeout: 3000 },
     )
     .then(() => true)
