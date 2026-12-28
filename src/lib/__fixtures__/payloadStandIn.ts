@@ -21,7 +21,7 @@ const plain = (value: unknown): unknown =>
 
 // --- Payload `where` ------------------------------------------------------
 
-const matchesWhere = (doc: Doc, where: Where): boolean =>
+export const matchesWhere = (doc: Doc, where: Where): boolean =>
   Object.entries(where).every(([key, condition]) => {
     if (key === 'and') return (condition as Where[]).every((w) => matchesWhere(doc, w))
     if (key === 'or') return (condition as Where[]).some((w) => matchesWhere(doc, w))
@@ -38,6 +38,8 @@ const matchesWhere = (doc: Doc, where: Where): boolean =>
           return (value !== null) === operand
         case 'greater_than_equal':
           return value !== null && String(value) >= String(operand)
+        case 'less_than_equal':
+          return value !== null && String(value) <= String(operand)
         default:
           throw new Error(`unmodelled where operator: ${op}`)
       }
@@ -67,6 +69,10 @@ const matchesMongo = (doc: Doc, query: Record<string, unknown>): boolean =>
           return (operand as unknown[]).some((o) => sameBson(value, o))
         case '$nin':
           return !(operand as unknown[]).some((o) => sameBson(value, o))
+        case '$ne':
+          return !sameBson(value, operand)
+        case '$exists':
+          return (value !== undefined) === operand
         case '$gte':
           return value instanceof Date && operand instanceof Date && value >= operand
         default:
@@ -87,6 +93,14 @@ const runPipeline = (docs: Doc[], pipeline: Record<string, unknown>[]): unknown[
     counts.set(String(doc.feed), row)
   }
   return [...counts.values()]
+}
+
+const project = (doc: Doc, projection: Record<string, 0 | 1>): Record<string, unknown> => {
+  const { _id, ...fields } = projection
+  if (_id !== 0 || Object.values(fields).some((v) => v !== 1)) {
+    throw new Error(`unmodelled projection: ${JSON.stringify(projection)}`)
+  }
+  return Object.fromEntries(Object.keys(fields).filter((f) => f in doc).map((f) => [f, doc[f]]))
 }
 
 // --- the stand-in ---------------------------------------------------------
@@ -164,6 +178,15 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
               base: { Types: { ObjectId } },
               aggregate: (pipeline: Record<string, unknown>[]) =>
                 timed('aggregate', () => runPipeline(store.items ?? [], pipeline)),
+            },
+            'item-states': {
+              base: { Types: { ObjectId } },
+              find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => ({
+                lean: () =>
+                  timed('item-states', () =>
+                    (store['item-states'] ?? []).filter((d) => matchesMongo(d, filter)).map((d) => project(d, projection)),
+                  ),
+              }),
             },
           },
         }

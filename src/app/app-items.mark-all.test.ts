@@ -1,32 +1,83 @@
+import { ObjectId } from 'mongodb'
+import type { Where } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { payloadStandIn, type Store } from '../lib/__fixtures__/payloadStandIn'
+import { UNGROUPED_FOLDER } from '../lib/ungroupedFolder'
 
 // POST /app-items/mark-all, through its real handler and the real
 // `lib/bulkItemStates`, for both actions.
 //
-// The rule with teeth is the undo one. Its ids come from the request body and
-// the bulk write runs no access control, so an id the caller cannot read has to
-// be gone before the write. The rest pins the response contract the reader's
-// optimistic mutation depends on: `markedIds` names exactly the rows written.
+// Two rules have teeth. "Mark all read" touches the unread items of the scope the
+// reader is looking at and nothing else, so its queries are evaluated against
+// documents that differ in one clause each. And undo's ids come from the request
+// body while the bulk write runs no access control, so an id the caller cannot
+// read has to be gone before the write.
 //
-// WHAT THIS CANNOT OBSERVE. The Payload stand-in is a MODEL. That `items` really
-// answers with readable rows only is `canReadItem`'s job, and that Mongo accepts
+// WHAT THIS CANNOT OBSERVE. The Payload stand-in is a MODEL. It applies a copy of
+// `canReadItem`'s rule to an `overrideAccess: false` read, so that `items` really
+// answers with readable rows only is that function's job, and that Mongo accepts
 // the upserts is `node scripts/gate-mark-all.mjs`'s.
 
-class ObjectId {
-  constructor(readonly hex: string) {}
-}
-type Operation = { updateOne: { filter: { item: ObjectId } } }
+type Operation = { updateOne: { filter: { user: ObjectId; item: ObjectId } } }
 
-const id = (n: number) => n.toString(16).padStart(24, '0')
+const USER = new ObjectId()
+const OTHER_USER = new ObjectId()
+const user = { id: USER.toHexString() }
+const req = { marker: 'req' }
+const day = (n: number) => new Date(Date.UTC(2026, 0, n))
+
+const floored = new ObjectId()
+const filed = new ObjectId()
+const stranger = new ObjectId()
+const folder = new ObjectId()
+
+const item = (feed: ObjectId, publishedAt: Date) => ({ _id: new ObjectId(), feed, publishedAt, createdAt: publishedAt })
+const items = {
+  newest: item(floored, day(14)),
+  markedUnreadAgain: item(floored, day(13)),
+  inFolder: item(filed, day(2)),
+  alreadyRead: item(floored, day(12)),
+  belowFloor: item(floored, day(5)),
+  notSubscribed: item(stranger, day(12)),
+}
+const id = (name: keyof typeof items) => items[name]._id.toHexString()
+const ABSENT = new ObjectId().toHexString()
+
+const store = (): Store => ({
+  items: Object.values(items),
+  feeds: [floored, filed, stranger].map((_id) => ({ _id })),
+  folders: [{ _id: folder, name: 'Filed', user: USER }],
+  subscriptions: [
+    { _id: new ObjectId(), user: USER, feed: floored, seededFrom: day(10) },
+    { _id: new ObjectId(), user: USER, feed: filed, folder },
+    { _id: new ObjectId(), user: OTHER_USER, feed: stranger },
+  ],
+  'item-states': [
+    { _id: new ObjectId(), user: USER, item: items.alreadyRead._id, readAt: day(15) },
+    { _id: new ObjectId(), user: USER, item: items.markedUnreadAgain._id, readAt: null },
+    { _id: new ObjectId(), user: OTHER_USER, item: items.newest._id, readAt: day(15) },
+  ],
+})
 
 const bulkWrite = vi.fn(async (_operations: Operation[], _options: unknown) => ({}))
-const find = vi.fn()
 const applyItemStateAction = vi.fn(async (..._args: unknown[]) => ({ ok: true }))
+const find = vi.fn()
+let payload: Record<string, unknown>
 
-const mongo = { collections: { 'item-states': { bulkWrite, base: { Types: { ObjectId } } } } }
-const payload = { db: mongo as unknown, find, logger: { error: vi.fn() } }
-const req = { marker: 'req' }
-const user = { id: id(0xabc) }
+const usePayload = ({ mongo }: { mongo: boolean }) => {
+  const standIn = payloadStandIn(store(), { mongo }).payload
+  const states = standIn.db.collections?.['item-states']
+  if (states) Object.assign(states, { bulkWrite })
+  find.mockImplementation((args: { collection: string; where: Where; overrideAccess?: boolean; req?: unknown }) => {
+    if (args.overrideAccess !== false) return standIn.find(args as never)
+    // Payload takes the user from `req`, so without it the read is anonymous.
+    if (args.req !== req) return { docs: [] }
+    const readable: Where[] = args.collection === 'items' ? [{ feed: { in: [floored, filed].map(String) } }] : []
+    return standIn.find({ ...args, where: { and: [args.where, ...readable] } } as never)
+  })
+  payload = { db: standIn.db, find, logger: { error: vi.fn() } }
+}
 
 vi.mock('../lib/appRouteAuth', () => ({
   authenticateAppRoute: vi.fn(async () => ({ payload, user, req })),
@@ -44,45 +95,43 @@ const post = async (body: unknown) => {
   return (await handlers.POST({ request })).json()
 }
 
-const writtenIds = () => bulkWrite.mock.calls.flatMap(([operations]) => operations.map((o) => o.updateOne.filter.item.hex))
-
-let readable: string[] = []
+const writes = () => bulkWrite.mock.calls.flatMap(([operations]) => operations.map((o) => o.updateOne.filter))
+const writtenIds = () => writes().map((filter) => filter.item.toHexString())
 
 beforeEach(() => {
   vi.clearAllMocks()
   bulkWrite.mockImplementation(async () => ({}))
-  payload.db = mongo
-  readable = [id(1), id(2), id(3)]
-  find.mockImplementation(async ({ collection, where }: { collection: string; where: { id?: { in: string[] } } }) => {
-    if (collection === 'subscriptions') return { docs: [{ feed: { id: 'f1' }, folder: null }] }
-    if (collection === 'item-states') return { docs: [] }
-    const asked = where.id?.in
-    return { docs: readable.filter((r) => !asked || asked.includes(r)).map((r) => ({ id: r })) }
-  })
+  applyItemStateAction.mockImplementation(async () => ({ ok: true }))
+  usePayload({ mongo: true })
 })
 
 describe('POST /app-items/mark-all', () => {
-  it('marks the unread items it read as the caller, in one batch', async () => {
-    expect(await post({ action: 'read' })).toEqual({ ok: true, markedIds: readable })
-    expect(writtenIds()).toEqual(readable)
+  it.each<[string, object, (keyof typeof items)[]]>([
+    ['All', {}, ['newest', 'markedUnreadAgain', 'inFolder']],
+    ['a feed', { feed: floored.toHexString() }, ['newest', 'markedUnreadAgain']],
+    ['a folder', { folder: folder.toHexString() }, ['inFolder']],
+    ['the feeds in no folder', { folder: UNGROUPED_FOLDER }, ['newest', 'markedUnreadAgain']],
+  ])('marks the unread items of %s and no others, in one batch', async (_name, scope, expected) => {
+    expect(await post({ action: 'read', ...scope })).toEqual({ ok: true, markedIds: expected.map(id) })
+    expect(writtenIds()).toEqual(expected.map(id))
+    expect(writes().every((filter) => filter.user.equals(USER))).toBe(true)
+    expect(bulkWrite).toHaveBeenCalledTimes(1)
     expect(applyItemStateAction).not.toHaveBeenCalled()
-    const itemsRead = find.mock.calls.map(([a]) => a).find((a) => a.collection === 'items')
-    expect(itemsRead).toMatchObject({ overrideAccess: false, req })
   })
 
   it('reports only the ids that were written when part of the batch fails', async () => {
     bulkWrite.mockRejectedValueOnce(Object.assign(new Error('bulk'), { writeErrors: [{ index: 1, code: 121 }] }))
-    expect(await post({ action: 'read' })).toEqual({ ok: true, markedIds: [id(1), id(3)] })
+    expect(await post({ action: 'read' })).toEqual({ ok: true, markedIds: [id('newest'), id('inFolder')] })
   })
 
   it('undo writes only the ids the caller can read', async () => {
-    const itemIds = [id(1), id(99), 'not-an-id', null, { $ne: null }, id(3)]
+    const itemIds = [id('newest'), id('notSubscribed'), ABSENT, 'not-an-id', null, { $ne: null }, id('inFolder')]
     expect(await post({ action: 'undo', itemIds })).toEqual({ ok: true, restored: 2 })
-    expect(writtenIds()).toEqual([id(1), id(3)])
+    expect(writtenIds()).toEqual([id('newest'), id('inFolder')])
   })
 
   it('undo writes nothing when no id is readable', async () => {
-    expect(await post({ action: 'undo', itemIds: [id(98), id(99)] })).toEqual({ ok: true, restored: 0 })
+    expect(await post({ action: 'undo', itemIds: [id('notSubscribed'), ABSENT] })).toEqual({ ok: true, restored: 0 })
     expect(bulkWrite).not.toHaveBeenCalled()
   })
 
@@ -92,10 +141,10 @@ describe('POST /app-items/mark-all', () => {
   })
 
   it('takes the single-item path for both actions when there is no Mongoose model', async () => {
-    payload.db = { tables: {} }
-    applyItemStateAction.mockImplementation(async (...args) => ({ ok: args[3] !== id(2) }))
-    expect(await post({ action: 'read' })).toEqual({ ok: true, markedIds: [id(1), id(3)] })
-    expect(await post({ action: 'undo', itemIds: [id(1), id(2)] })).toEqual({ ok: true, restored: 1 })
-    expect(applyItemStateAction).toHaveBeenLastCalledWith(payload, req, user, id(2), 'unread')
+    usePayload({ mongo: false })
+    applyItemStateAction.mockImplementation(async (...args) => ({ ok: args[3] !== id('markedUnreadAgain') }))
+    expect(await post({ action: 'read' })).toEqual({ ok: true, markedIds: [id('newest'), id('inFolder')] })
+    expect(await post({ action: 'undo', itemIds: [id('newest'), id('markedUnreadAgain')] })).toEqual({ ok: true, restored: 1 })
+    expect(applyItemStateAction).toHaveBeenLastCalledWith(payload, req, user, id('markedUnreadAgain'), 'unread')
   })
 })

@@ -1,6 +1,7 @@
-import type { Payload } from 'payload'
+import type { Payload, Where } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { matchesWhere } from './__fixtures__/payloadStandIn'
 import type { FetchResult } from './feedFetcher'
 import { POLL_CONCURRENCY, fetchAndPersistFeed, runPollCycle } from './pollFeeds'
 
@@ -44,19 +45,23 @@ vi.mock('./faviconResolver', () => ({
 
 type Row = Record<string, unknown>
 
-const mkPayload = (feeds: Row[], items: Row[] = []) => {
+const mkPayload = (feeds: Row[], items: Row[] = [], unsubscribed: Row[] = []) => {
   const insertAttempts: string[] = []
   const itemQueries: number[] = []
   const warnings: string[] = []
   const payload = {
     logger: { info: () => {}, warn: (line: string) => warnings.push(line), error: () => {} },
-    find: async ({ collection, where }: { collection: string; where?: { and: Row[] } }) => {
-      if (collection === 'subscriptions') return { docs: feeds.map((f) => ({ feed: f.id })) }
-      if (collection === 'feeds') return { docs: feeds.map((f) => ({ ...f })) }
-      const feed = (where!.and[0].feed as { equals: string }).equals
-      const hashes = (where!.and[1].guidHash as { in: string[] }).in
+    find: async ({ collection, where = {} }: { collection: string; where?: Where }) => {
+      const matching = (rows: Row[]) =>
+        rows.filter((row) => matchesWhere({ ...row, _id: row.id } as never, where)).map((row) => ({ ...row }))
+      if (collection === 'subscriptions') {
+        return { docs: matching(feeds.filter((f) => !unsubscribed.includes(f)).map((f) => ({ feed: f.id }))) }
+      }
+      if (collection === 'feeds') return { docs: matching(feeds) }
+      if (collection !== 'items') throw new Error(`unmodelled collection: ${collection}`)
+      const hashes = where.and?.flatMap((clause) => (clause.guidHash as { in: string[] } | undefined)?.in ?? []) ?? []
       itemQueries.push(hashes.length)
-      return { docs: items.filter((i) => i.feed === feed && hashes.includes(String(i.guidHash))) }
+      return { docs: matching(items) }
     },
     create: async ({ data }: { data: Row }) => {
       insertAttempts.push(String(data.guidHash))
@@ -157,6 +162,21 @@ describe('fetchAndPersistFeed guidHash pre-check', () => {
 
     expect(result.newItems).toBe(1)
     expect(db.warnings.join()).toContain('connection reset')
+  })
+})
+
+describe('which feeds a cycle polls', () => {
+  it('polls the due feeds somebody subscribes to, and no others', async () => {
+    const past = mkFeed('past', 'https://past.test/f', { nextDueAt: '2020-01-01T00:00:00.000Z' })
+    const neverPolled = mkFeed('never', 'https://never.test/f')
+    const later = mkFeed('later', 'https://later.test/f', { nextDueAt: '2999-01-01T00:00:00.000Z' })
+    const orphan = mkFeed('orphan', 'https://orphan.test/f')
+    const db = mkPayload([past, neverPolled, later, orphan], [], [orphan])
+
+    const summary = await runPollCycle(db.payload)
+
+    expect([...started].sort()).toEqual(['https://never.test/f', 'https://past.test/f'])
+    expect(summary.due).toBe(2)
   })
 })
 

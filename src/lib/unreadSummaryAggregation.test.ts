@@ -3,7 +3,7 @@ import type { PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 
 import { payloadStandIn, type Store } from './__fixtures__/payloadStandIn'
-import { computeUnreadSummary, readActedItemIds } from './unreadSummary'
+import { computeUnreadSummary } from './unreadSummary'
 
 // The unread counts come from one Mongo aggregation, and the lists from narrow
 // finds. The badge and the list are two queries in two languages that must admit
@@ -16,6 +16,7 @@ import { computeUnreadSummary, readActedItemIds } from './unreadSummary'
 // drive the counts and the floors against a real Mongo.
 
 const USER = new ObjectId()
+const OTHER_USER = new ObjectId()
 const FLOOR = '2026-01-10T00:00:00.000Z'
 const day = (n: number) => new Date(Date.UTC(2026, 0, n))
 
@@ -40,6 +41,15 @@ const item = (feed: ObjectId, title: string, publishedAt?: Date | null) => ({
 const store = (): Store => {
   const readFloored = item(floored, 'read-above-floor', day(12))
   const readOpen = item(open, 'read-open', day(12))
+  const markedUnreadAgain = item(floored, 'above-floor', day(11))
+  const readBySomeoneElse = item(floored, 'at-floor', day(10))
+  const state = (user: ObjectId, of: { _id: ObjectId }, readAt: Date | null) => ({
+    _id: new ObjectId(),
+    user,
+    item: of._id,
+    readAt,
+  })
+  const theirFolder = new ObjectId()
   const sub = (feed: ObjectId, extra: Record<string, unknown> = {}) => ({
     _id: new ObjectId(),
     user: USER,
@@ -49,20 +59,28 @@ const store = (): Store => {
   })
   return {
     feeds: [floored, open, quiet, stranger].map((_id, i) => ({ _id, title: `feed ${i}`, url: `https://${i}.test` })),
-    folders: [{ _id: folder, name: 'News', user: USER }],
-    subscriptions: [sub(floored, { seededFrom: new Date(FLOOR), folder }), sub(open), sub(quiet)],
-    'item-states': [readFloored, readOpen].map((i) => ({
-      _id: new ObjectId(),
-      user: USER,
-      item: i._id,
-      readAt: day(13),
-    })),
+    folders: [
+      { _id: folder, name: 'News', user: USER },
+      { _id: theirFolder, name: 'Theirs', user: OTHER_USER },
+    ],
+    subscriptions: [
+      sub(floored, { seededFrom: new Date(FLOOR), folder }),
+      sub(open),
+      sub(quiet),
+      sub(stranger, { user: OTHER_USER, folder: theirFolder }),
+    ],
+    'item-states': [
+      state(USER, readFloored, day(13)),
+      state(USER, readOpen, day(13)),
+      state(USER, markedUnreadAgain, null),
+      state(OTHER_USER, readBySomeoneElse, day(13)),
+    ],
     items: [
       readFloored,
       readOpen,
       item(floored, 'below-floor', day(9)),
-      item(floored, 'at-floor', day(10)),
-      item(floored, 'above-floor', day(11)),
+      readBySomeoneElse,
+      markedUnreadAgain,
       item(floored, 'undated-null', null),
       item(floored, 'undated-missing'),
       item(open, 'old-but-unfloored', day(2)),
@@ -87,7 +105,8 @@ const summarize = async (mongo: boolean, extra: Partial<Parameters<typeof comput
 }
 
 const EXPECTED = {
-  // at-floor, above-floor and both undated items. Not below-floor, not the read one.
+  // at-floor, which only somebody else has read, above-floor, which was marked
+  // unread again, and both undated items. Not below-floor, not the read one.
   [floored.toHexString()]: 4,
   [open.toHexString()]: 1,
   [quiet.toHexString()]: 0,
@@ -99,6 +118,7 @@ describe('computeUnreadSummary on Mongo', () => {
 
     expect(counts).toEqual(EXPECTED)
     expect(summary.totalUnread).toBe(5)
+    expect(summary.folders.map((f) => f.folderName)).toEqual(['News', ''])
     expect(ran()).toMatchObject({ aggregate: 1 })
     expect(ran()).not.toHaveProperty('count')
 
@@ -175,52 +195,5 @@ describe('computeUnreadSummary with a listScope', () => {
     expect(summary.listScopeItems).toBeUndefined()
     expect(ran()).toMatchObject({ aggregate: 1 })
     expect(ran()).not.toHaveProperty('list(5000)')
-  })
-})
-
-describe('readActedItemIds', () => {
-  it('uses a lean Mongoose projection on the user and readAt filter when available', async () => {
-    const userHex = '507f1f77bcf86cd799439011'
-    const itemA = '507f1f77bcf86cd799439012'
-    const itemB = '507f1f77bcf86cd799439013'
-    class FakeObjectId {
-      constructor(public readonly value: string) {}
-      toString() {
-        return this.value
-      }
-    }
-    const calls: Array<{ filter: Record<string, unknown>; projection: Record<string, 0 | 1> }> = []
-    const payload = {
-      db: {
-        collections: {
-          'item-states': {
-            base: { Types: { ObjectId: FakeObjectId } },
-            find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => {
-              calls.push({ filter, projection })
-              return {
-                lean: async () => [{ item: new FakeObjectId(itemA) }, { item: new FakeObjectId(itemB) }],
-              }
-            },
-          },
-        },
-      },
-      find: async () => {
-        throw new Error('Local API find must not run when Mongoose model is available')
-      },
-    }
-
-    const ids = await readActedItemIds({
-      payload: payload as never,
-      req: {} as never,
-      user: { id: userHex },
-    })
-
-    expect(ids).toEqual([itemA, itemB])
-    expect(calls).toHaveLength(1)
-    expect(calls[0].filter).toEqual({
-      user: new FakeObjectId(userHex),
-      readAt: { $exists: true, $ne: null },
-    })
-    expect(calls[0].projection).toEqual({ item: 1, _id: 0 })
   })
 })
