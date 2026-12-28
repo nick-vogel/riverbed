@@ -25,14 +25,10 @@ interface GridCardData {
 
 interface GridCardProps {
   card: GridCardData
-  /** line-clamp on the summary */
-  summaryLines?: number
   /** bold title */
   unread?: boolean
   /** read treatment: dimmed */
   read?: boolean
-  /** save toggle active (bookmark filled) */
-  saved?: boolean
   /** selection ring (soft) — the current keyboard/aria-activedescendant target */
   selected?: boolean
   /** strong selection: the row whose article is open in the sheet */
@@ -49,7 +45,7 @@ interface GridCardProps {
 }
 
 export function GridCard(props: GridCardProps) {
-  const { card, summaryLines = 3, unread = false, read = false, saved = false, selected = false, strongSelected = false, justMarked = false } = props
+  const { card, unread = false, read = false, selected = false, strongSelected = false, justMarked = false } = props
 
   return (
     <article
@@ -99,27 +95,19 @@ export function GridCard(props: GridCardProps) {
         </h3>
 
         {card.summary ? (
-          <p
-            className="mb-3.5 mt-2 wrap-anywhere text-[0.86rem] leading-relaxed text-muted-foreground"
-            // allowlist: line-clamp count is a runtime prop value (summaryLines), not a static class
-            style={{ display: '-webkit-box', WebkitLineClamp: summaryLines, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
-          >
-            {card.summary}
-          </p>
+          <p className="mb-3.5 mt-2 line-clamp-3 wrap-anywhere text-[0.86rem] leading-relaxed text-muted-foreground">{card.summary}</p>
         ) : null}
 
         <div onClick={(e) => e.stopPropagation()} className="mt-auto flex items-center gap-1.5 border-t border-border pt-3">
           <button
             type="button"
             data-testid="save"
-            aria-label={saved ? 'Saved' : 'Save with a reason'}
-            aria-pressed={saved}
+            aria-label="Save with a reason"
+            aria-pressed={false}
             onClick={() => props.onToggleSave?.(card.id)}
-            className={`grid h-8 w-8 flex-none place-items-center rounded-md border transition-colors ${
-              saved ? 'border-transparent bg-accent text-ember-text' : 'border-border bg-background text-muted-foreground hover:bg-muted'
-            }`}
+            className="grid h-8 w-8 flex-none place-items-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted"
           >
-            <Bookmark className={`h-4 w-4 ${saved ? 'fill-current' : ''}`} />
+            <Bookmark className="h-4 w-4" />
           </button>
           {props.readControl}
           {justMarked ? (

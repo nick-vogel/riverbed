@@ -1,5 +1,3 @@
-import type { Theme } from './types'
-
 export const themeLocalStorageKey = 'payload-theme'
 
 /**
@@ -63,8 +61,7 @@ export function applyThemePref(pref: ThemePref): void {
       // localStorage can throw in private modes; the attribute flip still applies.
       unsavedPref = pref
     }
-    const dark = window.matchMedia('(prefers-color-scheme: dark)').matches
-    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+    document.documentElement.setAttribute('data-theme', getImplicitPreference())
   } else {
     try {
       window.localStorage.setItem(themeLocalStorageKey, pref)
@@ -148,16 +145,5 @@ export function subscribeThemePref(onChange: (pref: ThemePref) => void): () => v
   }
 }
 
-export const defaultTheme = 'light'
-
-export const getImplicitPreference = (): Theme | null => {
-  const mediaQuery = '(prefers-color-scheme: dark)'
-  const mql = window.matchMedia(mediaQuery)
-  const hasImplicitPreference = typeof mql.matches === 'boolean'
-
-  if (hasImplicitPreference) {
-    return mql.matches ? 'dark' : 'light'
-  }
-
-  return null
-}
+export const getImplicitPreference = (): 'dark' | 'light' =>
+  window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'

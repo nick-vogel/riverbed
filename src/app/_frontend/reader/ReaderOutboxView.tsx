@@ -135,13 +135,7 @@ export function ReaderOutboxView({
         {outbox.length === 0 ? (
           // Empty Outbox (AC 22): ember-toned, with a soft link back to the
           // unread view (nothing waiting to sync; go read and save something).
-          <EmptyState
-            variant="no-saved"
-            title="Your outbox is empty"
-            body="Saved stories wait here until they sync to your vault. Nothing is waiting right now."
-            link={{ label: 'Back to unread', id: 'back-to-unread' }}
-            onLink={onBackToUnread}
-          />
+          <EmptyState variant="no-saved" onLink={onBackToUnread} />
         ) : (
           outbox.map((save) => {
             const badge =

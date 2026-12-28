@@ -569,10 +569,6 @@ export function DemoBody() {
     return 'All'
   }
 
-  // No server, so no poll can fail. Stated rather than omitted so the absence
-  // reads as a fact about the demo rather than an unimplemented case.
-  const scopeFailing = (): boolean => false
-
   const scopeUnread = (): number => items.filter((i) => !stateById[i.id]?.readAt).length
 
   const toggleFolderOpen = (key: string) =>
@@ -595,10 +591,10 @@ export function DemoBody() {
   // ⚠ `source` SPLITS THE PER-MODE UNREAD BEHAVIOUR, and it is not a detail.
   //
   // A MANUAL read (the row toggle, or keyboard `m`) removes the item from the
-  // unread view immediately. An AUTO read (River scroll-past) leaves it in
+  // unread view immediately. An AUTO read (River, scrolling or paging past) leaves it in
   // place, DIMMED, until the next load, because a river must not reflow under
   // the reader mid-scroll. Both stamp `readAt`, so both land in Recently read at
-  // once. It defaults to `'manual'` so only the observer has to pass `'auto'`,
+  // once. It defaults to `'manual'` so only those two have to pass `'auto'`,
   // matching `reader.tsx` exactly.
   //
   // Collapsing the two was tried and is what an implementation naturally does
@@ -712,17 +708,6 @@ export function DemoBody() {
       })
 
       if (applied) endInFlight(key)
-      // ⚠ THE FAILURE RETURN CARRIES NO `state`, AND THAT IS DELIBERATE. Two
-      // rounds were spent trying to name the item's state here correctly, and
-      // both answers were wrong on at least one of the core's four call paths:
-      // `snapshot` runs only when the key is idle, `rollback` is skipped for a
-      // superseded call, a coalesced call runs no hook at all, and the live
-      // mirror holds the OPTIMISTIC value at this moment rather than a baseline.
-      //
-      // Nothing reads it. The shared modules type `mark` as returning `unknown`,
-      // and this route's only consumer, `markReadWithUndoInner`, reads `ok`.
-      // Reporting a value nobody consumes and no path can compute correctly is
-      // how two review rounds got spent on a lie with no reader.
       if (!outcome.ok) return { ok: false }
 
       // The adapter stamps its answer when the call is MADE, so this is
@@ -740,7 +725,7 @@ export function DemoBody() {
       // function's failure path, and three review rounds found three different
       // inverses wrong. Nothing to invert is the fix.
       await reconcileCounts()
-      return { ok: true, state: result?.state ?? { readAt: optimisticReadAt } }
+      return { ok: true }
     },
     // `loadUnread` and `reconcileCounts` are both stable, so this callback is
     // stable too, which is what lets the auto-mark observer depend on it without
@@ -1166,22 +1151,30 @@ export function DemoBody() {
     for (const id of toRemove) pending.delete(id)
   }, [openItem])
 
+  const historyToItem = (h: (typeof history)[number]): UnreadItem => ({
+    id: h.id,
+    title: h.title ?? '',
+    summary: h.summary,
+    url: h.url,
+    publishedAt: h.publishedAt,
+    feedId: h.feedId ?? '',
+    feedTitle: h.feedTitle ?? '',
+  })
+
   const navigateSheet = (dir: 1 | -1, { closeAtEnd = false }: { closeAtEnd?: boolean } = {}) => {
     const list: UnreadItem[] =
       sheetSourceRef.current === 'history'
-        ? historyRef.current.map((h) => ({
-            id: h.id,
-            title: h.title ?? '',
-            summary: h.summary,
-            url: h.url,
-            publishedAt: h.publishedAt,
-            feedId: h.feedId ?? '',
-            feedTitle: h.feedTitle ?? '',
-          }))
+        ? historyRef.current.map(historyToItem)
         : items
     const current = openItem ? list.findIndex((i) => i.id === openItem.id) : -1
     if (current < 0) return
     const next = list[current + dir]
+    if (
+      openItem && dir === 1 && (next || closeAtEnd) && sheetSourceRef.current !== 'history' &&
+      defaultModeRef.current === 'river' && !stateById[openItem.id]?.readAt
+    ) {
+      void mark(openItem.id, 'read', 'auto') // a failed auto mark undoes itself and says nothing
+    }
     if (!next) {
       if (closeAtEnd) setOpenItem(null)
       return
@@ -1190,15 +1183,23 @@ export function DemoBody() {
   }
 
   const markUnreadInHistorySheet = async (itemId: string) => {
-    await mark(itemId, 'unread')
-    await loadHistory()
+    const list = historyRef.current
+    const at = list.findIndex((h) => h.id === itemId)
+    const { ok } = await mark(itemId, 'unread')
+    if (!ok) return
+    if (openItemRef.current?.id === itemId) {
+      const stillRead = (h: (typeof list)[number]) => stateByIdRef.current[h.id]?.readAt !== null
+      const successor = list.slice(at + 1).find(stillRead) ?? list.slice(0, Math.max(at, 0)).reverse().find(stillRead)
+      if (successor) void openArticle(historyToItem(successor), 'history') // the sheet shows its own load failure
+      else setOpenItem(null)
+    }
+    await Promise.all([loadHistory(), loadUnread()])
   }
 
-  const visibleItems = items
   const isGrid = layout === 'grid'
   const rowEstimate = ROW_HEIGHTS[layout][layout === 'list' ? density : 'comfortable']
   const virtualizer = useVirtualizer({
-    count: visibleItems.length,
+    count: items.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowEstimate,
     overscan: 6,
@@ -1260,7 +1261,7 @@ export function DemoBody() {
             defaultModeRef.current === 'river' &&
             !stateByIdRef.current[id]?.readAt
           ) {
-            // ⚠ `'auto'`, and it is the only caller that passes it. Without it
+            // ⚠ `'auto'`, as paging on in `navigateSheet` passes too. Without it
             // the river reflows under the reader mid-scroll and takes the Undo
             // with it.
             void mark(id, 'read', 'auto')
@@ -1287,7 +1288,7 @@ export function DemoBody() {
     // dependencies nothing re-creates the observer when the list comes back.
     // River is silently dead for the rest of the session, and the visitor sees
     // an ordinary-looking list that never marks anything read.
-  }, [mark, visibleItems.length, layout, density, view, selectedFeed, selectedFolder, loaded])
+  }, [mark, items.length, layout, density, view, selectedFeed, selectedFolder, loaded])
 
   // Published by `MarketingLayout` while its own drawer is open. `false` on any
   // page that layout does not wrap, which is how `/reader` is unaffected without
@@ -1314,15 +1315,25 @@ export function DemoBody() {
       // matters, and it is reachable in both the list and the sheet.
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      // The active article can differ from the selected row after paging.
+      // The open article owns the shortcuts, as in `reader.tsx`: the arrows page,
+      // `s` and `m` act on it, and nothing reaches the list behind it.
       // Radix handles Escape inside the sheet, including a note's first Escape.
-      if (openItem && e.key === 'Escape') return
-      if (openItem && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        startSave(openItem.id)
+      if (openItem) {
+        const key = e.key.toLowerCase()
+        if (key === 'arrowright' || key === 'arrowleft') {
+          e.preventDefault()
+          navigateSheet(key === 'arrowright' ? 1 : -1)
+        } else if (key === 's') {
+          e.preventDefault()
+          startSave(openItem.id)
+        } else if (key === 'm' && savingItemId !== openItem.id) {
+          e.preventDefault()
+          if (sheetSourceRef.current === 'history') void markUnreadInHistorySheet(openItem.id) // `mark` reports its own failure
+          else void mark(openItem.id, stateById[openItem.id]?.readAt ? 'unread' : 'read') // `mark` reports its own failure
+        }
         return
       }
-      const list = visibleItems
+      const list = items
       const index = selectedId ? list.findIndex((i) => i.id === selectedId) : -1
 
       if (e.key === 'Escape') {
@@ -1358,11 +1369,9 @@ export function DemoBody() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [visibleItems, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
+  }, [items, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
 
   const activeView: ActiveView = { kind: 'shared', view }
-  const outboxPending = outbox.length
-  const visibleFolders = folders
 
   // The SUM of the per-key counters, not the number of keys: two overlapping
   // marks on one item are two mutations in flight, and reporting one of them is
@@ -1449,11 +1458,11 @@ export function DemoBody() {
                   setSelectedFolder(folder)
                   setView('unread')
                 }}
-                outboxPending={outboxPending}
+                outboxPending={outbox.length}
                 totalUnread={totalUnread}
                 selectedFeed={selectedFeed}
                 selectedFolder={selectedFolder}
-                visibleFolders={visibleFolders}
+                visibleFolders={folders}
                 allFolders={allFolders}
                 collapsedFolders={collapsedFolders}
                 toggleFolderOpen={toggleFolderOpen}
@@ -1519,7 +1528,7 @@ export function DemoBody() {
                 capabilities={capabilities}
               />
             }
-            scopeStrip={<ReaderScopeStrip label={scopeLabel()} unread={scopeUnread()} failing={scopeFailing()} />}
+            scopeStrip={<ReaderScopeStrip label={scopeLabel()} unread={scopeUnread()} failing={false} />}
             actionBar={
               <ReaderActionBar
                 // Refresh is off, so none of the first four can be raised here.
@@ -1540,7 +1549,7 @@ export function DemoBody() {
                 setOpenItem={setOpenItem}
                 openContent={openContent}
                 sheetSource={sheetSource}
-                visibleItems={visibleItems}
+                visibleItems={items}
                 history={history}
                 stateById={stateById}
                 readTimeMin={readTimeMin}
@@ -1575,7 +1584,7 @@ export function DemoBody() {
             {view === 'outbox' ? (
               <ReaderOutboxView
                 outbox={outbox}
-                outboxPending={outboxPending}
+                outboxPending={outbox.length}
                 confirmRemoveId={confirmRemoveId}
                 setConfirmRemoveId={setConfirmRemoveId}
                 onRetry={async (saveId) => {
@@ -1633,7 +1642,7 @@ export function DemoBody() {
               />
             ) : !loaded ? (
               <p className="p-8 font-sans text-muted-foreground">Loading…</p>
-            ) : visibleItems.length === 0 ? (
+            ) : items.length === 0 ? (
               // ⚠ NO FOLDER-DETAIL BRANCH HERE, and its absence is
               // `capabilities.folderDetail` being false rather than an oversight.
               // That surface exists for its Add feed call to action, and the fixture
@@ -1641,7 +1650,7 @@ export function DemoBody() {
               <EmptyState variant="all-caught-up" />
             ) : (
               <ReaderItemList
-                visibleItems={visibleItems}
+                visibleItems={items}
                 stateById={stateById}
                 selectedId={selectedId}
                 openItem={openItem}

@@ -276,11 +276,16 @@ export function AccountPanel({
   }
 
   const signOut = async () => {
+    // On a failure the session is still live, so the redirect must not pretend otherwise.
+    const failed = 'Sign-out did not complete. Try again.'
     try {
-      await authClient.signOut()
+      const res = await authClient.signOut()
+      if (res.error) {
+        setNotice(failed)
+        return
+      }
     } catch {
-      // The session is still live, so the redirect must not pretend otherwise.
-      setNotice('Sign-out did not complete. Try again.')
+      setNotice(failed)
       return
     }
     window.location.href = '/login'
