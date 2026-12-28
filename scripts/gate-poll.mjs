@@ -187,7 +187,7 @@ const run1 = await runCron()
 assert(run1.status === 200, `run 1 (cron route, valid secret) executed (${run1.status})`)
 
 const [arsAfter1, xkcdAfter1, dfAfter1] = await Promise.all([getFeed(ars.feedId), getFeed(xkcd.feedId), getFeed(df.feedId)])
-const [arsItems1, xkcdItems1, dfItems1] = await Promise.all([itemCount(ars.feedId), itemCount(xkcd.feedId), itemCount(df.feedId)])
+const [arsItems1, dfItems1] = await Promise.all([itemCount(ars.feedId), itemCount(df.feedId)])
 
 for (const [name, feed] of [['Ars', arsAfter1], ['xkcd', xkcdAfter1], ['Daring Fireball', dfAfter1]]) {
   assert(Boolean(feed.lastPolledAt) && new Date(feed.lastPolledAt).getTime() >= run1At - 5000, `${name}: lastPolledAt set by run 1`)
@@ -195,22 +195,26 @@ for (const [name, feed] of [['Ars', arsAfter1], ['xkcd', xkcdAfter1], ['Daring F
 }
 // `itemCount` answers -1 when its read fails, and two empty feeds are equal too,
 // so the no-duplicates checks after run 2 mean nothing without these baselines.
-for (const [name, count] of [['Ars', arsItems1], ['xkcd', xkcdItems1], ['Daring Fireball', dfItems1]]) {
+for (const [name, count] of [['Ars', arsItems1], ['Daring Fireball', dfItems1]]) {
   assert(count > 0, `${name}: has items after run 1 (${count})`)
 }
 assert(xkcdAfter1.lastStatus !== 304, `xkcd: run 1 was a real fetch, not a 304 (cleared ETag baseline; got ${xkcdAfter1.lastStatus})`)
 
-// Part 1 — Run 2: re-due the same feeds, expect 0 duplicate
-// items and the pinned xkcd conditional-GET 304.
+// Part 1 — Run 2: re-due the same feeds. A 304 returns no items, so it cannot
+// show dedupe: Ars and Daring Fireball lose their validators to force a full
+// fetch, and xkcd keeps its own for the pinned conditional-GET 304.
+for (const id of [ars.feedId, df.feedId]) await patchFeed(id, { etag: null, lastModified: null })
 for (const id of [ars.feedId, xkcd.feedId, df.feedId]) await forceDue(id)
 const run2 = await runCron()
 assert(run2.status === 200, `run 2 (cron route) executed (${run2.status})`)
 
-const [arsItems2, xkcdItems2, dfItems2] = await Promise.all([itemCount(ars.feedId), itemCount(xkcd.feedId), itemCount(df.feedId)])
-const xkcdAfter2 = await getFeed(xkcd.feedId)
+const [arsItems2, dfItems2] = await Promise.all([itemCount(ars.feedId), itemCount(df.feedId)])
+const [arsAfter2, xkcdAfter2, dfAfter2] = await Promise.all([getFeed(ars.feedId), getFeed(xkcd.feedId), getFeed(df.feedId)])
 
+for (const [name, feed] of [['Ars', arsAfter2], ['Daring Fireball', dfAfter2]]) {
+  assert(feed.lastStatus === 200, `${name}: run 2 fetched the feed again in full (${feed.lastStatus})`)
+}
 assert(arsItems2 === arsItems1, `Ars: run 2 created 0 duplicate items (${arsItems1} -> ${arsItems2})`)
-assert(xkcdItems2 === xkcdItems1, `xkcd: run 2 created 0 duplicate items (${xkcdItems1} -> ${xkcdItems2})`)
 assert(dfItems2 === dfItems1, `Daring Fireball: run 2 created 0 duplicate items (${dfItems1} -> ${dfItems2})`)
 assert(xkcdAfter2.lastStatus === 304, `xkcd: run 2 hit the conditional-GET 304 path (AC 12 pin; got ${xkcdAfter2.lastStatus})`)
 
