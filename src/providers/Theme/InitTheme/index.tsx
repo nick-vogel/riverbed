@@ -25,7 +25,12 @@ export const InitTheme: React.FC = () => {
     }
 
     var themeToSet = '${defaultTheme}'
-    var preference = window.localStorage.getItem('${themeLocalStorageKey}')
+    var preference = null
+    try {
+      preference = window.localStorage.getItem('${themeLocalStorageKey}')
+    } catch (e) {
+      // Storage can be blocked. The page stays invisible until a theme is set below.
+    }
 
     if (themeIsValid(preference)) {
       themeToSet = preference
