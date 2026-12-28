@@ -41,11 +41,14 @@ const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hy
   host.innerHTML = renderToString(page)
   const form = within(host)
   const field = form.getByRole<HTMLInputElement>('textbox', { name: 'Email address' })
+  const button = form.getByRole<HTMLButtonElement>('button', { name: 'Join' })
+  const couldPress = { beforeHydration: !button.disabled, afterHydration: false }
 
   if (typed === 'before hydration') field.value = EMAIL
   await act(async () => {
     root = hydrateRoot(host, page)
   })
+  couldPress.afterHydration = !button.disabled
   if (typed === 'after hydration') fireEvent.change(field, { target: { value: EMAIL } })
   expect(field.value).toBe(typed === 'never' ? '' : EMAIL)
 
@@ -53,9 +56,9 @@ const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hy
   // before the form's own check runs.
   await act(async () => {
     if (typed === 'never') fireEvent.submit(field.form!)
-    else fireEvent.click(form.getByRole('button', { name: 'Join' }))
+    else fireEvent.click(button)
   })
-  return { sent, form, field }
+  return { sent, form, field, couldPress }
 }
 
 describe('the waitlist form', () => {
@@ -68,6 +71,11 @@ describe('the waitlist form', () => {
     const { sent, field } = await submitWaitlist({ typed: 'before hydration' })
     expect(sent).toEqual([{ email: EMAIL, sourcePage: '/' }])
     expect(field.value).toBe(EMAIL)
+  })
+
+  it('cannot be submitted until hydration, when the browser would reload the page and lose the email', async () => {
+    const { couldPress } = await submitWaitlist({ typed: 'before hydration' })
+    expect(couldPress).toEqual({ beforeHydration: false, afterHydration: true })
   })
 
   it('asks for the email and sends nothing when the field is empty', async () => {
