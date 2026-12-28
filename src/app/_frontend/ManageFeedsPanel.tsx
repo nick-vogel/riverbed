@@ -32,7 +32,7 @@ function displayTitle(sub: Sub): string {
 export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
   const [subs, setSubs] = useState<Sub[]>([])
   const [folders, setFolders] = useState<Folder[]>([])
-  const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number>>(new Map())
+  const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number> | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -51,20 +51,21 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     const read = ++latestRead.current
     setLoadFailed(false)
     try {
-      const [subsRes, foldersRes, unreadRes] = await Promise.all([
+      const [subsRes, foldersRes, unreadJson] = await Promise.all([
         fetch('/api/subscriptions?limit=200&depth=2&sort=-createdAt', { credentials: 'include' }),
         fetch('/api/folders?limit=200&sort=name', { credentials: 'include' }),
-        fetch('/app-reader/unread', { credentials: 'include' }),
+        fetch('/app-reader/unread', { credentials: 'include' })
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null),
       ])
       if (subsRes.status === 401 || subsRes.status === 403) {
         window.location.href = '/login'
         return
       }
       // An error body has no `docs`, so reading it would show an empty list.
-      if (!subsRes.ok || !foldersRes.ok || !unreadRes.ok) throw new Error('a feed list read was refused')
+      if (!subsRes.ok || !foldersRes.ok) throw new Error('a feed list read was refused')
       const subsJson = await subsRes.json()
       const foldersJson = await foldersRes.json()
-      const unreadJson = await unreadRes.json()
       if (read !== latestRead.current) return
       setSubs(subsJson?.docs ?? [])
       setFolders(foldersJson?.docs ?? [])
@@ -72,7 +73,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       for (const folder of unreadJson?.folders ?? []) {
         for (const feed of folder.feeds ?? []) byFeed.set(feed.feedId, feed.unreadCount)
       }
-      setUnreadByFeed(byFeed)
+      setUnreadByFeed(unreadJson ? byFeed : null)
       setLoaded(true)
     } catch {
       if (read === latestRead.current) setLoadFailed(true)
@@ -209,9 +210,11 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
                 </p>
               )}
             </div>
-            <span data-testid="feed-unread-count" className="shrink-0 text-[0.8rem] tabular-nums text-muted-foreground">
-              {unreadByFeed.get(feedId) ?? 0}
-            </span>
+            {unreadByFeed && (
+              <span data-testid="feed-unread-count" className="shrink-0 text-[0.8rem] tabular-nums text-muted-foreground">
+                {unreadByFeed.get(feedId) ?? 0}
+              </span>
+            )}
             <select
               data-testid="move-folder-select"
               aria-label={`Move ${displayTitle(s)}`}

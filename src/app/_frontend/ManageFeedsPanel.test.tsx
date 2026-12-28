@@ -59,7 +59,6 @@ describe('when the feeds cannot be loaded', () => {
   it.each([
     ['the feeds are refused', '/api/subscriptions', refuse],
     ['the folders are refused', '/api/folders', refuse],
-    ['the unread counts are refused', '/app-reader/unread', refuse],
     ['the request is dropped', '/api/subscriptions', drop],
   ])('says so and loads them on Try again, when %s', async (_why, path, answer) => {
     broken.set(path, answer)
@@ -80,6 +79,25 @@ describe('when the feeds cannot be loaded', () => {
 
   const moveToTopLevel = () =>
     fireEvent.change(screen.getByRole('combobox', { name: 'Move The Verge' }), { target: { value: '' } })
+
+  it.each([
+    ['refused', refuse],
+    ['dropped', drop],
+  ])('lists the feeds without counts when the unread counts are %s', async (_how, answer) => {
+    broken.set('/app-reader/unread', answer)
+    serve()
+    renderDom(<ManageFeedsPanel />, 1280)
+
+    expect(await screen.findByRole('combobox', { name: 'Move The Verge' })).toBeTruthy()
+    expect(screen.queryByTestId('feed-unread-count')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('shows 0 for a feed with nothing unread', async () => {
+    serve()
+    renderDom(<ManageFeedsPanel />, 1280)
+    expect((await screen.findByTestId('feed-unread-count')).textContent).toBe('0')
+  })
 
   it('says so and keeps the list on screen when the reload after a change fails', async () => {
     serve()
