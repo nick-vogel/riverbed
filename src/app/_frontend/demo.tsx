@@ -1201,7 +1201,7 @@ export function DemoBody() {
       if (successor) void openArticle(historyToItem(successor), 'history') // the sheet shows its own load failure
       else setOpenItem(null)
     }
-    await loadHistory()
+    await Promise.all([loadHistory(), loadUnread()])
   }
 
   const visibleItems = items

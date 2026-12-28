@@ -409,6 +409,18 @@ describe('shortcuts, with an article open', () => {
       expect(listed()).toEqual([THIRD, SECOND, STORY])
     })
 
+    it('puts a story un-read with m back in the unread list', async () => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      press('m')
+      expect(await screen.findByRole('dialog', { name: STORY })).toBeTruthy()
+
+      await closeArticle()
+      fireEvent.click(screen.getByTestId('feed-row-all'))
+      expect(await screen.findByRole('heading', { name: SECOND })).toBeTruthy()
+      expect(screen.queryByRole('heading', { name: STORY })).toBeNull()
+    })
+
     it('Mark unread on a row opens nothing', async () => {
       await openRecentlyRead()
       fireEvent.click(within(screen.getAllByTestId('history-item')[0]!).getByTestId('mark-unread'))
