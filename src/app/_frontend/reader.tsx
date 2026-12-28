@@ -2930,7 +2930,13 @@ function ReaderPage() {
   }
 
   const signOut = async () => {
-    await authClient.signOut()
+    // An HTTP error answers as `error`, a dropped request rejects. The session is
+    // still live after either one.
+    const failed = await authClient.signOut().then(({ error }) => Boolean(error), () => true)
+    if (failed) {
+      toast.error('Sign-out did not complete. Try again.', { id: 'sign-out-failed', duration: 4000 })
+      return
+    }
     window.location.href = '/login'
   }
 
