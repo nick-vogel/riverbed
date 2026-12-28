@@ -237,7 +237,6 @@ assert(markRequests === 1, `the mark request was issued and is still open (${mar
 assert((await rowFor(targetFromFocus).count()) === 0, 'AC 2: the row left the unread list BEFORE the response')
 const countDuring = await feedCount()
 assert(countDuring === countBefore - 1, `AC 2: the sidebar count decremented BEFORE the response (${countBefore} -> ${countDuring})`)
-assert((await feedCount()) === countBefore - 1, 'AC 2: exactly one row left the scope')
 
 release('continue')
 await sleep(600)
@@ -331,11 +330,6 @@ const failCase = async (label, decision) => {
 
   const errorToast = page.locator('[data-sonner-toast][data-type="error"]')
   assert((await errorToast.count()) >= 1, `AC 3 (${label}): an error toast is showing — a MANUAL path never fails silently`)
-
-  // Clear the toast before the next case so a stale one cannot satisfy it.
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 }
 
 await failCase('500', '500')
@@ -355,9 +349,6 @@ await failCase('abort', 'abort')
   await sleep(400)
   await page.click(`[data-testid="feed-row"][data-feed-id="${riverFeedId}"]`, { position: { x: 8, y: 8 } })
   await sleep(500)
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   const rowsNow = await page.locator('[data-testid="unread-item"]').count()
   assert(rowsNow >= 8, `AC 3 (auto): River mode has enough rows to scroll past (${rowsNow})`)
@@ -385,14 +376,22 @@ await failCase('abort', 'abort')
     // nothing and must say so rather than reporting green.
     assert(false, 'AC 3 (auto): the River auto-mark did not fire, so this case asserted NOTHING')
   } else {
+    // The optimistic half has to happen first, or the rollback below is a
+    // rollback of nothing. Same guard as `failCase`.
+    const dimmed = await dimOf(autoId)
+    assert(dimmed === 0.6, `AC 3 (auto): the row is dimmed while the request is open (content opacity ${dimmed}, expected 0.6)`)
+    const during = await riverCount()
+    assert(during === beforeAuto - markRequests, `AC 3 (auto): the count dropped by one per open mark (${beforeAuto} -> ${during}, ${markRequests} open)`)
+    assert((await rowFor(autoId).locator('[data-testid="undo"]').count()) === 1, 'AC 3 (auto): the row carries its Undo badge while the request is open')
+
     release('500')
     await sleep(1200)
 
     // NO toast at all, not merely no RED one. The amended AC 3 says the auto
     // path shows nothing; asserting only `[data-type="error"]` would pass an
     // implementation that suppressed the error and surfaced the failure as a
-    // message or a warning instead. All toasts were cleared just before the
-    // scroll, so the stronger assertion is free.
+    // message or a warning instead. This case started on a fresh page, so the
+    // stronger assertion is free.
     assert(
       (await page.locator('[data-sonner-toast]').count()) === 0,
       'AC 3 (auto): a failed River auto-mark shows NO toast of any kind (amended AC 3)',

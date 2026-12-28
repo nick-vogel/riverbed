@@ -1,6 +1,6 @@
-import type { Payload } from 'payload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { mkCyclePayload, redditFeed } from '../test/pollCyclePayload'
 import type { FetchResult } from './feedFetcher'
 import { mostRecentSlotOccurrence, nextSlotOccurrence, slotOf } from './redditSchedule'
 
@@ -19,9 +19,7 @@ import { mostRecentSlotOccurrence, nextSlotOccurrence, slotOf } from './redditSc
 let fetchByUrl: Record<string, FetchResult> = {}
 
 vi.mock('./feedClaim', () => ({
-  CLAIM_WINDOW_SECONDS: 60,
   claimFeedForFetch: vi.fn(async () => true),
-  releaseFeedClaim: vi.fn(async () => {}),
 }))
 
 // The file's DEFAULT fetch behaviour, named once and reinstalled before every
@@ -56,40 +54,6 @@ const throttled = (): FetchResult => ({
   notModified: false,
   items: [],
   error: 'HTTP 429',
-})
-
-type Doc = Record<string, unknown>
-
-// A payload double that merges updates into the stored docs, the way Mongo
-// does, and serves the subscription + due-feed queries `runPollCycle` makes.
-const mkPayload = (feeds: Doc[]) => {
-  const docs = feeds.map((f) => ({ ...f }))
-  const payload = {
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async ({ collection }: { collection: string }) => {
-      if (collection === 'subscriptions') {
-        return { docs: docs.map((d) => ({ feed: d.id })) }
-      }
-      // Every seeded feed is treated as due; the scheduling assertions are
-      // about what gets WRITTEN, not about the due query.
-      return { docs }
-    },
-    update: async (args: { collection: string; id: unknown; data: Doc }) => {
-      const doc = docs.find((d) => d.id === args.id)
-      if (doc) Object.assign(doc, args.data)
-      return { id: args.id }
-    },
-    create: async () => ({ id: 'x' }),
-  } as unknown as Payload
-  return { payload, docs }
-}
-
-const redditFeed = (id: string, extra: Doc = {}): Doc => ({
-  id,
-  url: `https://www.reddit.com/r/${id}/top/.rss?t=day`,
-  canonicalUrl: `https://www.reddit.com/r/${id}/top/.rss?t=day`,
-  consecutiveFailures: 0,
-  ...extra,
 })
 
 // Three ids whose slots differ, chosen by asking the real hash rather than
@@ -140,7 +104,7 @@ describe('Reddit feeds are scheduled by slot (AC 9a)', () => {
     const now = mostRecentSlotOccurrence(b, new Date('2026-08-06T12:00:00.000Z'))
     vi.setSystemTime(now)
 
-    const { payload, docs } = mkPayload([redditFeed(a), redditFeed(b), redditFeed(c)])
+    const { payload, docs } = mkCyclePayload([redditFeed(a), redditFeed(b), redditFeed(c)])
     // One of the three is throttled, so the rate-limited early-return branch is
     // exercised in the same cycle as the normal-outcome branch.
     fetchByUrl[docs[1].url as string] = throttled()
@@ -163,7 +127,7 @@ describe('Reddit feeds are scheduled by slot (AC 9a)', () => {
   it('recurs at exactly 1440 minutes a day later, with no drift', async () => {
     const [a] = distinctSlotIds(1)
     vi.setSystemTime(new Date('2026-08-06T00:00:00.000Z'))
-    const { payload, docs } = mkPayload([redditFeed(a)])
+    const { payload, docs } = mkCyclePayload([redditFeed(a)])
 
     await runPollCycle(payload)
     const first = new Date(docs[0].nextDueAt as string)
@@ -179,7 +143,7 @@ describe('Reddit feeds are scheduled by slot (AC 9a)', () => {
   it('ignores a sub-daily pollIntervalMinutes override', async () => {
     const [a] = distinctSlotIds(1)
     vi.setSystemTime(new Date('2026-08-06T00:00:00.000Z'))
-    const { payload, docs } = mkPayload([redditFeed(a, { pollIntervalMinutes: 60 })])
+    const { payload, docs } = mkCyclePayload([redditFeed(a, { pollIntervalMinutes: 60 })])
 
     await runPollCycle(payload)
 
@@ -191,7 +155,7 @@ describe('Reddit feeds are scheduled by slot (AC 9a)', () => {
 
   it('leaves a non-Reddit feed on the ordinary interval', async () => {
     vi.setSystemTime(new Date('2026-08-06T00:00:00.000Z'))
-    const { payload, docs } = mkPayload([
+    const { payload, docs } = mkCyclePayload([
       {
         id: 'plain-1',
         url: 'https://example.com/rss',
@@ -216,7 +180,7 @@ describe('the rate-limited branch uses the slot, not Retry-After (AC 4 exemption
     // Pinned to the feed's slot so the expected answer is exactly slot + 6h.
     const now = mostRecentSlotOccurrence(a, new Date('2026-08-06T12:00:00.000Z'))
     vi.setSystemTime(now)
-    const { payload, docs } = mkPayload([redditFeed(a)])
+    const { payload, docs } = mkCyclePayload([redditFeed(a)])
 
     fetchByUrl[docs[0].url as string] = {
       ...throttled(),
@@ -235,7 +199,7 @@ describe('the rate-limited branch uses the slot, not Retry-After (AC 4 exemption
   it('leaves consecutiveFailures untouched on a Reddit 429', async () => {
     const [a] = distinctSlotIds(1)
     vi.setSystemTime(new Date('2026-08-06T00:00:00.000Z'))
-    const { payload, docs } = mkPayload([redditFeed(a, { consecutiveFailures: 7 })])
+    const { payload, docs } = mkCyclePayload([redditFeed(a, { consecutiveFailures: 7 })])
     fetchByUrl[docs[0].url as string] = throttled()
 
     await runPollCycle(payload)
@@ -262,7 +226,7 @@ describe('a Reddit 403 is a throttle, not a failure (AC 12)', () => {
     const [a] = distinctSlotIds(1)
     const now = mostRecentSlotOccurrence(a, new Date('2026-08-06T12:00:00.000Z'))
     vi.setSystemTime(now)
-    const { payload, docs } = mkPayload([redditFeed(a, { consecutiveFailures: 4 })])
+    const { payload, docs } = mkCyclePayload([redditFeed(a, { consecutiveFailures: 4 })])
     fetchByUrl[docs[0].url as string] = forbidden()
 
     await runPollCycle(payload)
@@ -276,7 +240,7 @@ describe('a Reddit 403 is a throttle, not a failure (AC 12)', () => {
     const [a] = distinctSlotIds(1)
     const now = mostRecentSlotOccurrence(a, new Date('2026-08-06T12:00:00.000Z'))
     vi.setSystemTime(now)
-    const { payload, docs } = mkPayload([redditFeed(a)])
+    const { payload, docs } = mkCyclePayload([redditFeed(a)])
     fetchByUrl[docs[0].url as string] = forbidden()
 
     await runPollCycle(payload)
@@ -290,7 +254,7 @@ describe('a Reddit 403 is a throttle, not a failure (AC 12)', () => {
   // other host in the reader.
   it('still counts a 403 from any other host as a failure', async () => {
     vi.setSystemTime(new Date('2026-08-06T00:00:00.000Z'))
-    const { payload, docs } = mkPayload([
+    const { payload, docs } = mkCyclePayload([
       {
         id: 'plain-403',
         url: 'https://example.com/rss',
@@ -327,11 +291,10 @@ describe('the slot stamp is computed at the write instant (AC 9a)', () => {
     const cycleStart = new Date(slot.getTime() - 5 * 60 * 1000)
     vi.setSystemTime(cycleStart)
 
-    const { payload, docs } = mkPayload([redditFeed(a)])
+    const { payload, docs } = mkCyclePayload([redditFeed(a)])
     // The fetch itself advances the clock past the slot, the way a real cycle
     // paced by the 60s budget does. Stamped from the cycle's `now` the write
     // lands 5 minutes in the past; stamped from the write instant it cannot.
-    fetchByUrl[docs[0].url as string] = { status: 200, notModified: false, items: [] }
     const advancing = vi.mocked(await import('./feedFetcher')).fetchFeed
     advancing.mockImplementation(async () => {
       vi.setSystemTime(new Date(slot.getTime() + 10 * 60 * 1000))
@@ -361,7 +324,7 @@ describe('the rate-limited branch also stamps at the write instant (AC 9a)', () 
     const slot = nextSlotOccurrence(a, new Date('2026-08-06T12:00:00.000Z'))
     vi.setSystemTime(new Date(slot.getTime() - 5 * 60 * 1000))
 
-    const { payload, docs } = mkPayload([redditFeed(a)])
+    const { payload, docs } = mkCyclePayload([redditFeed(a)])
     const fetchFeed = vi.mocked(await import('./feedFetcher')).fetchFeed
     fetchFeed.mockImplementation(async () => {
       // The budget-paced overrun: the cycle runs past the slot mid-fetch.

@@ -16,11 +16,6 @@
 // `gate-account-delete: 2 failure(s) [AC14 x2]`, so the failing criterion is
 // attributable without reading the log.
 //
-// Explicitly requesting a case that is not built yet FAILS with a clear
-// message rather than passing vacuously; the default all-cases run prints a
-// loud `skip:` line for those instead, so `--case=confirm` and the bare run
-// both work fully while Steps 6 and 7 land.
-//
 // Harness modeled on gate-token-ux.mjs: Playwright plus a direct Mongo client,
 // an otpLogin helper driving the real /login flow with the code read out of
 // the Mailpit API. (gate-token-ux's own otpLogin is file-local and that module
@@ -30,6 +25,8 @@ import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { MongoClient } from 'mongodb'
 import { emptyCrossRunState, onExitCleanupFixtures } from './_fixture-cleanup.mjs'
+import { userOwnedCollections } from './lib/collection-taxonomy.mjs'
+import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { precondition } from './lib/precondition.mjs'
@@ -41,7 +38,6 @@ runFromRepoRoot()
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
 
-// A case not yet built has `run: null`. Steps 6 and 7 fill these in.
 const CASES = {
   confirm: { criterion: 'AC14', run: runConfirm },
   cascade: { criterion: 'AC12', run: runCascade },
@@ -64,8 +60,7 @@ for (const arg of process.argv.slice(2)) {
   }
   requested.push(m[1])
 }
-const explicit = requested.length > 0
-const toRun = explicit ? requested : Object.keys(CASES)
+const toRun = requested.length > 0 ? requested : Object.keys(CASES)
 
 const failures = [] // one criterion string per failed assertion
 const assertFor = (criterion) => (cond, m) => {
@@ -133,19 +128,13 @@ const ciExact = (s) => new RegExp(`^${escapeRe(s)}$`, 'i')
 // stores key some references as strings; match both representations.
 const anyId = (id) => ({ $in: [id, String(id)] })
 
-// The eight owner-scoped Payload collections, by their REAL Mongo names: the
-// mongoose adapter pluralizes `waitlist` -> `waitlists` (the other slugs are
-// already plural). `dots-seen` was here until RVBD-81 removed the collection.
-const OWNED_MONGO = [
-  'api-tokens',
-  'capture-templates',
-  'folders',
-  'item-states',
-  'opml-imports',
-  'refresh-outcomes',
-  'saves',
-  'subscriptions',
-]
+// Every owner-scoped Payload collection, by its REAL Mongo name, read from the
+// taxonomy both cleanup tools use. A new owned collection fails the
+// before-counts below until `populateOwnedStores` seeds it. A legacy collection
+// is left out: the app no longer writes it, so there is nothing to seed.
+const OWNED_MONGO = userOwnedCollections()
+  .filter((c) => !c.legacy)
+  .map((c) => c.name)
 
 const ownedCounts = async (db, payloadUserId) => {
   const out = {}
@@ -248,6 +237,11 @@ const populateOwnedStores = async (assert, ctx, email) => {
     opml: '<opml version="1.0"><head></head><body></body></opml>',
   })
   await seed('POST /app-feeds/kick-refresh records a refresh outcome', '/app-feeds/kick-refresh', { feed: feedId })
+  // The host is `.invalid`, so the add ends `failed` and creates no feed: the
+  // shared counts cannot move, and the row still holds the submitted URL. Waited
+  // to its end so the job cannot still be running when the account goes.
+  const add = await addFeedAndWait(playwrightCall(ctx.request, BASE), `https://gate-account-delete-add-${stamp}.invalid/feed`)
+  assert(add.status === 'failed', `seed via real path: POST /app-feeds/add records an add that ends failed (${add.status})`)
   await seed('POST /app-waitlist seeds a waitlist row for the same email', '/app-waitlist', { email })
 }
 
@@ -435,7 +429,7 @@ async function runConfirm() {
       return
     }
 
-    const armedText = armedVisible ? ((await page.textContent('[data-testid="delete-account"]')) ?? '') : ''
+    const armedText = (await page.textContent('[data-testid="delete-account"]')) ?? ''
     assert(/cannot be undone/i.test(armedText), 'arming reveals the irreversibility')
     assert(armedText.includes(note), 'the armed panel renders DELETE_RETRY_NOTE (matched against the source literal)')
     assert(!armedText.includes('—'), 'the armed panel text contains no em-dash')
@@ -499,10 +493,10 @@ async function runConfirm() {
   }
 }
 
-// After deletion, zero remaining docs for the user in each of the nine
-// owner-scoped collections; the waitlist row matched by the deleted email is
-// gone (real collection: `waitlists`); and the shared Feeds/Items/Domains
-// counts are unchanged, proving the cascade never reached shared data.
+// After deletion, zero remaining docs for the user in every owner-scoped
+// collection; the waitlist row matched by the deleted email is gone (real
+// collection: `waitlists`); and the shared Feeds/Items/Domains counts are
+// unchanged, proving the cascade never reached shared data.
 async function runCascade() {
   const assert = assertFor('AC12')
   const EMAIL = `Gate-Account-Delete-${stamp}-Cascade@Riverbed.test`
@@ -570,13 +564,14 @@ async function runCascade() {
   }
 }
 
-// The Better Auth user, session, account, verification and passkey stores hold
-// no rows for the deleted user, EACH MATCHED BY THAT STORE'S ACTUAL IDENTIFYING
-// KEY (session/account/passkey key on userId; user keys on email; verification
-// is matched by value === the BA user id OR the email-OTP identifier form), and
-// the Payload users doc is gone. Magic-link verification rows carry neither the
-// email nor the user id, so they are unmatchable residue, left to expire, and
-// deliberately NOT asserted against — the recorded decision, not a guess.
+// The Better Auth user, session, account and verification stores hold no rows
+// for the deleted user, EACH MATCHED BY THAT STORE'S ACTUAL IDENTIFYING KEY
+// (session/account key on userId; user keys on email; verification is matched by
+// value === the BA user id OR the email-OTP identifier form), and the Payload
+// users doc is gone. Magic-link verification rows carry neither the email nor
+// the user id, so they are unmatchable residue, left to expire, and deliberately
+// NOT asserted against — the recorded decision, not a guess. This case enrols no
+// passkey, so the `isolation` case covers that store.
 async function runIdentity() {
   const assert = assertFor('AC13')
   const EMAIL = `Gate-Account-Delete-${stamp}-Identity@Riverbed.test`
@@ -602,6 +597,16 @@ async function runIdentity() {
 
     precondition(await requestDeletionViaPanel(page), 'fixture: the deletion request is made through the panel')
 
+    // This app has no OAuth, so no real path writes an `account` row. One is
+    // planted for the user, so "0 after" cannot pass on an empty store.
+    await db.collection('account').insertOne({
+      userId: baId,
+      providerId: 'gate-account-delete',
+      accountId: `gate-${stamp}`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+
     // Before-counts taken AFTER the deletion request, so the delete-account
     // verification row ({ identifier: 'delete-account-<token>', value: <BA
     // user id> }) is on the books and the verification assertion cannot pass
@@ -610,15 +615,11 @@ async function runIdentity() {
     const sessBefore = await db.collection('session').countDocuments({ userId: anyId(baId) })
     const verBefore = await db.collection('verification').countDocuments(verFilter)
     const acctBefore = await db.collection('account').countDocuments({ userId: anyId(baId) })
-    const pkBefore = await db.collection('passkey').countDocuments({ userId: anyId(baId) })
     const otpBefore = await db.collection('authOtpCounters').countDocuments({ email: emailLc })
     assert(sessBefore >= 1, `before-count: session holds ${sessBefore} row(s) keyed by userId`)
     assert(verBefore >= 1, `before-count: verification holds ${verBefore} matchable row(s) (value === BA id, or the OTP identifier form)`)
     assert(otpBefore >= 1, `before-count: authOtpCounters holds ${otpBefore} row(s) keyed by the lowercased email`)
-    // Recorded honestly rather than asserted non-zero: no real path in this app
-    // creates an account or passkey row without OAuth/WebAuthn, so their
-    // non-vacuous two-user proof belongs to Step 7's isolation fixtures.
-    console.log(`note: [AC13] account rows before: ${acctBefore}; passkey rows before: ${pkBefore} (no OAuth/WebAuthn path here; asserted empty after, keyed by userId)`)
+    assert(acctBefore === 1, `before-count: account holds ${acctBefore} row(s) keyed by userId`)
 
     const link = await deleteLinkFor(EMAIL)
     assert(Boolean(link), 'the deletion email carries the callback link')
@@ -629,7 +630,6 @@ async function runIdentity() {
     assert((await db.collection('user').countDocuments({ _id: baId })) === 0, 'user: the deleted BA id resolves to no row')
     assert((await db.collection('session').countDocuments({ userId: anyId(baId) })) === 0, `session: ${sessBefore} row(s) before, 0 after (keyed by userId)`)
     assert((await db.collection('account').countDocuments({ userId: anyId(baId) })) === 0, `account: ${acctBefore} row(s) before, 0 after (keyed by userId)`)
-    assert((await db.collection('passkey').countDocuments({ userId: anyId(baId) })) === 0, `passkey: ${pkBefore} row(s) before, 0 after (keyed by userId)`)
     assert(
       (await db.collection('verification').countDocuments(verFilter)) === 0,
       `verification: ${verBefore} matchable row(s) before, 0 after (value === BA id, or OTP identifier form; magic-link rows are unmatchable and not asserted)`,
@@ -723,8 +723,6 @@ async function runSession() {
     assert(freshSubs?.totalDocs === 0, `the fresh account sees no prior subscriptions (${freshSubs?.totalDocs} vs ${subsBefore} before deletion)`)
     const freshSaves = await ctx2.request.get(`${BASE}/api/saves?limit=100`).then((r) => r.json())
     assert(freshSaves?.totalDocs === 0, `the fresh account sees no prior saves (${freshSaves?.totalDocs} vs ${savesBefore} before deletion)`)
-    const freshTokens = await ctx2.request.get(`${BASE}/api/api-tokens?limit=100`).then((r) => r.json())
-    assert(freshTokens?.totalDocs === 0, `the fresh account sees no prior API tokens (${freshTokens?.totalDocs})`)
   } finally {
     await browser.close()
     await mc.close()
@@ -812,9 +810,9 @@ async function runIsolation() {
   try {
     // Populate one user through the real paths of Step 6: OTP sign-in (BA
     // user + session + authOtpCounters), a passkey enrolled through /account,
-    // then populateOwnedStores' nine seeds (subscription, save, mark-read, API
-    // token, folder, capture template, OPML import, kick refresh, waitlist
-    // row), with the kicked refresh waited to a terminal outcome so a late
+    // then populateOwnedStores' ten seeds (subscription, save, mark-read, API
+    // token, folder, capture template, OPML import, kick refresh, feed add,
+    // waitlist row), with the kicked refresh waited to a terminal outcome so a late
     // job cannot write into a deleted account.
     const setupUser = async (label, ctx, page, email) => {
       const a = (cond, m) => assert(cond, `user ${label}: ${m}`)
@@ -1092,35 +1090,21 @@ async function runPrivilege() {
 // ONCE per run, before any case: the cross-run state belongs to no case, and
 // emptying it between cases would pull the favicon cache, the job queue and the
 // poll-outcome singleton out from under an assertion that is mid-flight.
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
-let notImplementedRequested = false
 for (const name of toRun) {
   const c = CASES[name]
-  if (!c.run) {
-    if (explicit) {
-      console.error(
-        `gate-account-delete: --case=${name} (${c.criterion}) is not yet implemented; it is built in a later phase-2 step. Refusing to pass vacuously.`,
-      )
-      notImplementedRequested = true
-    } else {
-      console.log(`skip: [${c.criterion}] case "${name}" not yet implemented (built in a later phase-2 step); not counted as a pass`)
-    }
-    continue
-  }
   console.log(`case: ${name} [${c.criterion}]`)
   await c.run()
 }
 
 await cleanupRun()
 
-if (failures.length > 0 || notImplementedRequested) {
-  if (failures.length > 0) {
-    const counts = new Map()
-    for (const criterion of failures) counts.set(criterion, (counts.get(criterion) ?? 0) + 1)
-    const grouped = [...counts.entries()].map(([criterion, n]) => `${criterion} x${n}`).join(', ')
-    console.error(`gate-account-delete: ${failures.length} failure(s) [${grouped}]`)
-  }
+if (failures.length > 0) {
+  const counts = new Map()
+  for (const criterion of failures) counts.set(criterion, (counts.get(criterion) ?? 0) + 1)
+  const grouped = [...counts.entries()].map(([criterion, n]) => `${criterion} x${n}`).join(', ')
+  console.error(`gate-account-delete: ${failures.length} failure(s) [${grouped}]`)
   process.exit(1)
 }
 console.log('gate-account-delete: all assertions passed')

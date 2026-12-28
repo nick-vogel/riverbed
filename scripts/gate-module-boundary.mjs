@@ -20,23 +20,14 @@
 //
 //   AC 1(a) every manifest path resolves to a real file
 //   AC 1(b) directory sweep: every non-test file under reader/ has an entry
-//   AC 1(c) every old path is gone
 //   AC 1(d) declared `rendersDom` matches the value derived from the source
-//   AC 1(e) the manifest carries every path the phase file's expected list names
+//   AC 1(e) the manifest carries every module in REQUIRED_MODULES
 //   AC 1(f) each declared testid occurs in its own module AND is unique
 //   AC 3    no manifest module's graph reaches a route file
 //   AC 4(a) no manifest module's graph reaches fetch, useQuery, axios, or an
 //           environment read
 //   AC 26(a) every manifest module is reachable from demo.tsx
 //   AC 27   every manifest module is reachable from reader.tsx
-//
-// ⚠ AC 26 IS EXPECTED RED UNTIL PHASE 3, and that is the whole reason this gate
-// is on the reader suite's exclusion list rather than inside it. Measured at
-// 7899ff9: `demo.tsx` reached 4 of the 9 modules then under `reader/`, and
-// `reader.tsx` reached 8 of 9. Both halves failed against `main`, which is what
-// makes them real negative controls rather than assertions written to pass.
-// `--ac27-only` runs everything except the AC 26 half, which is what phase 1
-// step 5 gates on.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -48,9 +39,21 @@ runFromRepoRoot()
 
 const ROOT = process.cwd()
 const MANIFEST = process.env.READER_MANIFEST || 'src/app/_frontend/reader-modules.json'
-const PHASE_FILE = 'docs/plans/riverbed-demo-parity/phase-1-componentize-and-seam.md'
 const READER_DIR = 'src/app/_frontend/reader/'
-const AC27_ONLY = process.argv.includes('--ac27-only')
+const REQUIRED_MODULES = [
+  'ReaderShell.tsx',
+  'ReaderSidebar.tsx',
+  'ReaderToolbar.tsx',
+  'ReaderScopeStrip.tsx',
+  'ReaderActionBar.tsx',
+  'ReaderItemList.tsx',
+  'ReaderRow.tsx',
+  'ReaderArticleSheet.tsx',
+  'ReaderOutboxView.tsx',
+  'ReaderHistoryView.tsx',
+  'adapter.ts',
+  'mutationKeys.ts',
+].map((file) => `${READER_DIR}${file}`)
 
 let failures = 0
 const fail = (msg) => {
@@ -132,11 +135,10 @@ const measureOf = (m) => {
   else fail(`AC 1(b): ${undeclared.length} file(s) under ${READER_DIR} are NOT in the manifest: ${undeclared.join(', ')}`)
 }
 
-// AC 1(c) — the old paths are gone. Guards a move that silently became a copy.
 {
-  const survivors = (manifest.oldPaths ?? []).filter((p) => existsSync(join(ROOT, p)))
-  if (survivors.length === 0) ok(`AC 1(c): all ${(manifest.oldPaths ?? []).length} old paths are gone`)
-  else fail(`AC 1(c): ${survivors.length} old path(s) still exist, so a move became a copy: ${survivors.join(', ')}`)
+  const absent = REQUIRED_MODULES.filter((p) => !declaredPaths.includes(p))
+  if (absent.length === 0) ok(`AC 1(e): the manifest carries all ${REQUIRED_MODULES.length} required modules`)
+  else fail(`AC 1(e): ${absent.length} required module(s) are missing from the manifest: ${absent.join(', ')}`)
 }
 
 // AC 1(d) — declared rendersDom vs derived. Compared rather than trusted: the
@@ -153,41 +155,6 @@ const measureOf = (m) => {
   }
   if (wrong.length === 0) ok(`AC 1(d): declared rendersDom matches the derived value for every measured module`)
   else fail(`AC 1(d): ${wrong.length} rendersDom mismatch(es): ${wrong.join('; ')}`)
-}
-
-// AC 1(e) — the manifest carries every path the PHASE FILE's expected list
-// names. The phase file is the plan; this is the diff against it.
-//
-// ⚠ The expected list is parsed out of the phase file rather than repeated here.
-// A copy in this script would be a second list free to drift from the plan it
-// exists to check, and the drift would be invisible: both would agree with each
-// other and neither with the tree.
-{
-  if (!existsSync(join(ROOT, PHASE_FILE))) {
-    fail(`AC 1(e): the phase file ${PHASE_FILE} does not exist, so the expected-module list could not be read`)
-  } else {
-    const body = readFileSync(join(ROOT, PHASE_FILE), 'utf8')
-    // ⚠ The section is bounded at BOTH ends. Splitting on the heading alone
-    // takes everything after it, and the phase file's own Verification section
-    // further down is also a checklist of backticked items — so the first
-    // version of this parser returned `pnpm typecheck`, `pnpm build` and
-    // `/reader` as "expected module paths" and reported ten of them missing
-    // from the manifest. It failed loudly rather than silently, which is the
-    // only reason it was cheap to find; a parser that over-matched in the other
-    // direction would have passed while checking the wrong list.
-    const after = body.split('### The expected-module path list')[1] ?? ''
-    const section = after.split(/^## /m)[0]
-    const expected = [...section.matchAll(/^- \[[ x]\] `([^`]+)`/gm)].map((m) => m[1])
-    // Anti-vacuity: an empty list would make the check below pass by having
-    // nothing to test, which is the exact shape this repo keeps re-finding.
-    if (expected.length === 0) {
-      fail(`AC 1(e): parsed ZERO expected module paths out of ${PHASE_FILE} — the check below would pass vacuously. Fix the PARSER or the phase file, never the check`)
-    } else {
-      const absent = expected.filter((p) => !declaredPaths.includes(p))
-      if (absent.length === 0) ok(`AC 1(e): the manifest carries all ${expected.length} paths from the phase file's expected list`)
-      else fail(`AC 1(e): ${absent.length} expected path(s) are missing from the manifest: ${absent.join(', ')}`)
-    }
-  }
 }
 
 // Comments out. Shared by AC 1(f)'s occurrence check and by AC 4(a)'s
@@ -239,7 +206,7 @@ const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(
   else fail(`AC 1(f): duplicate testid(s): ${dupes.join('; ')}`)
   if (absent.length === 0) ok(`AC 1(f): every declared testid occurs in its own module`)
   else fail(`AC 1(f): ${absent.length} testid(s) declared but not rendered: ${absent.join('; ')}`)
-  // Anti-vacuity, same shape as AC 1(e)'s: with no testids declared at all,
+  // Anti-vacuity: with no testids declared at all,
   // both checks above pass by finding nothing to test.
   if (seen.size > 0) ok(`AC 1(f): the testid checks had something to test (${seen.size})`)
   else fail('AC 1(f): NO testids are declared in the manifest — both checks above are passing vacuously')
@@ -317,9 +284,9 @@ const routeIdentityEnv = (file) => {
     // `useQuery(` call reached by three manifest modules pass green — the same
     // class of unstated narrowing the environment half was blocking for.
     for (const r of meas.reachesFetch) offenders.push(`${m.path} reaches fetch in ${r.file} (via ${r.via.join(' → ')})`)
-    for (const r of meas.reachesUseQuery ?? [])
+    for (const r of meas.reachesUseQuery)
       offenders.push(`${m.path} reaches useQuery in ${r.file} (via ${r.via.join(' → ')})`)
-    for (const r of meas.reachesAxios ?? [])
+    for (const r of meas.reachesAxios)
       offenders.push(`${m.path} reaches axios in ${r.file} (via ${r.via.join(' → ')})`)
     for (const r of meas.reachesEnvRead) {
       const env = routeIdentityEnv(r.file)
@@ -369,10 +336,6 @@ for (const [label, key, ac, entryPath] of [
   ['reader.tsx', 'readerReach', 'AC 27', 'src/app/_frontend/reader.tsx'],
   ['demo.tsx', 'demoReach', 'AC 26(a)', 'src/app/_frontend/demo.tsx'],
 ]) {
-  if (AC27_ONLY && key === 'demoReach') {
-    console.log(`  (--ac27-only: ${ac} not run. It cannot pass before phase 3, and this flag exists so phase 1 can gate on the half that can.)`)
-    continue
-  }
   const reach = report[key]
   if (!reach || reach.missing) {
     fail(`${ac}: ${label} was not measured`)

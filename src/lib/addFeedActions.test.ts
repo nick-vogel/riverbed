@@ -55,10 +55,9 @@ describe('serverReason', () => {
       ],
     }
     const reason = await serverReason(response(400, payloadValidation))
-    expect(reason).toBe('The following field is invalid: User')
     // The distinction the ordering exists for: the fallback alone would not
     // have told anyone which field was at fault, which is how the bug hid.
-    expect(reason).toContain('User')
+    expect(reason).toBe('The following field is invalid: User')
   })
 
   it('falls back to the nested field message when there is no summary', async () => {
@@ -203,8 +202,6 @@ describe('pollFeedAdd', () => {
     // "Could not add that feed." is the message this replaces.
     expect(result).toEqual({ ok: false, error: 'No feed found at that URL.' })
     expect(spies.order).toEqual([])
-    expect(spies.trackSpy).not.toHaveBeenCalled()
-    expect(spies.moveSubscriptionFolder).not.toHaveBeenCalled()
   })
 
   it('bounds out on a doc that never leaves queued, and fires nothing', async () => {
@@ -219,8 +216,6 @@ describe('pollFeedAdd', () => {
     expect(result).toEqual({ ok: false, error: 'Adding that feed timed out.' })
     expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(spies.order).toEqual([])
-    expect(spies.trackSpy).not.toHaveBeenCalled()
-    expect(spies.moveSubscriptionFolder).not.toHaveBeenCalled()
   })
 })
 
@@ -290,7 +285,6 @@ describe('formatOpmlImportSummary', () => {
       // Exact equality, not `not.toContain`. A substring check stays green
       // against any reworded version of the same false claim.
       expect(out).toBe('Import complete.')
-      expect(out).not.toMatch(/already subscribed/i)
     }
   })
 

@@ -1,6 +1,7 @@
 import type { Payload, PayloadRequest, Where } from 'payload'
 import { describe, expect, it } from 'vitest'
 
+import { evaluateWhere } from '../test/evaluateWhere'
 import { probeNewItems } from './newItemsProbe'
 
 // The dot must rise ONCE per finished crawl, not once per feed the crawl walks.
@@ -23,46 +24,16 @@ import { probeNewItems } from './newItemsProbe'
 // `not_equals` is modelled the way Mongo's `$ne` behaves: an item with NO
 // `createdByJob` matches it. That is the untagged half of scenario (c), and it is
 // also the exact reason Step 4's threading needed its own mutation control.
+//
+// WHAT THIS CANNOT OBSERVE. No query here runs against Mongo, so how Mongo reads
+// `$ne` on a missing field is assumed. `node scripts/gate-probe.mjs` runs the
+// probe's cursor and scope clauses for real. No gate covers the cycle clause yet:
+// by hand, start a poll cycle that adds items with the reader open, and see that
+// the dot stays down until the cycle ends.
 
 const CURSOR = '2026-08-23T10:00:00.000Z'
 
 type SeedItem = { id: string; feed: string; createdAt: string; createdByJob?: string }
-
-const matches = (item: SeedItem, where: Where): boolean => {
-  if (Array.isArray(where.and)) return where.and.every((w) => matches(item, w as Where))
-  if (Array.isArray(where.or)) return where.or.some((w) => matches(item, w as Where))
-
-  for (const [field, condition] of Object.entries(where)) {
-    const value = (item as unknown as Record<string, unknown>)[field]
-    for (const [op, operand] of Object.entries(condition as Record<string, unknown>)) {
-      switch (op) {
-        case 'equals':
-          if (String(value) !== String(operand)) return false
-          break
-        case 'in':
-          if (!(operand as unknown[]).map(String).includes(String(value))) return false
-          break
-        case 'not_equals':
-          // Mongo's `$ne` MATCHES a document whose field is absent, and the probe
-          // depends on that: items written before `createdByJob` existed, and
-          // every item a manual kick wrote, must stay visible.
-          if (value != null && String(value) === String(operand)) return false
-          break
-        case 'greater_than':
-          if (!(value != null && String(value) > String(operand))) return false
-          break
-        case 'greater_than_equal':
-          if (!(value != null && String(value) >= String(operand))) return false
-          break
-        default:
-          // A new operator must be modelled here rather than silently ignored:
-          // an unmodelled clause would read as "matches everything".
-          throw new Error(`unmodelled query operator: ${op}`)
-      }
-    }
-  }
-  return true
-}
 
 const mkPayload = (opts: {
   items: SeedItem[]
@@ -88,7 +59,7 @@ const mkPayload = (opts: {
         case 'items': {
           const where = args.where as Where
           itemQueries.push(where)
-          return { docs: opts.items.filter((item) => matches(item, where)).slice(0, 1) }
+          return { docs: opts.items.filter((item) => evaluateWhere(item, where)).slice(0, 1) }
         }
         default:
           throw new Error(`unexpected find on ${args.collection}`)

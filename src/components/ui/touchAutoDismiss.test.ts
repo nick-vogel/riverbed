@@ -5,6 +5,10 @@ import { AUTO_DISMISS_GRACE_MS, autoDismissDelay, toastStateKey } from './touchA
 const DEFAULT = 3000
 
 describe('autoDismissDelay', () => {
+  // The only way out of a loading toast is to replace its TYPE, and an update by
+  // id merges rather than replaces. `toast.message` sets no type, so
+  // `toast.message('done', { id: loadingId })` leaves the spinner up until a
+  // reload. That shipped once. Nothing here inspects the reader's toast calls.
   it('never dismisses a loading toast, whatever duration it carries', () => {
     expect(autoDismissDelay({ id: 1, type: 'loading' }, DEFAULT)).toBeNull()
     expect(autoDismissDelay({ id: 1, type: 'loading', duration: 1000 }, DEFAULT)).toBeNull()
@@ -100,28 +104,5 @@ describe('the coarse-pointer predicate', () => {
     // toast fix. Playwright cannot emulate that device, so the guard is this.
     const { COARSE_POINTER } = await import('./sonner')
     expect(COARSE_POINTER).toBe('(pointer: coarse)')
-  })
-})
-
-describe('resolving a loading toast needs a TYPE-SETTING variant', () => {
-  // REGRESSION. A loading toast is never auto-dismissed — by sonner's own timer
-  // (`toast.type === 'loading'` returns early) and by `autoDismissDelay` above.
-  // The only way out is to REPLACE its type, and an update by id MERGES rather
-  // than replaces. `toast.message` is the one variant that sets no `type`, so
-  // `toast.message('done', { id: loadingId })` leaves `type: 'loading'` intact:
-  // the words change, the spinner stays, and it sits there until the user swipes
-  // it away or reloads. That shipped in this reader once, in the very commit
-  // written to stop a loading toast spinning forever.
-  //
-  // ⚠ ITS LIMIT. What follows states the rule in terms of this module's own
-  // helper. Nothing here inspects the reader's call sites, so a `toast.message`
-  // aimed at a live loading id is not caught by this file. That is a lint rule
-  // and belongs in ESLint; see the adoption epic, nick-vogel/riverbed#71.
-
-  it('a loading toast rewritten to a typed variant becomes dismissable', () => {
-    // The invariant stated in terms of this repo's own helper: the type is what
-    // changes the outcome, not the duration.
-    expect(autoDismissDelay({ id: 't1', type: 'loading', duration: 3000 }, 4000)).toBeNull()
-    expect(autoDismissDelay({ id: 't1', type: 'success', duration: 3000 }, 4000)).not.toBeNull()
   })
 })

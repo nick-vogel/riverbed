@@ -72,8 +72,7 @@ const browser = await chromium.launch({ headless: true })
   assert(await video.getAttribute('autoplay') !== null, 'hero video has autoplay')
   assert(await video.getAttribute('muted') !== null, 'hero video has muted')
   assert(await video.getAttribute('loop') !== null, 'hero video has loop')
-  const playsinline = (await video.getAttribute('playsinline')) !== null || (await video.getAttribute('playsInline')) !== null
-  assert(playsinline, 'hero video has playsinline')
+  assert(await video.getAttribute('playsinline') !== null, 'hero video has playsinline')
   // Poster is a CSS background-image on the wrapping container, not the
   // native <video poster> attribute — deliberately, so it doesn't register
   // as an LCP candidate (see the LCP assertion below and the component's
@@ -115,7 +114,12 @@ const browser = await chromium.launch({ headless: true })
         setTimeout(() => resolve('TIMEOUT'), 3000)
       }),
   )
-  assert(lcpTag !== 'VIDEO', `LCP element is not the <video> (was: ${lcpTag})`)
+  // The probe answers null or 'TIMEOUT' when it read no element, and neither is
+  // an answer to the question.
+  assert(
+    lcpTag !== null && lcpTag !== 'TIMEOUT' && lcpTag !== 'VIDEO',
+    `an LCP element was read and it is not the <video> (was: ${lcpTag})`,
+  )
 
   await ctx.close()
 }
@@ -185,6 +189,9 @@ for (const theme of THEMES) {
     `${theme}: poster background-image is the ${theme} variant (got ${bg})`,
   )
 
+  const active = `riverbed-walkthrough-${theme}.mp4`
+  for (let i = 0; i < 40 && !requested.has(active); i++) await page.waitForTimeout(200)
+  assert(requested.has(active), `${theme}: the ${theme} variant was fetched (fetched: ${[...requested].join(', ') || 'none'})`)
   const other = theme === 'light' ? 'dark' : 'light'
   assert(
     !requested.has(`riverbed-walkthrough-${other}.mp4`),

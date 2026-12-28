@@ -18,9 +18,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createFixtureAdapter, DEMO_CAPABILITIES, readThemePref, subscribeThemePref } from './readerFixtureAdapter'
+import { createFixtureAdapter, DEMO_CAPABILITIES } from './readerFixtureAdapter'
 import { DEMO_FEEDS, DEMO_ITEMS } from '../../fixtures/demoData'
-import { themeChangeEvent, themeLocalStorageKey } from '../../providers/Theme/shared'
+import { readThemePref, subscribeThemePref, themeChangeEvent, themeLocalStorageKey } from '../../providers/Theme/shared'
 
 describe('readThemePref', () => {
   beforeEach(() => {
@@ -404,13 +404,6 @@ describe('createFixtureAdapter — save and the outbox', () => {
     expect(await adapter.listOutbox()).toEqual([])
     expect(adapter.getCapture(saveId!)).toBeNull()
     expect((await adapter.listUnread({})).items.map((i) => i.id)).toContain(item.id)
-  })
-
-  it('clears an error on retry', async () => {
-    const adapter = createFixtureAdapter()
-    const { saveId } = await adapter.save(DEMO_ITEMS[0]!.id, 'why')
-    await adapter.retrySave(saveId!)
-    expect((await adapter.listOutbox())[0]!.status).toBe('pending')
   })
 
   // The Remove/Retry pair is reachable in either order from a stale render, so

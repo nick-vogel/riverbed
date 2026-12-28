@@ -53,13 +53,6 @@ import { fileURLToPath } from 'node:url'
 
 import { findWorktree, resolveDatabaseName, mongoUrl as rawMongoUrl } from './mongo-url.mjs'
 
-// Re-exported so a caller needs ONE import for every lane-scoped value. The sweep
-// moved every `./lib/mongo-url.mjs` import in `scripts/` here, and
-// `lane.test.mjs` fails the build if one comes back: a caller that reaches past
-// this module gets the database without the all-or-none rule, which is half a
-// lane and therefore the hazard.
-export { databaseNameFrom, findWorktree, resolveDatabaseName } from './mongo-url.mjs'
-
 /** The directory this file lives in. See `mongo-url.mjs` for why nothing else. */
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
 

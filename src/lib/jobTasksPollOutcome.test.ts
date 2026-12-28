@@ -194,8 +194,7 @@ describe('pollFeedsHandler poll-outcomes writes', () => {
     // singleton shared across cycles, so an omitted key leaves the PREVIOUS
     // cycle's number sitting under this cycle's `failed`. `writePollOutcome`
     // sends explicit nulls, which is what actually clears the field.
-    // `src/lib/pollOutcome.test.ts` proves the merged row, which this stand-in
-    // cannot: it records writes rather than applying them.
+    // `src/lib/pollOutcome.test.ts` proves the merged row.
     const failed = pollWrites(writes)[1]
     for (const key of COUNT_KEYS) expect(failed).toHaveProperty(key, null)
   })

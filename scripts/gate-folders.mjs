@@ -1,18 +1,10 @@
 // Reader v2 Phase 2 Step 1 gate: Folders collection CRUD, feed assignment +
 // reassignment, delete-keeps-feeds (never deletes the subscription, only
-// nulls its folder relationship), cross-user isolation (AC 14), and the
-// migrate-folders.mjs backfill (empty/whitespace text -> ungrouped, never a
-// ""-named Folder; idempotent on a second run).
+// nulls its folder relationship), and cross-user isolation (AC 14).
 import { chromium } from 'playwright'
-import { execFileSync } from 'node:child_process'
-import { MongoClient, ObjectId } from 'mongodb'
+import { MongoClient } from 'mongodb'
 import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
-import { runFromRepoRoot } from './lib/repo-root.mjs'
-
-// Run in THIS checkout, whatever directory the caller is standing in. Must come
-// before any relative path or spawned child. See lib/repo-root.mjs.
-runFromRepoRoot()
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
@@ -57,9 +49,6 @@ const stamp = Date.now()
 const ctxA = await browser.newContext()
 const pA = await ctxA.newPage()
 await otpLogin(pA, `gate-folders-a-${stamp}@riverbed.test`)
-const meA = await ctxA.request.get(`${BASE}/api/users/me`).then((r) => r.json())
-const userIdA = String(meA?.user?.id)
-assert(Boolean(userIdA) && userIdA !== 'undefined', 'user A id resolved')
 
 const ctxB = await browser.newContext()
 const pB = await ctxB.newPage()
@@ -111,8 +100,15 @@ const privateRes = await ctxA.request.post(`${BASE}/api/folders`, { data: { name
 const privateFolder = (await privateRes.json()).doc
 const bGet = await ctxB.request.get(`${BASE}/api/folders/${privateFolder.id}`)
 assert(bGet.status() >= 400, `B cannot read A's folder by id (${bGet.status()})`)
+// B gets a folder too, so an error body or an empty list cannot read as privacy.
+const bOwnRes = await ctxB.request.post(`${BASE}/api/folders`, { data: { name: 'B own' } })
+const bOwn = (await bOwnRes.json()).doc
 const bList = await ctxB.request.get(`${BASE}/api/folders?limit=100`).then((r) => r.json())
-assert(!bList.docs?.some((d) => String(d.id) === String(privateFolder.id)), "A's folder does not appear in B's folder list")
+const bListed = (bList.docs ?? []).map((d) => String(d.id))
+assert(
+  bListed.length === 1 && bListed[0] === String(bOwn?.id),
+  `B's folder list holds B's own folder and nothing of A's (${bListed.length} listed)`,
+)
 const bPatch = await ctxB.request.patch(`${BASE}/api/folders/${privateFolder.id}`, { data: { name: 'Hijacked' } })
 assert(bPatch.status() >= 400, `B cannot rename A's folder (${bPatch.status()})`)
 const bDelete = await ctxB.request.delete(`${BASE}/api/folders/${privateFolder.id}`)
@@ -120,69 +116,6 @@ assert(bDelete.status() >= 400, `B cannot delete A's folder (${bDelete.status()}
 const stillThere = await ctxA.request.get(`${BASE}/api/folders/${privateFolder.id}`)
 assert(stillThere.status() === 200, "A's folder is unaffected by B's attempts")
 
-// ---- migration: text folder -> relationship; empty/whitespace -> ungrouped; idempotent ----
-const mongo = new MongoClient(MONGO)
-await mongo.connect()
-const db = mongo.db()
-const feedsCol = db.collection('feeds')
-const subsCol = db.collection('subscriptions')
-const foldersCol = db.collection('folders')
-
-const legacyFeedId = (
-  await feedsCol.insertOne({
-    url: `https://gate-folders-legacy-${stamp}.invalid/feed`,
-    canonicalUrl: `gate-folders-legacy-${stamp}.invalid/feed`,
-    title: 'Legacy Migration Feed',
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  })
-).insertedId
-const legacySubId = (
-  await subsCol.insertOne({
-    user: new ObjectId(userIdA),
-    feed: legacyFeedId,
-    folder: 'LegacyFolder',
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  })
-).insertedId
-
-const blankFeedId = (
-  await feedsCol.insertOne({
-    url: `https://gate-folders-blank-${stamp}.invalid/feed`,
-    canonicalUrl: `gate-folders-blank-${stamp}.invalid/feed`,
-    title: 'Blank Folder Feed',
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  })
-).insertedId
-const blankSubId = (
-  await subsCol.insertOne({
-    user: new ObjectId(userIdA),
-    feed: blankFeedId,
-    folder: '   ',
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  })
-).insertedId
-
-execFileSync('node', ['scripts/migrate-folders.mjs'], { stdio: 'inherit' })
-
-const legacySubAfter = await subsCol.findOne({ _id: legacySubId })
-assert(legacySubAfter?.folder instanceof ObjectId, 'legacy text-folder subscription repointed to an ObjectId relationship')
-const legacyFolderDoc = await foldersCol.findOne({ _id: legacySubAfter.folder })
-assert(legacyFolderDoc?.name === 'LegacyFolder', `migrated Folder doc has the right name (${legacyFolderDoc?.name})`)
-assert(String(legacyFolderDoc?.user) === userIdA, 'migrated Folder doc is owned by the right user')
-
-const blankSubAfter = await subsCol.findOne({ _id: blankSubId })
-assert(blankSubAfter?.folder === null, 'whitespace-only folder text migrates to ungrouped (null)')
-const emptyFolderExists = await foldersCol.findOne({ user: new ObjectId(userIdA), name: '' })
-assert(!emptyFolderExists, 'no ""-named Folder was created for the whitespace fixture')
-
-const secondRun = execFileSync('node', ['scripts/migrate-folders.mjs'], { encoding: 'utf8' })
-assert(/: 0 subscription\(s\) with a text folder found/.test(secondRun), 'second migration run finds zero candidates (idempotent)')
-
-await mongo.close()
 await browser.close()
 if (failures > 0) {
   console.error(`gate-folders: ${failures} failure(s)`)

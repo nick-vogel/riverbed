@@ -229,7 +229,10 @@ try {
 
   const openReader = async () => {
     await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
-    await page.click(`[data-testid="feed-row"][data-feed-id="${feedId}"]`, { position: { x: 8, y: 8 } })
+    const feedOpened = await page
+      .click(`[data-testid="feed-row"][data-feed-id="${feedId}"]`, { position: { x: 8, y: 8 }, timeout: 5000 })
+      .then(() => true, () => false)
+    if (!feedOpened) assert(false, 'openReader: the fixture feed could not be opened from the sidebar')
     await sleep(500)
   }
   await openReader()
@@ -258,13 +261,16 @@ try {
     return true
   }
 
+  const firstRowId = () =>
+    page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id', { timeout: 5000 }).catch(() => null)
+
   // CASE A1 — AC 11, the immediate-removal path. A list row save with no sheet
   // open. Prompt close, row removal and the count are all observable here.
   const countBefore = await feedCount()
   assert(countBefore === ITEM_COUNT, `sidebar unread count starts at ${ITEM_COUNT} (saw ${countBefore})`)
 
   // Resolved from what is on screen, never from a fixture index.
-  const targetA = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const targetA = await firstRowId()
   assert(Boolean(targetA) && (await rowFor(targetA).count()) === 1, 'Case A1: a target row is present')
   if (!targetA) {
     // THROWN, not `process.exit`. `process.exit` terminates immediately and
@@ -304,7 +310,7 @@ try {
   // STAYS (dimmed) and the removal defers to the next article change / close.
   // This is the positive assertion that existing semantics did not regress.
   await openReader()
-  const targetB = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const targetB = await firstRowId()
   assert(Boolean(targetB) && targetB !== targetA, 'Case A2: a fresh target row is present')
 
   await rowFor(targetB).locator('[data-testid="open-item"]').click()
@@ -349,9 +355,6 @@ try {
   // surface that wrote any of them — or that reopened the prompt — would clobber
   // a draft belonging to a different item.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   const rowIds = await page.locator('[data-testid="unread-item"]').evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-item-id')),
@@ -443,7 +446,7 @@ try {
   // surface that OUTLIVES the prompt — the failure mode being a warning wired to
   // the prompt's own body, which would now never be seen.
   await openReader()
-  const itemC = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemC = await firstRowId()
   assert(Boolean(itemC), 'Case C: a target row is present')
 
   assert(
@@ -527,10 +530,9 @@ try {
 
   // --- AC 16, structural. The unit test CANNOT reach this. ---
   //
-  // `optimisticMutation.test.ts` proves the arithmetic of a simulated stale read;
-  // it injects `readPriorState` and never touches `reader.tsx`, so reverting the
-  // real call site to `stateById[itemId]` leaves all 44 unit tests green. The
-  // repo's own doctrine says as much (`reader/mutationKeys.ts`, on
+  // `optimisticMutation.test.ts` covers `markCountDelta` and never touches
+  // `reader.tsx`, so reverting the real call site to `stateById[itemId]` leaves
+  // every unit test green. The repo's own doctrine says as much (`reader/mutationKeys.ts`, on
   // `markCountDelta`: "A test that drives
   // a fake counter through the helper does NOT prove the closure is gone"). This
   // is the assertion that does.
@@ -558,7 +560,7 @@ try {
 
   // --- Case D, RUNTIME half. This is the part that can actually fail. ---
   await openReader()
-  const itemD1 = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemD1 = await firstRowId()
   assert(Boolean(itemD1), 'Case D: a target row is present for the success branch')
 
   // Success branch: exactly one `save_created`, and never `demo_save`.
@@ -579,7 +581,7 @@ try {
   // Failure branch: none at all. This is the clause the structural half cannot
   // reach, and the reason the runtime half exists.
   await openReader()
-  const itemD2 = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemD2 = await firstRowId()
   assert(Boolean(itemD2) && itemD2 !== itemD1, 'Case D: a fresh target row is present for the failure branch')
   const fromFailure = beacons.length
   await openPrompt(itemD2, 'Case D why-line, failed branch.')
@@ -591,9 +593,6 @@ try {
     beaconsSince(fromFailure, 'save_created') === 0,
     `AC 14: a FAILED save fires zero save_created (got ${beaconsSince(fromFailure, 'save_created')})`,
   )
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   // CASE E — AC 15. The Outbox badge counts the in-flight save WITHOUT a
   // synthetic row in `outbox`, and never dips on the way to the reconciled count.
@@ -632,7 +631,7 @@ try {
   const badge = page.locator('[data-testid="outbox-pending-count"]')
   const badgeCount = async () => ((await badge.count()) === 0 ? 0 : Number((await badge.textContent())?.trim() || '0'))
 
-  const itemE = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemE = await firstRowId()
   assert(Boolean(itemE), 'Case E: a target row is present')
   const badgeBefore = await badgeCount()
 
@@ -735,7 +734,7 @@ try {
   //    list. So the save is confirmed first and left in flight, then the view
   //    changes to Outbox to start the poll.
   await openReader()
-  const itemF = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemF = await firstRowId()
   assert(Boolean(itemF) && itemF !== itemE, 'Case E (5): a fresh target row is present')
 
   const badgeBefore5 = await badgeCount()
@@ -795,10 +794,7 @@ try {
   // the newer one: the recovery affordance itself destroys the capture it exists
   // to protect.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
-  const itemG = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemG = await firstRowId()
   assert(Boolean(itemG), 'Case F1: a target row is present')
 
   const WHY_OLD = 'Case F1 abandoned why-line.'
@@ -838,10 +834,7 @@ try {
   // product limitation, recorded rather than worked around, and it is why this
   // case tests the reachable direction only.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
-  const itemH = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemH = await firstRowId()
   assert(Boolean(itemH) && itemH !== itemG, 'Case F2: a fresh target row is present')
 
   // Confirm from inside the item's own sheet — the DEFERRED branch.
@@ -896,10 +889,7 @@ try {
   // a forced click reported success and issued no request at all. A toast whose
   // entire purpose is an action has to outrank the surface it appears over.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
-  const itemI = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemI = await firstRowId()
   assert(Boolean(itemI), 'Case F3: a target row is present')
 
   await openPrompt(itemI, 'Case F3 why-line.')
@@ -937,7 +927,7 @@ try {
   // and the OPML import raises exactly that with copy telling the user to keep
   // reading. So the escape must be scoped to the action button alone.
   await openReader()
-  const itemJ = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemJ = await firstRowId()
   if (await openPrompt(itemJ, 'Case F3b why-line.')) {
     await rowFor(itemJ).locator('[data-testid="confirm-save"]').click()
     await sleep(250)
@@ -978,10 +968,7 @@ try {
   // zero toasts as often as four. This tests the same CSS rule against the same
   // real element, deterministically.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
-  const itemL = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemL = await firstRowId()
   if (await openPrompt(itemL, 'Case F3c why-line.')) {
     await rowFor(itemL).locator('[data-testid="confirm-save"]').click()
     await sleep(250)
@@ -1007,9 +994,6 @@ try {
       )
     }
   }
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   // CASE H — the failure is reachable BY KEYBOARD while a sheet is open.
   //
@@ -1019,10 +1003,8 @@ try {
   // z-index or pointer-events fixes. The sheet therefore renders its own copy
   // of the failure, inside the trap.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
-  const itemM = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemM = await firstRowId()
+  assert(Boolean(itemM), 'Case H: a target row is present')
   if (itemM) {
     // Confirm from the item's own sheet, and fail it.
     await rowFor(itemM).locator('[data-testid="open-item"]').click()
@@ -1095,10 +1077,7 @@ try {
   // The deferred branch keeps the row, which is the only state in which a user
   // can confirm twice on one item.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
-  const itemK = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
+  const itemK = await firstRowId()
   const SECOND_DRAFT = 'Case G second draft, which must survive the refusal.'
   assert(Boolean(itemK), 'Case G: a target row is present')
   if (itemK) {

@@ -49,11 +49,10 @@
 //
 // Without the commit switch it reports what it would do and writes nothing.
 //
-// ⚠ The commit switch is an ENV VAR, not a CLI flag, for the same reason
-// `migrate-reddit-canonical.ts` uses one: `pnpm payload run <script> --commit`
-// does NOT forward the flag, so `process.argv` never sees it and the script
-// reports DRY RUN while looking like it ran. `--commit` is still accepted for
-// the case where argv does arrive.
+// ⚠ The commit switch is an ENV VAR, not a CLI flag, because
+// `pnpm payload run <script> --commit` does NOT forward the flag, so
+// `process.argv` never sees it and the script reports DRY RUN while looking
+// like it ran. `--commit` is still accepted for the case where argv does arrive.
 //
 // TypeScript, not .mjs, so it can IMPORT the shared Reddit host-class predicate
 // instead of hand-copying the hostname test (Reddit rate-limits spec, AC 9). A

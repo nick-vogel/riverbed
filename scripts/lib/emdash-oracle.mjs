@@ -58,10 +58,10 @@ export const EM_DASH = '\u2014'
 // shallow-checkout version of this bug had already been diagnosed by reading
 // and the reading was wrong: `fetch-depth: 0` supplies the HISTORY but not the
 // local BRANCH, so it fixes the first symptom and not this one.
-export const BASE_REFS = ['main', 'origin/main']
+const BASE_REFS = ['main', 'origin/main']
 
 /** Application source. Everything outside it is developer-facing by definition. */
-export const SOURCE_SCOPE = 'src/'
+const SOURCE_SCOPE = 'src/'
 
 /** `'...'`, `"..."` and a backtick pair, escapes respected. */
 const STRING_LITERAL = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g
@@ -237,10 +237,9 @@ const positiveControl = ({ git, resolves, base, baseRef }) => {
  * @param {object} options
  * @param {string} options.root Directory of the checkout to grade.
  * @param {NodeJS.ProcessEnv} [options.env] Environment for the git subprocesses.
- * @param {string[]} [options.baseRefs] Candidate base refs, tried in order.
  * @returns {{ ok: boolean, message: string }[]} One verdict per line the caller should report. Never empty.
  */
-export function emDashVerdicts({ root, env = envWithoutGitDiscovery(), baseRefs = BASE_REFS } = {}) {
+export function emDashVerdicts({ root, env = envWithoutGitDiscovery() } = {}) {
   // `cwd` alone does NOT aim git: an ambient GIT_DIR overrides cwd-based
   // discovery, and git exports it to hook subprocesses. Without the cleaned
   // environment, running from a hook diffed another repository and this check
@@ -257,7 +256,7 @@ export function emDashVerdicts({ root, env = envWithoutGitDiscovery(), baseRefs 
     }
   }
 
-  const baseRef = baseRefs.find(resolves) ?? null
+  const baseRef = BASE_REFS.find(resolves) ?? null
   let base = ''
   let diff = ''
   try {
@@ -267,7 +266,7 @@ export function emDashVerdicts({ root, env = envWithoutGitDiscovery(), baseRefs 
     // than returned so it takes the SAME reporting path as a merge-base error.
     if (!baseRef) {
       throw new Error(
-        `neither ${baseRefs.join(' nor ')} resolves in this checkout. Fix the CHECKOUT (CI needs actions/checkout with fetch-depth: 0, which fetches the history these refs live in), never this check`,
+        `neither ${BASE_REFS.join(' nor ')} resolves in this checkout. Fix the CHECKOUT (CI needs actions/checkout with fetch-depth: 0, which fetches the history these refs live in), never this check`,
       )
     }
     base = git(['merge-base', baseRef, 'HEAD']).trim()

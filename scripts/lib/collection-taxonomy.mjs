@@ -158,28 +158,28 @@ export const COLLECTIONS = Object.freeze({
 
   // --- our own TTL collections, written through the raw driver --------------
   //
-  // Each one creates its own index lazily, on first use, guarded by a
-  // module-level flag. `scripts/check-indexes.mjs` asserts the index is really
-  // there, because a declared index is not a created one.
+  // `ttlWindow.ts` creates each one's index lazily, on first use.
+  // `scripts/check-indexes.mjs` asserts the index is really there, because a
+  // declared index is not a created one.
   authOtpCounters: {
     reason: 'expires',
     expiryField: 'expiresAt',
-    createdBy: 'src/lib/auth.ts',
+    createdBy: 'src/lib/ttlWindow.ts',
   },
   feedFetchClaims: {
     reason: 'expires',
     expiryField: 'expiresAt',
-    createdBy: 'src/lib/feedClaim.ts',
+    createdBy: 'src/lib/ttlWindow.ts',
   },
   manualRefreshLimits: {
     reason: 'expires',
     expiryField: 'expiresAt',
-    createdBy: 'src/lib/refreshLimit.ts',
+    createdBy: 'src/lib/ttlWindow.ts',
   },
   waitlistLimits: {
     reason: 'expires',
     expiryField: 'expiresAt',
-    createdBy: 'src/lib/waitlistLimit.ts',
+    createdBy: 'src/lib/ttlWindow.ts',
     crossRun: true,
     crossRunNote:
       'FIVE submits per IP per hour, and the counter is pinned at the first insert rather than rolling, so the TTL is an hour whatever the traffic. The IP resolves to the literal `unknown` for every local run (src/lib/waitlistLimit.ts takes it from the forwarding headers, which nothing sets on loopback), so every run on this machine shares ONE key. gate-analytics spends two of the five on every run, so the third run inside an hour is refused, the form shows an error instead of the already-joined state, and the gate reports a product failure that is not real.',
@@ -581,13 +581,6 @@ const FIXTURE_HOST_RULES = [
   // `r/gate\d` matches all six and no real subreddit anyone subscribes to.
   // The host alternation is a suffix match on `reddit.com`, never a substring,
   // so `notreddit.com/r/gate1757…` does not match.
-  //
-  // ONE SUBREDDIT FIXTURE IN THE REPOSITORY IS UNSTAMPED AND IS THEREFORE OUT OF
-  // REACH, deliberately: `gate-reddit-migration.mjs` writes `r/gatesub`. It was
-  // not in the measurement because it never leaks, inserting straight into Mongo
-  // and deleting its own rows in a `finally`. Dropping the digit to cover it
-  // would buy nothing and would put `r/gatekeeping` inside the rule, which is
-  // the trade this whole module exists to refuse.
   String.raw`(?:[^/?#@]*\.)?reddit\.com/r/gate\d`,
 ]
 

@@ -38,9 +38,8 @@ export function RefreshMarkControls(props) {
   // undo variant state
   const [toast, setToast] = useState(openProp ?? false);
   const timer = useRef(null);
-  useEffect(() => { if (openProp != null) setToast(openProp); }, [openProp]);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const toastOpen = variant === "undo" && toast;
+  const toastOpen = variant === "undo" && (openProp ?? toast);
 
   const bar = el("div", { style: { display: "flex", alignItems: "center", gap: 8, whiteSpace: "nowrap" } },
     el("button", { type: "button", onClick: () => onRefresh && onRefresh(), disabled: refreshing, style: {

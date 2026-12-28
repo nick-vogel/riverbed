@@ -1,19 +1,14 @@
 // Reader v2 Phase 1 Step 1 gate: the read-model collapse (AC 1, backend of AC 8).
 // Proves:
-//   (a) the retired `dismiss` action is rejected at the HTTP surface (400);
-//   (b) a pre-migration item-states doc (dismissedAt set, readAt empty) lands
-//       in GET /app-reader/recently-read after migrate-read-model.mjs runs;
-//   (c) the mark endpoint's returned `state` carries neither `pinned` nor
-//       `dismissedAt` — read = done, one field.
+//   (a) an action outside the route's own list is rejected at the HTTP surface
+//       (400), even one the function behind it accepts;
+//   (b) marking an item read sets its `readAt`;
+//   (c) an item marked read is in GET /app-reader/recently-read, and marking it
+//       unread again takes it out;
+//   (d) a bulk mark-all lands its items in GET /app-reader/recently-read.
 import { chromium } from 'playwright'
-import { MongoClient, ObjectId } from 'mongodb'
-import { execFileSync } from 'node:child_process'
+import { MongoClient } from 'mongodb'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
-import { runFromRepoRoot } from './lib/repo-root.mjs'
-
-// Run in THIS checkout, whatever directory the caller is standing in. Must come
-// before any relative path or spawned child. See lib/repo-root.mjs.
-runFromRepoRoot()
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
@@ -91,9 +86,8 @@ const mkItem = async (suffix, title) =>
       },
     })
   ).json?.doc?.id
-const itemMigrate = await mkItem('migrate', 'The migrated dismissed article')
 const itemShape = await mkItem('shape', 'The state-shape article')
-assert(Boolean(feedId) && Boolean(itemMigrate) && Boolean(itemShape), 'admin fixture feed + items created')
+assert(Boolean(feedId) && Boolean(itemShape), 'admin fixture feed + item created')
 
 const otpLogin = async (page, email) => {
   await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' })
@@ -116,55 +110,23 @@ const ctx = await browser.newContext()
 const page = await ctx.newPage()
 await otpLogin(page, `gate-read-model-${stamp}@riverbed.test`)
 await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId } })
-const me = await ctx.request.get(`${BASE}/api/users/me`).then((r) => r.json())
-const userId = String(me?.user?.id)
-assert(Boolean(userId) && userId !== 'undefined', `reader user id resolved (${userId})`)
 
-// (a) the retired dismiss action is rejected at the HTTP surface.
-const dismissRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'dismiss' } })
-assert(dismissRes.status() === 400, `dismiss action rejected with 400 (${dismissRes.status()})`)
+// (a) `save` is a real action, and it must stay reachable only through /app-save.
+const saveRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'save' } })
+assert(saveRes.status() === 400, `the save action is rejected on this route with 400 (${saveRes.status()})`)
 
-// (c) marking read returns a state shape with readAt only — no pinned, no dismissedAt.
+// (b) marking read sets readAt.
 const readRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'read' } })
 const readJson = await readRes.json()
 assert(readRes.status() === 200 && readJson.ok && Boolean(readJson.state?.readAt), 'mark read succeeds and sets readAt')
-const stateKeys = Object.keys(readJson.state ?? {})
-assert(!stateKeys.includes('pinned') && !stateKeys.includes('dismissedAt'), `returned state carries no pinned/dismissedAt (keys: ${stateKeys.join(',')})`)
 
-// (b) a pre-migration item-states doc (dismissedAt set, readAt empty) is
-// backfilled by the migration and then appears in Recently Read.
-const mongo = new MongoClient(MONGO)
-await mongo.connect()
-const states = mongo.db().collection('item-states')
-const dismissedAt = new Date('2026-01-05T00:00:00.000Z')
-await states.insertOne({
-  user: new ObjectId(userId),
-  item: new ObjectId(itemMigrate),
-  readAt: null,
-  dismissedAt,
-  createdAt: new Date(),
-  updatedAt: new Date(),
-})
-
-// Before migration: not in Recently Read (no readAt yet).
-const beforeRR = await ctx.request.get(`${BASE}/app-reader/recently-read`).then((r) => r.json())
-assert(!beforeRR.items.some((i) => i.id === itemMigrate), 'pre-migration: dismissed item NOT yet in Recently Read')
-
-// Run the real migration script.
-execFileSync('node', ['scripts/migrate-read-model.mjs'], { stdio: 'inherit' })
-
-const migratedDoc = await states.findOne({ item: new ObjectId(itemMigrate), user: new ObjectId(userId) })
-assert(
-  migratedDoc?.readAt && new Date(migratedDoc.readAt).getTime() === dismissedAt.getTime(),
-  'migration backfilled readAt = dismissedAt',
-)
-
-// Idempotency: a second run changes nothing (0 updated).
-const secondRun = execFileSync('node', ['scripts/migrate-read-model.mjs'], { encoding: 'utf8' })
-assert(/0 updated/.test(secondRun), 'second migration run reports 0 updated (idempotent)')
-
-const afterRR = await ctx.request.get(`${BASE}/app-reader/recently-read`).then((r) => r.json())
-assert(afterRR.ok && afterRR.items.some((i) => i.id === itemMigrate), 'post-migration: dismissed item appears in Recently Read')
+// (c) an unread item keeps its state row with a null readAt, so the query must filter it.
+const recentlyReadIds = async () =>
+  (await ctx.request.get(`${BASE}/app-reader/recently-read`).then((r) => r.json())).items.map((i) => i.id)
+assert((await recentlyReadIds()).includes(itemShape), 'an item marked read is in Recently Read')
+const unreadRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'unread' } })
+assert(unreadRes.status() === 200, `mark unread succeeds (${unreadRes.status()})`)
+assert(!(await recentlyReadIds()).includes(itemShape), 'an item marked unread again is not in Recently Read')
 
 // (d) Step 6 AC 7 invariant: a BULK mark-all lands its items in Recently Read
 // the same way a single Mark read does — it reuses the one item-states write
@@ -181,7 +143,6 @@ assert(bulkMark.ok && bulkMark.markedIds.includes(bulkItem), 'bulk mark-all mark
 const bulkRR = await ctx.request.get(`${BASE}/app-reader/recently-read`).then((r) => r.json())
 assert(bulkRR.items.some((i) => i.id === bulkItem), 'bulk-marked item lands in Recently Read (AC 7 holds for the batch)')
 
-await mongo.close()
 await browser.close()
 if (failures > 0) {
   console.error(`gate-read-model: ${failures} failure(s)`)

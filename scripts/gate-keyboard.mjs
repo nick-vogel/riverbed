@@ -1,8 +1,8 @@
 // Phase 2 (UI overhaul) Step 8 gate: desktop keyboard navigation (AC 23).
 // j/k move a roving selection (exposed via the list's aria-activedescendant,
 // scrolling across the virtualizer window so the ARIA target stays mounted),
-// o/Enter open the selected item in the sheet, m toggles read/unread in BOTH
-// river and triage modes, s opens save-with-why. Shortcuts are inert while
+// o/Enter open the selected item in the sheet, m marks the selected row read in
+// BOTH river and triage modes, s opens save-with-why. Shortcuts are inert while
 // typing in a field, and Esc closes innermost-first (a save prompt inside the
 // sheet before the sheet itself).
 //
@@ -218,8 +218,8 @@ const page = await ctx.newPage()
 // A failed login makes every assertion below meaningless, so bail to the
 // summary rather than run 80 assertions against a logged-out page.
 if (!(await otpLogin(page, `gate-kbd-${stamp}@riverbed.test`))) await endRun()
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: riverFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: triageFeed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: riverFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: triageFeed } })
 
 // Authoritative unread order per feed (the reader renders the same order).
 const unreadItems = async () => (await ctx.request.get(`${BASE}/app-reader/unread`).then((r) => r.json())).items
@@ -485,6 +485,12 @@ assert((await activeDesc()) === selBeforeS, 'Esc closes the list save prompt, se
 
 await page.click(`[data-testid="feed-row"][data-feed-id="${triageFeed}"]`, { position: { x: 8, y: 8 } })
 await sleep(300)
+// The mode is the reader's own setting and not the feed's, so it is switched
+// here for this one press and switched back after it.
+const modePressed = (mode) => page.getAttribute(`[data-testid="mode-${mode}"]`, 'aria-pressed')
+await page.click('[data-testid="mode-triage"]')
+await sleep(300)
+assert((await modePressed('triage')) === 'true', 'the reader is in Triage for the second m press')
 await page.locator('[data-testid="unread-list"]').focus()
 await press('j')
 const beforeTriage = await totalUnread()
@@ -492,6 +498,10 @@ await press('m')
 await sleep(250)
 const afterTriage = await totalUnread()
 assert(afterTriage === beforeTriage - 1, `m marks the selected triage item read: unread ${beforeTriage} -> ${afterTriage}`)
+await page.click('[data-testid="mode-river"]')
+await sleep(300)
+assert((await modePressed('river')) === 'true', 'the reader is back in River for the rest of the run')
+await page.locator('[data-testid="unread-list"]').focus()
 
 await press('j') // select a (still unread) triage row
 // ensure a fresh unread selection exists

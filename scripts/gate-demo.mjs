@@ -126,8 +126,7 @@ assert(
 
 // And the module below it, for the same reason one level down. A direct-import
 // check on captureTemplate.ts alone is defeated by putting the helper in
-// articleToMarkdown.ts and re-exporting it through captureDefaults.ts, which
-// gate-capture-consumers.mjs (direct-import-only) would not see either.
+// articleToMarkdown.ts and re-exporting it through captureDefaults.ts.
 // captureDefaults.ts's zero-import status is load-bearing and was gated nowhere.
 // `gate-capture-consumers.mjs` now IMPORTS this module in a bare Node process,
 // which proves its graph is clean on that Node; this scan states the rule the
@@ -295,7 +294,6 @@ await sleep(600)
 // matching labels. That is what `/reader`'s own gates assert, so this now agrees
 // with them.
 const isRead = async (id) => (await page.locator(`[data-item-id="${id}"] [data-testid="mark-unread"]`).count()) > 0
-const readAttr = async (id) => ((await isRead(id)) ? 'true' : 'false')
 
 await setScroll(0)
 
@@ -307,14 +305,14 @@ const [firstId, secondId] = await page
   .evaluateAll((els) => els.slice(0, 2).map((el) => el.dataset.itemId))
 assert(Boolean(firstId && secondId), `the list has at least two rows to scroll past (${firstId}, ${secondId})`)
 
-assert((await readAttr(firstId)) === 'false', `${firstId} visible but not scrolled past: still unread`)
+assert(!(await isRead(firstId)), `${firstId} visible but not scrolled past: still unread`)
 
 // One row plus a margin: far enough that row 1 has left the top, near enough
 // that row 2 is still on screen. Scrolling further would mark them both and the
 // neighbour assertion would be asserting nothing.
 await setScroll(ROW_H + 12)
-assert((await readAttr(firstId)) === 'true', `${firstId} scrolled fully past: auto-marked read`)
-assert((await readAttr(secondId)) === 'false', `${secondId} (neighbour, still visible): NOT auto-marked`)
+assert(await isRead(firstId), `${firstId} scrolled fully past: auto-marked read`)
+assert(!(await isRead(secondId)), `${secondId} (neighbour, still visible): NOT auto-marked`)
 
 // ⚠ THE AUTO-READ ROW STAYS IN THE LIST, DIMMED, rather than reflowing away. A
 // gate asserting it was gone here would be asserting the MANUAL mark's behaviour
@@ -324,7 +322,7 @@ assert((await page.locator(`[data-item-id="${firstId}"]`).count()) === 1, `${fir
 // Undo reverses the specific auto-mark.
 await page.click(`[data-item-id="${firstId}"] [data-testid="undo"]`)
 await sleep(300)
-assert((await readAttr(firstId)) === 'false', `undo reverses ${firstId} back to unread`)
+assert(!(await isRead(firstId)), `undo reverses ${firstId} back to unread`)
 assert((await page.$(`[data-item-id="${firstId}"] [data-testid="undo"]`)) === null, 'undo control clears after use')
 
 // Triage keep/dismiss — switch to the triage feed.
@@ -358,7 +356,7 @@ assert(triageIdsAfter.includes('triage-2'), 'triage-2 (neighbour) unaffected by 
 await page.click('[data-item-id="triage-2"] [data-testid="open-item"]')
 await page.waitForSelector('[data-testid="article-view"]', { timeout: 4000 })
 const articleText = await page.textContent('[data-testid="article-content"]')
-assert(Boolean(articleText && articleText.length > 10), 'article view renders body text from the fixture')
+assert(Boolean(articleText?.includes('battery breakthrough makes headlines')), "article view renders triage-2's own body text from the fixture")
 await page.click('[data-testid="close-article"]')
 await sleep(150)
 
@@ -400,7 +398,7 @@ await page.click('[data-testid="feed-row"][data-feed-id="feed-river"]')
 await sleep(400)
 const afterReloadIds = await page.locator('[data-testid="unread-item"]').evaluateAll((els) => els.map((el) => el.dataset.itemId))
 assert(afterReloadIds.length === 4, 'reload resets state: all 4 river items unread again')
-assert((await readAttr('river-1')) === 'false', 'reload resets state: river-1 no longer marked read')
+assert(!(await isRead('river-1')), 'reload resets state: river-1 no longer marked read')
 
 // The capture followed the save into the Outbox, so that is where its absence
 // has to be checked. Asserting the row again would be asserting the line above

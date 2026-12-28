@@ -2,8 +2,10 @@ import type { Payload } from 'payload'
 
 import type { RefreshOutcome } from './newItemsProbe'
 import type { ReadScope } from './readScope'
+import { outstandingJob } from './outstandingJob'
 import { fetchAndPersistFeed } from './pollFeeds'
 import { isRedditUrl } from './redditHostClass'
+import { relId } from './relId'
 import { UNGROUPED_FOLDER } from './ungroupedFolder'
 
 // The background job behind a Refresh tap (AC 13-19). The tap enqueues this and
@@ -26,35 +28,16 @@ export const SCOPE_REFRESH_CONCURRENCY = 4
 
 type ScopeRefreshInput = ReadScope & { userId: string }
 
-/**
- * The four outcomes AC 19 requires.
- *
- * Re-exported from `newItemsProbe`, which derives it from the GENERATED
- * collection type, rather than restated as a union here. A hand-written union
- * sat in this spot and a review killed it: `newItemsProbe.ts`'s own docblock had
- * already named this exact phase as the drift scenario — "Phase 3 adds an
- * outcome to `RefreshOutcomes.ts`, `payload-types.ts` regenerates, this union
- * does not, `tsc` stays green" — and reintroducing it here would have re-armed
- * the trap the note was written about.
- */
-type RefreshOutcomeStatus = RefreshOutcome
-
 // `rateLimited` is REQUIRED, not optional, so every producer has to state it.
 // Optional would default the exclusion in `aggregateOutcome` to off, and a
 // future push site that simply forgot the field would silently restore the
 // pre-fix behaviour where a 429 reads as "could not reach" — with no compile
 // error and no failing test. Required turns that omission into a tsc error.
-//
-// `skipped` carries the same discipline for AC 11: a Reddit-hosted feed is
-// excluded from this path and made NO request, which is neither a failure nor a
-// claim denial. Required for the same reason as `rateLimited` — an omitted
-// field would default the exclusion off and quietly restore "could not reach".
 type PerFeedResult = {
   throttled: boolean
   failed: boolean
   newItems: number
   rateLimited: boolean
-  skipped: boolean
 }
 
 /**
@@ -83,7 +66,7 @@ type PerFeedResult = {
  * carrying one genuine failure and one 429 is `failed`, since a real failure
  * must never be masked by a throttle.
  */
-export const aggregateOutcome = (results: PerFeedResult[]): RefreshOutcomeStatus => {
+export const aggregateOutcome = (results: PerFeedResult[]): RefreshOutcome => {
   if (results.some((r) => r.failed && !r.rateLimited)) return 'failed'
   if (results.some((r) => r.newItems > 0)) return 'ok'
   if (results.length > 0 && results.every((r) => r.throttled)) return 'all-throttled'
@@ -124,8 +107,8 @@ const feedsInScope = async (payload: Payload, input: ScopeRefreshInput): Promise
   })
 
   const rows = subs.docs.map((d) => ({
-    feed: String(typeof d.feed === 'object' && d.feed ? d.feed.id : d.feed),
-    folder: d.folder ? String(typeof d.folder === 'object' ? d.folder.id : d.folder) : null,
+    feed: String(relId(d.feed)),
+    folder: d.folder ? String(relId(d.folder)) : null,
   }))
 
   if (input.feed) {
@@ -157,7 +140,7 @@ export const runScopeRefresh = async (
   payload: Payload,
   input: ScopeRefreshInput,
   jobId?: string,
-): Promise<{ status: RefreshOutcomeStatus; feeds: number; newItems: number }> => {
+): Promise<{ status: RefreshOutcome; feeds: number; newItems: number }> => {
   const feedIds = await feedsInScope(payload, input)
   const results: PerFeedResult[] = []
 
@@ -175,7 +158,7 @@ export const runScopeRefresh = async (
         const feed = await payload.findByID({ collection: 'feeds', id: feedIds[index], overrideAccess: true })
 
         // AC 11. A Reddit-hosted feed makes no request on this path. Recorded
-        // as a fact with every other flag false, so `aggregateOutcome` sees it
+        // as a fact with every flag false, so `aggregateOutcome` sees it
         // as neither a failure nor a claim denial and a scope of one Reddit
         // feed plus one healthy feed still reports `ok`.
         //
@@ -183,13 +166,12 @@ export const runScopeRefresh = async (
         // worker pool below is one of the three concurrency sources that defeat
         // a check-then-act spacing map, and it is the largest.
         if (isRedditUrl(feed.url)) {
-          results.push({ throttled: false, failed: false, rateLimited: false, skipped: true, newItems: 0 })
+          results.push({ throttled: false, failed: false, rateLimited: false, newItems: 0 })
           continue
         }
 
         const result = await fetchAndPersistFeed(payload, feed, 'manual', jobId)
         results.push({
-          skipped: false,
           throttled: result.throttled,
           // FACTS here, POLICY in `aggregateOutcome`. A 429 does arrive with
           // `error` set, so `failed` is true AND `rateLimited` is true, and it
@@ -220,11 +202,8 @@ export const runScopeRefresh = async (
         // which is the honest answer: the user asked to refresh something that does
         // not exist, and nothing failed.
         //
-        // ⚠ NOTHING IS PUSHED for this case, which is deliberate and is NOT the
-        // same as this file's `skipped: true`. That flag means "a Reddit feed we
-        // chose not to fetch", which AC 11 renders as its own message; a dangling
-        // subscription has no feed to say anything about. Pushing `skipped: true`
-        // here would make an all-dangling scope claim it hit the Reddit schedule.
+        // NOTHING IS PUSHED for this case, on purpose: the log line below counts
+        // the feeds that were attempted, and a dangling one was not.
         //
         // Everything else still counts as a failure. A persist that threw, a
         // validation error, a database fault: those are real, and the reader is
@@ -233,7 +212,7 @@ export const runScopeRefresh = async (
           payload.logger.warn(`scopeRefresh: feed ${feedIds[index]} no longer exists, skipping (dangling subscription)`)
         } else {
           payload.logger.warn(`scopeRefresh: feed ${feedIds[index]} threw (${String(err)})`)
-          results.push({ throttled: false, failed: true, rateLimited: false, skipped: false, newItems: 0 })
+          results.push({ throttled: false, failed: true, rateLimited: false, newItems: 0 })
         }
       }
     }
@@ -266,11 +245,7 @@ export const runScopeRefresh = async (
  * whichever finishes first writes its terminal and the slower sibling overwrites
  * it — which strands a client waiting on the loser's id.
  *
- * A `pending` row whose job row has already vanished is NOT outstanding:
- * `deleteJobOnComplete` removes the job on success, so a `pending` outcome with
- * no job behind it means the writer died between enqueue and completion. Left
- * unchecked that would block the user's refreshes forever, which is a worse
- * failure than a duplicate kick.
+ * A `pending` row counts only while its job may still write (`outstandingJob`).
  */
 export const readPendingKick = async (
   payload: Payload,
@@ -288,37 +263,16 @@ export const readPendingKick = async (
   const jobId = rows.docs[0]?.jobId
   if (!jobId) return null
 
-  try {
-    const job = await payload.findByID({ collection: 'payload-jobs', id: jobId, overrideAccess: true })
-    if (!job) return null
+  const job = await outstandingJob(payload, jobId)
+  if (!job) return null
 
-    // A job still on the books is genuinely outstanding. Three ways it is NOT,
-    // and every one of them must fall through to a fresh kick — a `pending` row
-    // pointing at a job that will never write is a PERMANENT wedge: every future
-    // kick reuses the dead id, so the user silently never refreshes again.
-    //
-    //   * completed — a retry finished it and the row is residue;
-    //   * `hasError` — a permanently failed job. Payload's runner skips these,
-    //     and its processing lease only makes an ABANDONED job selectable again,
-    //     never a failed one, so nothing in the system will ever resolve it.
-    //     Reaching this takes two coincident
-    //     faults (the handler writes `failed` before rethrowing), which is why
-    //     it is rare rather than impossible — and rare is the wrong bar when the
-    //     consequence is a permanently un-refreshable account;
-    //   * gone — the job row was deleted, so nothing will write that outcome.
-    if (job.completedAt || job.hasError === true) return null
+  // Reuse only when the in-flight kick's scope is at least as WIDE as what is
+  // being asked for now. Otherwise a single-feed refresh already running would
+  // silently swallow an all-feeds tap and the other feeds would never be
+  // fetched: the user asked for more and got less, with a success report.
+  if (requested && !inFlightCoversRequested(job.input as ScopeRefreshInput | undefined, requested)) return null
 
-    // Reuse only when the in-flight kick's scope is at least as WIDE as what is
-    // being asked for now. Otherwise a single-feed refresh already running would
-    // silently swallow an all-feeds tap and the other feeds would never be
-    // fetched — the user asked for more and got less, with a success report.
-    if (requested && !inFlightCoversRequested(job.input as ScopeRefreshInput | undefined, requested)) return null
-
-    return String(jobId)
-  } catch {
-    // The job row is gone, so nothing is going to write that outcome.
-    return null
-  }
+  return String(jobId)
 }
 
 /**
@@ -347,10 +301,24 @@ const inFlightCoversRequested = (
 export const writeRefreshOutcome = async (
   payload: Payload,
   userId: string,
-  status: RefreshOutcomeStatus,
+  status: RefreshOutcome,
   jobId?: string,
 ): Promise<void> => {
   const data = { user: userId, status, ...(jobId ? { jobId } : {}) }
+
+  const findExisting = async () =>
+    (
+      await payload.find({
+        collection: 'refresh-outcomes',
+        where: { user: { equals: userId } },
+        limit: 1,
+        depth: 0,
+        pagination: false,
+        overrideAccess: true,
+      })
+    ).docs[0]
+
+  const existing = await findExisting()
 
   // OWNERSHIP: a terminal result may only be written by the job that currently
   // OWNS the row.
@@ -368,32 +336,8 @@ export const writeRefreshOutcome = async (
   // owner's report is the one the user asked for.
   //
   // `pending` writes deliberately skip this: that IS the ownership transfer.
-  if (status !== 'pending' && jobId) {
-    const current = await payload.find({
-      collection: 'refresh-outcomes',
-      where: { user: { equals: userId } },
-      limit: 1,
-      depth: 0,
-      pagination: false,
-      overrideAccess: true,
-    })
-    const owner = current.docs[0]?.jobId
-    if (owner && owner !== jobId) return
-  }
+  if (status !== 'pending' && jobId && existing?.jobId && existing.jobId !== jobId) return
 
-  const findExisting = async () =>
-    (
-      await payload.find({
-        collection: 'refresh-outcomes',
-        where: { user: { equals: userId } },
-        limit: 1,
-        depth: 0,
-        pagination: false,
-        overrideAccess: true,
-      })
-    ).docs[0]
-
-  const existing = await findExisting()
   if (existing) {
     await payload.update({ collection: 'refresh-outcomes', id: existing.id, data, overrideAccess: true })
     return

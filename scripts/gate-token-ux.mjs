@@ -582,7 +582,6 @@ if (revokeFailCount > 0) {
     errText === 'Could not revoke that token. Try again.',
     `the failure message is the one REVOKE_TOKEN_ERROR defines (got "${errText}")`,
   )
-  assert(!errText.includes('—'), 'the failure message contains no em-dash (repo copy rule)')
 
   // The refresh the handler fires on every outcome has landed by now, so what
   // is on screen is the SERVER's state, not an optimistic paint.

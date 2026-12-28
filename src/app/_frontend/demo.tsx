@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 
 import { MarketingLayout } from '../../components/MarketingLayout'
@@ -132,6 +132,8 @@ const GRID_TEMPLATE = `repeat(auto-fill, minmax(max(${GRID_MIN_COL}px, calc((100
 // data value is route identity wearing a data prop, which is invisible to every
 // gate that reads the capability object.
 const NOOP = () => {}
+/** The subscription for an adapter without one: `subscribeTheme` is optional. */
+const NEVER_CHANGES = () => NOOP
 const NOOP_SET_STRING: React.Dispatch<React.SetStateAction<string | null>> = () => {}
 const NOOP_SET_STRING_VALUE: React.Dispatch<React.SetStateAction<string>> = () => {}
 const NOOP_SET_BOOL: React.Dispatch<React.SetStateAction<boolean>> = () => {}
@@ -249,9 +251,13 @@ export function DemoBody() {
   // Theme follows the seam, exactly as `/reader` does, so the site nav and the
   // reading surface never disagree. The subscription is what makes that true:
   // `applyThemePref` writes the shared key and announces it, and a one-shot read
-  // would go stale after the first toggle.
-  const [pref, setPref] = useState<ThemePref>(() => adapter.getThemePref())
-  useEffect(() => adapter.subscribeTheme?.(setPref), [adapter])
+  // would go stale after the first toggle. The server cannot see the stored
+  // choice, so hydration starts from 'system' as the server did.
+  const pref = useSyncExternalStore<ThemePref>(
+    adapter.subscribeTheme ?? NEVER_CHANGES,
+    adapter.getThemePref,
+    () => 'system',
+  )
   const override = pref === 'system' ? null : pref
 
   const [openItem, setOpenItem] = useState<UnreadItem | null>(null)

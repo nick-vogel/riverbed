@@ -177,7 +177,7 @@ const page = await ctx.newPage()
 await otpLogin(page)
 
 for (const id of Object.values(ids)) {
-  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id, mode: 'triage' } })
+  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id } })
 }
 
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })

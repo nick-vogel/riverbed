@@ -137,9 +137,7 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' })
 const page = await ctx.newPage()
 await otpLogin(page, `gate-readanswers-${stamp}@riverbed.test`)
-// Triage so nothing auto-marks while the list sits on screen — an auto-mark
-// would change the unread set under the assertions.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId } })
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(900)
 
@@ -244,6 +242,13 @@ assert(
 assert(
   textC === null || !/new items?/i.test(textC),
   `case C: a superseded read reports no count either (got ${JSON.stringify(textC)})`,
+)
+
+// `settledToastText` also answers null when the toast is still loading at its
+// deadline, so the dismissal needs its own check.
+assert(
+  (await page.locator('[data-sonner-toast].riverbed-read-toast').count()) === 0,
+  "case C: the superseded read's loading toast was dismissed, not left spinning",
 )
 
 await page.unroute('**/app-reader/unread**')

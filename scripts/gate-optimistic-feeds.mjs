@@ -166,7 +166,6 @@ try {
   // last, which is invisible while one request is in flight and wrong the moment
   // two are.
   const held = { subscriptions: [], folders: [] }
-  const seen = { subscriptions: 0, folders: 0 }
   const release = (which, decision) => {
     for (const resolve of held[which].splice(0)) resolve(decision)
   }
@@ -177,7 +176,6 @@ try {
 
   const intercept = (which) => async (route) => {
     if (route.request().method() !== 'PATCH') return route.continue()
-    seen[which] += 1
     if (mode[which] !== 'hold') return route.continue()
     const decision = await new Promise((resolve) => {
       held[which].push(resolve)
@@ -448,6 +446,7 @@ try {
     // Fail the first. The second then dispatches and is held in its turn.
     release('subscriptions', '500')
     await waitForHeld('subscriptions', 1)
+    assert(held.subscriptions.length === 1, 'Case 7 setup: the second rename was sent once the first had failed')
     release('subscriptions', '500')
     await sleep(1000)
     mode.subscriptions = 'pass'

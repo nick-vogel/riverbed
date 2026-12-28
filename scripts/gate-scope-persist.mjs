@@ -117,8 +117,8 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const page = await ctx.newPage()
 await otpLogin(page, email)
 // Subscribe both feeds; capture feedA's subscription id to fold it into a folder.
-const subA = (await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedA, mode: 'triage' } }).then((r) => r.json()))?.doc?.id
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedB, mode: 'triage' } })
+const subA = (await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedA } }).then((r) => r.json()))?.doc?.id
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedB } })
 
 const dismissPrompt = async () => {
   const notNow = page.locator('[data-testid="passkey-prompt"] button:text-is("Not now")')
@@ -152,7 +152,9 @@ const ssr = await ctx.request.get(`${BASE}/reader?feed=${feedA}`).then((r) => r.
 assert(ssr.includes('AlphaItemZero'), '(3) SSR HTML of ?feed=A carries the scoped item (seeded, not client-fetched)')
 assert(!ssr.includes(B_CONTROL), '(3) SSR HTML excludes the B control item (negative control, not vacuous)')
 assert(!/>\s*Loading…?\s*</.test(ssr), '(3) SSR HTML has no "Loading" interim in the list (no-flash)')
-assert(ssr.includes(`data-feed-id="${feedA}"`) && ssr.includes('data-active="true"'), '(3) SSR HTML renders the feed A row with an active scope marker')
+// Read off feed A's own tag: with no scope the All row carries the marker instead.
+const ssrFeedA = (ssr.match(/<[^>]*data-testid="feed-row"[^>]*>/g) ?? []).find((tag) => tag.includes(`data-feed-id="${feedA}"`))
+assert(Boolean(ssrFeedA?.includes('data-active="true"')), `(3) SSR HTML renders the feed A row with an active scope marker (${ssrFeedA ? 'row found' : 'no row'})`)
 
 // ---------- AC 2: folder scope round-trips through a reload ----------
 // Create the folder AS the test user (its cookie), so it is owned by them and

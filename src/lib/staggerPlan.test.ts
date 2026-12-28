@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { STAGGER_SPREAD_MINUTES, planStagger } from './staggerPlan'
+import { planStagger } from './staggerPlan'
 
 // AC 9's last clause: `scripts/stagger-next-due.ts` must write NO Reddit feed
 // at all, and must exclude the Reddit host class from its POPULATION rather
@@ -40,19 +40,9 @@ describe('planStagger (AC 9)', () => {
     const plan = planStagger(MIXED, START)
     const ids = plan.map((p) => p.id)
 
+    // `c-notreddit` stays: the predicate is the parsed hostname, never a
+    // substring, or that feed would be left unstaggered forever.
     expect(ids).toEqual(['a-blog', 'c-notreddit', 'g-blog'])
-    expect(ids).not.toContain('b-reddit-www')
-    expect(ids).not.toContain('d-reddit-old')
-    expect(ids).not.toContain('e-reddit-apex')
-    expect(ids).not.toContain('f-reddit-np')
-  })
-
-  it('keeps notreddit.com, which is not in the host class', () => {
-    // The predicate is the parsed hostname, never a substring. A substring test
-    // would drag this feed out of the schedule and leave it unstaggered
-    // forever, with nothing to reschedule it.
-    const plan = planStagger(MIXED, START)
-    expect(plan.map((p) => p.id)).toContain('c-notreddit')
   })
 
   it('rescales the spread to the non-Reddit count, not the original count', () => {
@@ -80,7 +70,6 @@ describe('planStagger (AC 9)', () => {
       START,
     )
     expect(offsets(plan)).toEqual([0, 15, 30, 45])
-    expect(STAGGER_SPREAD_MINUTES).toBe(60)
   })
 
   it('returns an empty plan for an all-Reddit population rather than crashing', () => {

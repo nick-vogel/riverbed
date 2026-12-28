@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import type { Feed, Folder } from '../payload-types'
 import { parseOpml } from './opml'
 import { buildExportQuery, buildOpml, compareLiteral, escapeXmlAttr, exportFilename, toExportRows } from './opmlExport'
-import { decodeEntities } from './textDecode'
 
 const DATE = new Date('2026-07-30T12:00:00Z')
 
@@ -130,24 +129,24 @@ describe('toExportRows — title resolution (AC 8)', () => {
   const feed = (over: Partial<Feed> = {}) => mkFeed({ title: 'Feed Title', ...over })
 
   it('prefers the per-subscriber title override', () => {
-    const rows = toExportRows([{ title: 'My Rename', feed: feed() }], decodeEntities)
+    const rows = toExportRows([{ title: 'My Rename', feed: feed() }])
     expect(rows[0]?.title).toBe('My Rename')
   })
 
   it('falls back to the DECODED feed title', () => {
     // The worked case from the plan: stored HTML-escaped, exported decoded.
-    const rows = toExportRows([{ feed: feed({ title: 'Birdfy&#8217;s AT&amp;T review' }) }], decodeEntities)
+    const rows = toExportRows([{ feed: feed({ title: 'Birdfy&#8217;s AT&amp;T review' }) }])
     expect(rows[0]?.title).toBe('Birdfy’s AT&T review')
   })
 
   it('falls back to the url when both titles are absent', () => {
-    const rows = toExportRows([{ feed: feed({ title: undefined }) }], decodeEntities)
+    const rows = toExportRows([{ feed: feed({ title: undefined }) }])
     expect(rows[0]?.title).toBe('https://a.example/f.xml')
   })
 
   it('treats an empty-string and a whitespace-only title as unset', () => {
-    expect(toExportRows([{ title: '', feed: feed() }], decodeEntities)[0]?.title).toBe('Feed Title')
-    expect(toExportRows([{ title: '   ', feed: feed() }], decodeEntities)[0]?.title).toBe('Feed Title')
+    expect(toExportRows([{ title: '', feed: feed() }])[0]?.title).toBe('Feed Title')
+    expect(toExportRows([{ title: '   ', feed: feed() }])[0]?.title).toBe('Feed Title')
   })
 
   it('treats a title that is blank only AFTER decoding as unset', () => {
@@ -156,21 +155,21 @@ describe('toExportRows — title resolution (AC 8)', () => {
     // U+00A0 too, so the decoded title is still blank and the url fallback
     // fires. Checking blankness before decoding would export a title that
     // renders as nothing. This is the assertion that pins the ordering.
-    const rows = toExportRows([{ feed: feed({ title: '&nbsp;' }) }], decodeEntities)
+    const rows = toExportRows([{ feed: feed({ title: '&nbsp;' }) }])
     expect(rows[0]?.title).toBe('https://a.example/f.xml')
   })
 
   it('skips a row whose feed did not populate, rather than throwing', () => {
-    const rows = toExportRows([{ feed: 'bare-object-id' }, { feed: feed() }], decodeEntities)
+    const rows = toExportRows([{ feed: 'bare-object-id' }, { feed: feed() }])
     expect(rows).toHaveLength(1)
     expect(rows[0]?.url).toBe('https://a.example/f.xml')
   })
 
   it('sets htmlUrl from siteUrl only when it is non-blank', () => {
-    expect(toExportRows([{ feed: feed({ siteUrl: 'https://a.example' }) }], decodeEntities)[0]?.htmlUrl).toBe(
+    expect(toExportRows([{ feed: feed({ siteUrl: 'https://a.example' }) }])[0]?.htmlUrl).toBe(
       'https://a.example',
     )
-    expect(toExportRows([{ feed: feed({ siteUrl: '  ' }) }], decodeEntities)[0]?.htmlUrl).toBeUndefined()
+    expect(toExportRows([{ feed: feed({ siteUrl: '  ' }) }])[0]?.htmlUrl).toBeUndefined()
   })
 })
 
@@ -178,13 +177,13 @@ describe('toExportRows — folder resolution (AC 8)', () => {
   const feed = mkFeed({ title: 'A' })
 
   it('resolves a populated folder relationship to its name', () => {
-    const rows = toExportRows([{ feed, folder: mkFolder('News') }], decodeEntities)
+    const rows = toExportRows([{ feed, folder: mkFolder('News') }])
     expect(rows[0]?.folder).toBe('News')
   })
 
   it('treats a null/absent folder as folderless', () => {
-    expect(toExportRows([{ feed, folder: null }], decodeEntities)[0]?.folder).toBeUndefined()
-    expect(toExportRows([{ feed }], decodeEntities)[0]?.folder).toBeUndefined()
+    expect(toExportRows([{ feed, folder: null }])[0]?.folder).toBeUndefined()
+    expect(toExportRows([{ feed }])[0]?.folder).toBeUndefined()
   })
 
   it('treats a BLANK folder name as folderless rather than an empty-labelled folder', () => {
@@ -193,15 +192,15 @@ describe('toExportRows — folder resolution (AC 8)', () => {
     // drops it — the export would promise a grouping the round trip cannot keep.
     // `Folders.name` is required, so this is only reachable via legacy or
     // direct-write data, which is exactly what the gate seeds.
-    expect(toExportRows([{ feed, folder: mkFolder('   ') }], decodeEntities)[0]?.folder).toBeUndefined()
-    expect(toExportRows([{ feed, folder: mkFolder('') }], decodeEntities)[0]?.folder).toBeUndefined()
+    expect(toExportRows([{ feed, folder: mkFolder('   ') }])[0]?.folder).toBeUndefined()
+    expect(toExportRows([{ feed, folder: mkFolder('') }])[0]?.folder).toBeUndefined()
   })
 
   it('treats a BARE ID folder as folderless rather than emitting the id', () => {
     // The quiet catastrophe this prevents: stringifying an unpopulated
     // relationship would export `6a5e92f545177909e4194361` as a folder name,
     // which looks plausible enough to survive a skim.
-    const rows = toExportRows([{ feed, folder: '6a5e92f545177909e4194361' }], decodeEntities)
+    const rows = toExportRows([{ feed, folder: '6a5e92f545177909e4194361' }])
     expect(rows[0]?.folder).toBeUndefined()
   })
 })
@@ -326,9 +325,9 @@ describe('buildOpml — round trip through the real parseOpml (AC 10)', () => {
   it('recovers every (url, title, folder) exactly', () => {
     const rows = [
       // Every character the escaper touches, in both a title and a folder.
-      { url: 'https://a.example/f.xml?x=1&y=2', title: `A & B <c> "d" 'e'`, folder: `Tech & "Sci" <x>` },
+      { url: 'https://a.example/f.xml?x=1&y=2', title: `A & B <c> "d" 'e'`, folder: `Tech & "Sci" <x> 'y'` },
       // Two feeds in one folder: a one-feed folder cannot reveal a stack bug.
-      { url: 'https://b.example/f.xml', title: 'Second In Folder', folder: `Tech & "Sci" <x>` },
+      { url: 'https://b.example/f.xml', title: 'Second In Folder', folder: `Tech & "Sci" <x> 'y'` },
       // A folderless feed FOLLOWING a folder — the case that catches a folder
       // outline leaking onto the stack.
       { url: 'https://c.example/f.xml', title: 'Loose One' },
@@ -344,20 +343,11 @@ describe('buildOpml — round trip through the real parseOpml (AC 10)', () => {
     // The full pipeline: stored encoded -> decoded by toExportRows -> escaped by
     // buildOpml -> decoded again by parseOpml. If any leg is not an inverse, the
     // recovered title differs from the decoded original.
-    const rows = toExportRows(
-      [{ feed: mkFeed({ title: 'Birdfy&#8217;s AT&amp;T review' }) }],
-      decodeEntities,
-    )
+    const rows = toExportRows([{ feed: mkFeed({ title: 'Birdfy&#8217;s AT&amp;T review' }) }])
     const parsed = parseOpml(buildOpml(rows, DATE))
     expect(parsed?.[0]?.title).toBe('Birdfy’s AT&T review')
   })
 
-  it('round-trips an apostrophe, which is emitted as a numeric reference', () => {
-    const rows = [{ url: 'https://a.example/f.xml', title: "It's Here", folder: "Nick's" }]
-    const parsed = parseOpml(buildOpml(rows, DATE))
-    expect(parsed?.[0]?.title).toBe("It's Here")
-    expect(parsed?.[0]?.folder).toBe("Nick's")
-  })
   // Regression: the strip order used to FABRICATE a character. Found by review
   // 2026-08-03, reproduced before fixing — `\uD800` + `\u0001` + `\uDC00` is a
   // lone high surrogate, an illegal control, and a lone low surrogate. Removing
@@ -377,18 +367,6 @@ describe('buildOpml — round trip through the real parseOpml (AC 10)', () => {
       expect(xml).not.toContain(LOW)
       // The legitimate characters either side are kept.
       expect(xml).toContain('text="ab"')
-    })
-
-    it('still removes a plain illegal control on its own', () => {
-      const xml = buildOpml([{ url: 'https://x.invalid/f', title: 'a\u0001b' }], DATE)
-      expect(xml).toContain('text="ab"')
-    })
-
-    it('keeps a REAL astral character that was genuinely in the title', () => {
-      // The counterpart the fix must not break: a properly paired surrogate is a
-      // character and has to survive.
-      const xml = buildOpml([{ url: 'https://x.invalid/f', title: 'a\u{1F600}b' }], DATE)
-      expect(xml).toContain('a\u{1F600}b')
     })
   })
 

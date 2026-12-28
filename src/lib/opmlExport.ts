@@ -1,5 +1,7 @@
 import type { Feed, Folder, Subscription } from '../payload-types'
 
+import { decodeEntities } from './textDecode'
+
 // OPML 2.0 serializer for the subscription export.
 //
 // Pure and Payload-free on purpose: every structural rule, the ordering, and the
@@ -122,7 +124,7 @@ const firstNonBlank = (...candidates: (string | null | undefined)[]): string | u
  * in the output and be very hard to spot. For `feed` that means the row is
  * SKIPPED, since without the feed there is no url to export at all.
  */
-export const toExportRows = (subs: SubscriptionForExport[], decode: (s?: string | null) => string): ExportRow[] => {
+export const toExportRows = (subs: SubscriptionForExport[]): ExportRow[] => {
   const rows: ExportRow[] = []
   for (const sub of subs) {
     const feed = populated<Feed>(sub.feed)
@@ -132,7 +134,7 @@ export const toExportRows = (subs: SubscriptionForExport[], decode: (s?: string 
     if (!feed?.url) continue
     const url = feed.url
 
-    const feedTitle = feed.title ? decode(feed.title) : undefined
+    const feedTitle = feed.title ? decodeEntities(feed.title) : undefined
     const title = firstNonBlank(sub.title, feedTitle, url) ?? url
 
     // A folder whose name is blank is treated as NO folder, not as a folder

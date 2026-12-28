@@ -22,6 +22,9 @@ import type { User } from '../payload-types'
  * own patch applied has to write it; a freshly created row already holds what
  * it asked for.
  *
+ * `error` is what the create threw. With no `doc` beside it there was no winner,
+ * so the create failed for some other reason.
+ *
  * `overrideAccess` has no default ON PURPOSE. Some callers write in system
  * context and some write under the requester's own scope, and a default either
  * way would silently move one group's access boundary the day a caller forgets
@@ -47,12 +50,12 @@ export const createOrRecoverFromRace = async <TSlug extends CollectionSlug>(
     req?: PayloadRequest
     user?: User
   },
-): Promise<{ doc: DataFromCollectionSlug<TSlug> | undefined; recovered: boolean }> => {
+): Promise<{ doc: DataFromCollectionSlug<TSlug> | undefined; recovered: boolean; error?: unknown }> => {
   try {
     const doc = await payload.create({ collection, data: create, overrideAccess, req, user })
     return { doc, recovered: false }
-  } catch {
+  } catch (error) {
     const again = await payload.find({ collection, where, limit: 1, overrideAccess, req, user })
-    return { doc: again.docs[0], recovered: true }
+    return { doc: again.docs[0], recovered: true, error }
   }
 }

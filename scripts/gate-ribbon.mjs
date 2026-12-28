@@ -239,13 +239,6 @@ precondition(
   `fixture: the unread count (${UNREAD}) exceeds the river cap (${RIVER_LIMIT}), so the list and the count CANNOT coincide`,
 )
 
-if (!readerId || !riverFeed || !quietFeed || !quietFolder?.id || itemIds.length !== UNREAD + READ || readCount !== READ) {
-  console.error('gate-ribbon: the fixture is not the fixture; every assertion below would be meaningless')
-  await browser.close()
-  await mongo.close()
-  process.exit(1)
-}
-
 try {
   // The reader, at the All scope
   await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })

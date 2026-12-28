@@ -114,8 +114,7 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' })
 const page = await ctx.newPage()
 await otpLogin(page, `gate-markall-${stamp}@riverbed.test`)
-// Triage so nothing auto-marks while we test.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId } })
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(700)
 

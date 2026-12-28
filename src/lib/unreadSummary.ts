@@ -1,9 +1,9 @@
 import type { Payload, PayloadRequest, Where } from 'payload'
 
-import type { ReadScope } from './readScope'
+import { type ReadScope, scopeFeedIds } from './readScope'
+import { relId } from './relId'
 import { UNREAD_SORT } from './unreadOrder'
 import { isFeedFailing } from './feedHealth'
-import { UNGROUPED_FOLDER } from './ungroupedFolder'
 
 // Shared unread-summary computation: the folder/feed grouping with
 // server-computed unread counts plus the flat unread item list (River default
@@ -53,8 +53,8 @@ export type SummaryItem = {
   summary?: string | null
   url?: string | null
   publishedAt?: string | null
-  // Arrival time, not publication time. Carried so a list read can issue the
-  // probe cursor (see `probeCursor`); the reader does not render it.
+  // Arrival time, not publication time: the tiebreak when two items share a
+  // `publishedAt` (`compareUnreadOrder`). The reader does not render it.
   createdAt?: string | null
   feedId: string
   feedTitle: string
@@ -136,7 +136,7 @@ export function feedScopeWithFloors(feedIds: string[], floorByFeed: Map<string, 
  * cursor derived from the UNREAD list therefore answers a different question
  * than the one it gets compared against, and it moves BACKWARDS the moment the
  * newest item is read — which pinned the dot on permanently, with Refresh unable
- * to clear it. The full failure is recorded in `probeCursor.ts`.
+ * to clear it.
  *
  * One document, `sort: '-createdAt'`, over the same floored feed scope the probe
  * uses, so it rides the `{feed, createdAt}` index and costs what the probe costs.
@@ -309,14 +309,7 @@ export async function computeUnreadSummary(opts: {
   const SCOPE_LIMIT = 5000
   const RIVER_LIMIT = 500
 
-  let scopeFeedIds: string[] = feedIds
-  if (scopeFeed && feedById.has(scopeFeed)) {
-    scopeFeedIds = [scopeFeed]
-  } else if (scopeFolder) {
-    scopeFeedIds = [...feedById.values()]
-      .filter((f) => (scopeFolder === UNGROUPED_FOLDER ? f.folderId === null : f.folderId === scopeFolder))
-      .map((f) => f.id)
-  }
+  const inScope = scopeFeedIds(opts.scope, new Map([...feedById].map(([id, feed]) => [id, feed.folderId])))
 
   // The cursor is taken BEFORE the list query, and the order is load-bearing.
   //
@@ -335,7 +328,7 @@ export async function computeUnreadSummary(opts: {
   const cursor = await newestArrivalCursor({
     payload,
     req,
-    feedIds: isScoped ? scopeFeedIds : feedIds,
+    feedIds: inScope,
     floorByFeed,
     fallback: new Date().toISOString(),
   })
@@ -351,7 +344,9 @@ export async function computeUnreadSummary(opts: {
     overrideAccess: false,
     req,
   })
-  const actedItemIds = actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
+  const actedItemIds = actedStates.docs.map((d) => String(relId(d.item)))
+
+  const notRead: Where[] = actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []
 
   // Named because `listWindowFloor` has to compare against the SAME number the
   // query used — inlining it in both places is how the two drift apart.
@@ -361,8 +356,8 @@ export async function computeUnreadSummary(opts: {
     collection: 'items',
     where: {
       and: [
-        feedScopeWithFloors(scopeFeedIds, floorByFeed),
-        ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
+        feedScopeWithFloors(inScope, floorByFeed),
+        ...notRead,
       ],
     },
     depth: 0,
@@ -413,17 +408,14 @@ export async function computeUnreadSummary(opts: {
   const countByFeed = new Map<string, number>()
   await Promise.all(
     feedIds.map(async (feedId) => {
-      const floor = floorByFeed.get(feedId)
       const { totalDocs } = await payload.count({
         collection: 'items',
         where: {
           and: [
-            { feed: { equals: feedId } },
             // The sidebar count has to agree with the list, or a feed shows
-            // unread items the river will never surface. Same undated-item
-            // caveat as itemAtOrAfter, which is why it goes through the helper.
-            ...(floor ? [itemAtOrAfter(floor)] : []),
-            ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
+            // unread items the river will never surface.
+            feedScopeWithFloors([feedId], floorByFeed),
+            ...notRead,
           ],
         },
         overrideAccess: false,

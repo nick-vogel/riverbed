@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import type { ReadScope } from '@/lib/readScope'
-import { UNGROUPED_FOLDER } from '@/lib/ungroupedFolder'
+import { type ReadScope, scopeFeedIds } from '@/lib/readScope'
+import { relId } from '@/lib/relId'
 
 // POST /app-items/mark-all — bulk mark-as-read (AC 17), scoped to the current
 // reader view. Body:
@@ -75,18 +75,8 @@ export const Route = createFileRoute('/app-items/mark-all')({
           const folder = sub.folder && typeof sub.folder === 'object' ? sub.folder : null
           feedFolder.set(String(feed.id), folder ? String(folder.id) : null)
         }
-        const allFeedIds = [...feedFolder.keys()]
-        if (allFeedIds.length === 0) return Response.json({ ok: true, markedIds: [] })
-
-        let scopeFeedIds = allFeedIds
-        if (body.feed && feedFolder.has(body.feed)) {
-          scopeFeedIds = [body.feed]
-        } else if (body.folder) {
-          scopeFeedIds = allFeedIds.filter((id) =>
-            body.folder === UNGROUPED_FOLDER ? feedFolder.get(id) === null : feedFolder.get(id) === body.folder,
-          )
-        }
-        if (scopeFeedIds.length === 0) return Response.json({ ok: true, markedIds: [] })
+        const inScope = scopeFeedIds(body, feedFolder)
+        if (inScope.length === 0) return Response.json({ ok: true, markedIds: [] })
 
         // Every UNREAD item in scope = items in these feeds minus the ones the
         // user has already acted on (readAt set). Same anti-join as the unread
@@ -100,7 +90,7 @@ export const Route = createFileRoute('/app-items/mark-all')({
           overrideAccess: false,
           req,
         })
-        const actedItemIds = actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
+        const actedItemIds = actedStates.docs.map((d) => String(relId(d.item)))
 
         // Scoped by the SAME per-subscription history floor the reader list and
         // the sidebar counts use. Without it "Mark all read" marks items the
@@ -116,7 +106,7 @@ export const Route = createFileRoute('/app-items/mark-all')({
           collection: 'items',
           where: {
             and: [
-              feedScopeWithFloors(scopeFeedIds, floorByFeed),
+              feedScopeWithFloors(inScope, floorByFeed),
               ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
             ],
           },

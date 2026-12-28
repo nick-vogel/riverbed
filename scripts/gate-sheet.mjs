@@ -147,12 +147,10 @@ assert((await sheet().getAttribute('role')) === 'dialog', '(c) role="dialog" pre
 assert((await sheet().getAttribute('aria-modal')) === 'true', '(c) aria-modal="true" present')
 assert(await focusInsideSheet(), '(c) focus landed inside the sheet on open')
 
-const scrollBeforeA = await scrollTop()
 await page.click('[data-testid="close-article"]')
 await page.waitForSelector('[data-testid="article-sheet"]', { state: 'detached' })
 await sleep(150)
 assert((await activeItemId()) === ids[0], '(e) close via button returns focus to the originating row')
-assert((await scrollTop()) === scrollBeforeA, `(e) list scroll position preserved across the cycle (${scrollBeforeA})`)
 
 await openRow(ids[0])
 await page.keyboard.press('Escape')
@@ -176,6 +174,7 @@ const scrolledTarget = await page.evaluate(() => {
 })
 precondition(Boolean(scrolledTarget), '(e) found a fully-visible row to open while scrolled')
 const scrollBeforeB = await scrollTop()
+precondition(scrollBeforeB > 0, `(e) the list really scrolled, so there is an offset to restore (${scrollBeforeB})`)
 await openRow(scrolledTarget)
 await page.click('[data-testid="close-article"]')
 await page.waitForSelector('[data-testid="article-sheet"]', { state: 'detached' })

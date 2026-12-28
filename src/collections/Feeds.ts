@@ -1,13 +1,8 @@
-import type { CollectionConfig, DefaultValue, FieldHook, TypeWithID } from 'payload'
+import type { CollectionConfig, FieldHook, TypeWithID } from 'payload'
 
 import { isAdmin } from '../access/roles'
 import { canReadFeed } from '../access/subscribed'
 import { cascadeOnFeedDelete } from '../hooks/feedCascade'
-
-// `DefaultValue` joins the existing `import type { CollectionConfig } from 'payload'`.
-// Derived from the framework's own type rather than hand-copied, so the shape cannot
-// drift from `payload`'s if a later canary changes it.
-type NextDueAtDefaultArgs = Parameters<Extract<DefaultValue, (...args: never[]) => unknown>>[0]
 
 /**
  * Default stamp for `Feeds.nextDueAt`: one hour from the moment of the write.
@@ -47,7 +42,7 @@ type NextDueAtDefaultArgs = Parameters<Extract<DefaultValue, (...args: never[]) 
  * Exported so `Feeds.defaultValue.test.ts` can invoke it directly. The field keeps
  * `type: 'date'` and `index: true` and must NOT become a required field.
  */
-export const nextDueAtDefault = (_args?: NextDueAtDefaultArgs): string =>
+export const nextDueAtDefault = (): string =>
   new Date(Date.now() + 60 * 60 * 1000).toISOString()
 
 /**

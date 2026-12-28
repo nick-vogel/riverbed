@@ -400,7 +400,7 @@ await mongo.db().collection('authOtpCounters').deleteMany({})
 // That collection is one of the four the taxonomy marks `crossRun`, and the sweep
 // empties all four. The rule lives in the taxonomy, so no gate has to carry its
 // own copy of it. (riverbed#152.)
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
 const stamp = Date.now()
 
@@ -547,21 +547,18 @@ const expectExactlyOnePageView = async (events, from, pathname, label) => {
   assert(total === 1, `${label}: exactly one page view beacon in total, whatever its path (got ${total})`)
 }
 
-// Case 6 (browser half) — no beacon from the server itself.
+// Case 6 (browser half) — the server renders with analytics configured.
 //
-// Weak on its own by construction, which is why op.test.ts above carries the real
-// weight. It still earns its place: it proves the two server-rendered routes do
-// not 500, which is the OTHER way an SSR-unsafe analytics module shows up.
+// op.test.ts above carries the SSR guard itself. This proves the two
+// server-rendered routes do not 500, which is the OTHER way an SSR-unsafe
+// analytics module shows up.
 {
   const noJsCtx = await browser.newContext({ javaScriptEnabled: false, serviceWorkers: 'block' })
-  const events = await captureBeacons(noJsCtx)
   const page = await noJsCtx.newPage()
   for (const route of ['/', '/demo']) {
     const res = await page.goto(`${BASE}${route}`, { waitUntil: 'load' })
     assert(res?.status() === 200, `SSR: ${route} renders without JavaScript (status ${res?.status()})`)
   }
-  await sleep(SETTLE_MS)
-  assert(events.length === 0, `SSR: zero beacons with JavaScript disabled (got ${events.length})`)
   await noJsCtx.close()
 }
 

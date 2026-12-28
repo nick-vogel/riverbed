@@ -1,0 +1,15 @@
+diff --git a/src/app/app-outbox.ts b/src/app/app-outbox.ts
+index f78cb4c..18ad328 100644
+--- a/src/app/app-outbox.ts
++++ b/src/app/app-outbox.ts
+@@ -154,6 +154,10 @@ export const Route = createFileRoute('/app-outbox')({
+         const { getConvertedMarkdown } = await import('../lib/conversionCache')
+         const { deriveExtractionState, renderCaptureBody } = await import('../lib/captureTemplate')
+ 
++        for (const item of itemsById.values()) {
++          await payload.find({ collection: 'subscriptions', where: { and: [{ user: { equals: user.id } }, { feed: { equals: idOf(item.feed) } }] }, limit: 1, depth: 0, overrideAccess: false, req })
++        }
++
+         const items = pending.docs.map((save) => {
+           const stored = {
+             id: save.id,

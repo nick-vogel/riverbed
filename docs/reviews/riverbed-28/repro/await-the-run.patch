@@ -1,0 +1,13 @@
+diff --git a/src/lib/jobTasks.ts b/src/lib/jobTasks.ts
+index c7de05b..7d38bd3 100644
+--- a/src/lib/jobTasks.ts
++++ b/src/lib/jobTasks.ts
+@@ -60,7 +60,7 @@ export const triggerJobNow = async <TTask extends keyof TypedJobs['tasks']>(
+   await beforeRun?.(jobId)
+   // Fire-and-forget: awaiting the run would hold the request open for the job,
+   // and a failed job must not fail the request that queued it.
+-  void payload.jobs.runByID({ id: job.id, overrideAccess: true }).catch(() => {})
++  await payload.jobs.runByID({ id: job.id, overrideAccess: true }).catch(() => {})
+   return jobId
+ }
+ 

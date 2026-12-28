@@ -10,6 +10,8 @@
 // different ways: with a static note, Chromium scrolls the article away to reach
 // it and WebKit leaves it open off-screen.
 
+import { precondition } from './precondition.mjs'
+
 const SHEET = '[data-testid="article-sheet"]'
 const NOTE = `${SHEET} [data-testid="save-prompt"]`
 const WHY = `${SHEET} [data-testid="why-input"]`
@@ -51,7 +53,7 @@ const settle = (page) =>
  */
 export async function checkSaveHoldsTheArticle(page, assert, { label, placement }) {
   const range = await page.$eval(SHEET, (el) => el.scrollHeight - el.clientHeight)
-  assert(range > 2000, `${label}: precondition: the article is long enough to be in the middle of (${range}px of scroll)`)
+  precondition(range > 2000, `${label}: the article is long enough to be in the middle of (${range}px of scroll)`)
   await page.$eval(SHEET, (el, top) => { el.scrollTop = top }, Math.round(range / 2))
   await settle(page)
 

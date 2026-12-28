@@ -270,9 +270,13 @@ try {
     })
 
     // A real, ACCEPTED layout write. Its reconcile then reads the rewritten
-    // answer.
+    // answer. Without that read every assertion below holds untouched, so it is
+    // waited for and asserted first.
+    const readsBeforeClick = meReads
     await page.click('[data-testid="layout-grid"]')
-    await sleep(2000)
+    for (let i = 0; i < 120 && meReads === readsBeforeClick; i++) await sleep(50)
+    assert(meReads > readsBeforeClick, 'B setup: the reconcile really re-read /api/users/me after the click')
+    await sleep(1200)
 
     const toolbars = await toolbarCount()
     const boundaries = await errorBoundaryCount()

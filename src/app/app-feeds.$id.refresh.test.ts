@@ -70,14 +70,10 @@ vi.mock('../lib/faviconResolver', () => ({
   resolveFeedFavicon: (...args: unknown[]) => resolveFeedFavicon(...args),
 }))
 
-// Deliberately NOT stubbed. The host-class predicate is the thing under test
+// `redditHostClass` is deliberately NOT stubbed. The host-class predicate is the thing under test
 // here, so the route must run the real one; a hand-written stand-in would let
 // the class and the route drift apart, which is the exact failure
 // redditHostClass.ts's own docblock says a second definition causes.
-vi.mock('../lib/redditHostClass', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../lib/redditHostClass')>()
-  return { ...actual }
-})
 
 type PostHandler = (ctx: { request: Request; params: { id: string } }) => Promise<Response>
 

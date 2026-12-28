@@ -174,7 +174,7 @@ const VIEWPORT_WIDTH = 375
 const ctx = await browser.newContext({ viewport: { width: VIEWPORT_WIDTH, height: 700 }, hasTouch: true, isMobile: true })
 const page = await ctx.newPage()
 await otpLogin(page, email)
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })
 // Triage so opening/paging never auto-marks read (keeps the list length stable).
 const userId = (await ctx.request.get(`${BASE}/api/users/me`).then((r) => r.json()))?.user?.id
 await api('PATCH', `/users/${userId}`, { token: adminToken, body: { defaultMode: 'triage' } })
@@ -286,7 +286,7 @@ const sheetContent = sheetPanel.locator('[data-testid="article-content"]')
 // have to agree. This said "four offenders" while listing five readings, and it
 // stopped counting the `<object>` the moment one was added, which is the exact
 // message-overstates-predicate shape in the one assertion whose whole job is to
-// notice a fixture element going missing. Six readings, six named, six asserted.
+// notice a fixture element going missing. Seven readings, seven named, seven asserted.
 // "Elements the AC 10 assertions read" rather than "offenders", because only the
 // iframe and the object ever were offenders: the video is capped by the unscoped
 // preflight, the URL wraps under `wrap-anywhere`, and the table and the `pre` are
@@ -297,12 +297,13 @@ const sheetContent = sheetPanel.locator('[data-testid="article-content"]')
 const acIframes = await sheetContent.locator('iframe').count()
 const acObjects = await sheetContent.locator('object').count()
 const acVideos = await sheetContent.locator('video').count()
+const acSvgs = await sheetContent.locator('svg').count()
 const acTables = await sheetContent.locator('table').count()
 const acPres = await sheetContent.locator('pre').count()
 const acUrls = (await sheetContent.innerText()).includes(overflowUrl) ? 1 : 0
 precondition(
-  acIframes === 2 && acObjects === 1 && acVideos === 1 && acTables === 1 && acPres === 1 && acUrls === 1,
-  `(AC 10) the overflowing fixture rendered all seven elements the AC 10 assertions read, two of them iframes (iframe ${acIframes} of 2, object ${acObjects}, video ${acVideos}, table ${acTables}, pre ${acPres}, url ${acUrls})`,
+  acIframes === 2 && acObjects === 1 && acVideos === 1 && acSvgs === 1 && acTables === 1 && acPres === 1 && acUrls === 1,
+  `(AC 10) the overflowing fixture rendered all eight elements the AC 10 assertions read, two of them iframes (iframe ${acIframes} of 2, object ${acObjects}, video ${acVideos}, svg ${acSvgs}, table ${acTables}, pre ${acPres}, url ${acUrls})`,
 )
 // The URL's SHAPE is what #98 turns on, so the fixture's shape is guarded and not
 // merely its presence. Length keeps it wider than the column; the separator count

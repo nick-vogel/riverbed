@@ -78,10 +78,6 @@ assert(/export type DemoItem\b/.test(src), 'declares its own DemoItem type')
 // FolderRow, etc.) — the plan requires demoData.ts define its own.
 assert(!/UnreadItem|FolderRow/.test(src), 'does not reference reader.tsx-only type names')
 
-// At least one river-mode and one triage-mode feed, so both flows are demoable.
-assert(DEMO_FEEDS.some((f) => f.mode === 'river'), "at least one feed with mode: 'river'")
-assert(DEMO_FEEDS.some((f) => f.mode === 'triage'), "at least one feed with mode: 'triage'")
-
 // Every item carries a stored articleBody (no live fetch needed to view it) and
 // the generated markdown beside it.
 // The `Array.isArray` half is what makes the `.length` read mean anything: a

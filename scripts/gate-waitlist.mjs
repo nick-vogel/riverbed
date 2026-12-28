@@ -50,7 +50,7 @@ if (!adminToken) {
 // every collection that carries state from one run into the next, per the
 // taxonomy's `crossRun` entries, which is where the collection and the size of
 // the allowance are recorded. (riverbed#152.)
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
 const submit = (email, headers = {}) =>
   fetch(`${BASE}/app-waitlist`, {
@@ -107,12 +107,14 @@ assert(
 const rowsAfterRace = await api('GET', `/waitlist?where[email][equals]=${raceEmail}&limit=10`, { token: adminToken })
 assert(rowsAfterRace.json?.docs?.length === 1, `concurrent submits of the same email produce exactly one row (${rowsAfterRace.json?.docs?.length})`)
 
-// Rate limit: 5/hour/IP. Submits 1-3 above already consumed 3 hits from this
-// process's IP; 2 more should still succeed (hitting the cap), the 6th is refused.
+// Rate limit: 5/hour/IP. Four submits above reached the limiter from this
+// process's IP: the first, the case variant and the two concurrent ones. The
+// invalid email is refused before it. So the next one is the 5th and still
+// succeeds, and the one after is the 6th.
 const rlEmail = (n) => `gate-waitlist-rl-${stamp}-${n}@example.com`
-await submit(rlEmail(1))
-await submit(rlEmail(2))
-const sixth = await submit(rlEmail(3))
+const fifth = await submit(rlEmail(1))
+assert(fifth.status === 200, `5th submission within the hour from this IP still succeeds (${fifth.status})`)
+const sixth = await submit(rlEmail(2))
 assert(sixth.status === 429, `6th submission within the hour from this IP is refused (${sixth.status})`)
 
 // Direct API bypass: collection's own create access is () => false.
