@@ -103,9 +103,15 @@ jobs:
             echo "Add DOKPLOY_WEBHOOK_URL to the 'staging' GitHub environment, then re-dispatch." >&2
             exit 1
           fi
-          curl -fsS -X POST "${WEBHOOK}" -o /dev/null -w 'webhook HTTP %{http_code}\n'
+          rc=0
+          code=$(curl -s --max-time 60 -X POST "${WEBHOOK}" -o /dev/null -w '%{http_code}') || rc=$?
+          echo "webhook HTTP ${code}, curl exit ${rc}"
+          if [ "${rc}" -ne 0 ] || [[ "${code}" != 2?? ]]; then
+            echo "::error::The staging webhook did not confirm a deploy (HTTP ${code}, curl exit ${rc}). Check Dokploy before re-dispatching."
+            exit 1
+          fi
           {
-            echo "### Staging deployed"
+            echo "### Staging deploy triggered"
             echo "- Ref: \`${REF}\`"
             echo "- Commit: \`${SHA}\`"
             echo "- Image: \`${IMAGE}:staging\` (\`${IMAGE}:staging-sha-${SHORT}\`)"
