@@ -47,6 +47,18 @@ const inFlightCount = async () => {
   return Number(await el.getAttribute('data-count'))
 }
 
+// True once the count reaches `n`, false when it never does, so a stuck count
+// is reported by the assertion that names the rule and not by a throw.
+const reachesCount = (n) =>
+  page
+    .waitForFunction(
+      (want) => document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count') === String(want),
+      n,
+      { timeout: 3000 },
+    )
+    .then(() => true)
+    .catch(() => false)
+
 try {
   await page.goto(`${BASE}/demo`, { waitUntil: 'networkidle' })
   await page.waitForSelector('[data-testid="unread-item"]')
@@ -76,12 +88,8 @@ try {
   assert((await inFlightCount()) === 1, 'AC 28: the mark is still in flight at that moment')
 
   await markClick
-  await page.waitForFunction(
-    () => document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count') === '0',
-    { timeout: 3000 },
-  )
   // PUSH-BASED. A pull-based registry never re-renders back down and sticks at 1.
-  assert((await inFlightCount()) === 0, 'AC 28: the affordance returns to zero, so it is push-based')
+  assert(await reachesCount(0), 'AC 28: the affordance returns to zero, so it is push-based')
   assert((await page.locator(`[data-item-id="${markId}"]`).count()) === 0, 'AC 28: the mark held after settling')
 
   // SAVE — a different apply, so it gets its own window.
@@ -105,11 +113,7 @@ try {
   assert((await inFlightCount()) === 1, 'AC 28: the save is still in flight at that moment')
 
   await saveClick
-  await page.waitForFunction(
-    () => document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count') === '0',
-    { timeout: 3000 },
-  )
-  assert((await inFlightCount()) === 0, 'AC 28: the save affordance returns to zero too')
+  assert(await reachesCount(0), 'AC 28: the save affordance returns to zero too')
 
   await page.click('[data-testid="nav-outbox"]')
   await sleep(700)
@@ -156,11 +160,7 @@ try {
   assert(reachedTwo, 'AC 28: two overlapping marks on ONE item are counted as two')
 
   await Promise.all([firstOfPair, secondOfPair])
-  await page.waitForFunction(
-    () => document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count') === '0',
-    { timeout: 3000 },
-  )
-  assert((await inFlightCount()) === 0, 'AC 28: both of the pair clear the registry')
+  assert(await reachesCount(0), 'AC 28: both of the pair clear the registry')
 } catch (error) {
   failures += 1
   console.error('gate threw:', error?.message || error)

@@ -100,8 +100,15 @@ const privateRes = await ctxA.request.post(`${BASE}/api/folders`, { data: { name
 const privateFolder = (await privateRes.json()).doc
 const bGet = await ctxB.request.get(`${BASE}/api/folders/${privateFolder.id}`)
 assert(bGet.status() >= 400, `B cannot read A's folder by id (${bGet.status()})`)
+// B gets a folder too, so an error body or an empty list cannot read as privacy.
+const bOwnRes = await ctxB.request.post(`${BASE}/api/folders`, { data: { name: 'B own' } })
+const bOwn = (await bOwnRes.json()).doc
 const bList = await ctxB.request.get(`${BASE}/api/folders?limit=100`).then((r) => r.json())
-assert(!bList.docs?.some((d) => String(d.id) === String(privateFolder.id)), "A's folder does not appear in B's folder list")
+const bListed = (bList.docs ?? []).map((d) => String(d.id))
+assert(
+  bListed.length === 1 && bListed[0] === String(bOwn?.id),
+  `B's folder list holds B's own folder and nothing of A's (${bListed.length} listed)`,
+)
 const bPatch = await ctxB.request.patch(`${BASE}/api/folders/${privateFolder.id}`, { data: { name: 'Hijacked' } })
 assert(bPatch.status() >= 400, `B cannot rename A's folder (${bPatch.status()})`)
 const bDelete = await ctxB.request.delete(`${BASE}/api/folders/${privateFolder.id}`)

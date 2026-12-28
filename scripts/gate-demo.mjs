@@ -126,8 +126,7 @@ assert(
 
 // And the module below it, for the same reason one level down. A direct-import
 // check on captureTemplate.ts alone is defeated by putting the helper in
-// articleToMarkdown.ts and re-exporting it through captureDefaults.ts, which
-// gate-capture-consumers.mjs (direct-import-only) would not see either.
+// articleToMarkdown.ts and re-exporting it through captureDefaults.ts.
 // captureDefaults.ts's zero-import status is load-bearing and was gated nowhere.
 // `gate-capture-consumers.mjs` now IMPORTS this module in a bare Node process,
 // which proves its graph is clean on that Node; this scan states the rule the
@@ -357,7 +356,7 @@ assert(triageIdsAfter.includes('triage-2'), 'triage-2 (neighbour) unaffected by 
 await page.click('[data-item-id="triage-2"] [data-testid="open-item"]')
 await page.waitForSelector('[data-testid="article-view"]', { timeout: 4000 })
 const articleText = await page.textContent('[data-testid="article-content"]')
-assert(Boolean(articleText && articleText.length > 10), 'article view renders body text from the fixture')
+assert(Boolean(articleText?.includes('battery breakthrough makes headlines')), "article view renders triage-2's own body text from the fixture")
 await page.click('[data-testid="close-article"]')
 await sleep(150)
 

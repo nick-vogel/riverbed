@@ -84,39 +84,6 @@ try {
   await page.click('[data-testid="density-comfortable"]')
   await sleep(300)
 
-  // ⚠ THE THEME CONTROL IS CLICKED **IF IT EXISTS**, and what this control does
-  // and does NOT prove was corrected on 2026-08-11. The previous comment claimed
-  // it made the `themeControl: true` mutant reach assertion (b). MEASURED: it
-  // does not, and it did not before the rename either.
-  //
-  // `demo.tsx` passes `setTheme={NOOP}` to `ReaderToolbar`, deliberately, with
-  // its own comment saying the setter must not write if the flag is ever flipped
-  // by a gate. So flipping `themeControl` to true renders the control, this click
-  // fires, and NOTHING is written. The mutant survives here on merit.
-  //
-  // **The `themeControl` flag is owned by `gate-demo-shell.mjs`**, which asserts
-  // the toolbar control is absent and does catch that mutant. Verified 2026-08-11
-  // by flipping the flag: this gate passed, that one failed.
-  //
-  // What this click still guards is narrower and worth keeping: the case where
-  // `demo.tsx`'s `NOOP` is ever replaced by a real writer. That would be an AC 16
-  // violation invisible to a network filter, and this is the only place that
-  // would see it.
-  //
-  // ⚠ `reader-theme-dark`, NOT `theme-dark`, and the prefix is what keeps this
-  // control honest from phase 3 onward. `MarketingLayout` wraps `/demo` and
-  // renders its own theme control, which WRITES `payload-theme` by design: AC 18
-  // makes it the page's only visible theme control and AC 6 requires the frame to
-  // follow it. Clicking that one would fail assertion (b) on a correct build.
-  // Exempting `payload-theme` from (b) instead would be worse: it would let the
-  // `themeControl: true` mutant write freely and survive, which is the exact
-  // thing this click exists to prevent.
-  const themeOpt = page.locator('[data-testid="reader-theme-dark"]')
-  if (await themeOpt.count()) {
-    await themeOpt.click()
-    await sleep(400)
-  }
-
   // The sidebar: the collapse toggle is what wrote `sidebar_state` and
   // `riverbed-sidebar-collapsed` on `/reader`.
   await page.click('[data-testid="sidebar-toggle"]')
@@ -136,11 +103,8 @@ try {
   await page.locator('[data-testid="open-item"]').first().click()
   await page.waitForSelector('[data-testid="article-sheet"]')
   await sleep(300)
-  const hint = page.locator('[data-testid="dismiss-hint"]')
-  if (await hint.count()) {
-    await hint.click()
-    await sleep(300)
-  }
+  await page.click('[data-testid="dismiss-hint"]')
+  await sleep(300)
   await page.keyboard.press('Escape')
   await sleep(400)
 

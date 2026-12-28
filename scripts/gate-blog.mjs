@@ -131,11 +131,16 @@ try {
   assert(Boolean(pub) && Boolean(pub2) && Boolean(draft), 'seeded two published and one draft fixture post')
   if (!pub || !pub2 || !draft) throw new Error('fixture seed failed')
 
+  // What a visitor can see: the response minus its <head> and its scripts. The
+  // loader's data ships in a <script>, so a search of the whole response finds
+  // the title and the body even on a build that renders neither.
+  const rendered = (html) => html.replace(/<head[\s\S]*?<\/head>/, '').replace(/<script[\s\S]*?<\/script>/g, '')
+
   let indexHtml = await fetch(`${BASE}/blog`).then((r) => r.text())
   assert(count(indexHtml, 'blog-index') === 1, '/blog renders the blog-index wrapper')
-  assert(indexHtml.includes(pub.title), '/blog lists the published post title')
+  assert(rendered(indexHtml).includes(pub.title), '/blog lists the published post title')
   assert(
-    count(indexHtml, 'blog-featured') + count(indexHtml, 'blog-card') >= 1,
+    new RegExp(`<a[^>]*href="/blog/${pubSlug}"[^>]*data-testid="blog-(featured|card)"`).test(rendered(indexHtml)),
     '/blog renders the published post as a featured lead or a card',
   )
   assert(!indexHtml.includes(draft.title), '/blog does NOT list the draft post')
@@ -143,9 +148,9 @@ try {
 
   let postHtml = await fetch(`${BASE}/blog/${pubSlug}`).then((r) => r.text())
   assert(count(postHtml, 'blog-post') === 1, '/blog/<slug> renders the blog-post article')
-  assert(postHtml.includes(pub.title), '/blog/<slug> renders the post title')
+  assert(rendered(postHtml).includes(pub.title), '/blog/<slug> renders the post title')
   assert(count(postHtml, 'blog-post-body') === 1, '/blog/<slug> renders the post body container')
-  assert(postHtml.includes(bodyMarker), '/blog/<slug> renders the (lexical → HTML) body content')
+  assert(rendered(postHtml).includes(bodyMarker), '/blog/<slug> renders the (lexical → HTML) body content')
   // The custom lexical code converter: renders <pre><code>, escapes & / < / >,
   // and preserves multi-line content (linebreak nodes → newlines).
   assert(
@@ -212,7 +217,8 @@ try {
   const pagedHtml = await fetch(`${BASE}/blog`).then((r) => r.text())
   assert(count(pagedHtml, 'blog-pagination') === 1, '/blog renders pagination controls when posts spill past one page')
   assert(count(pagedHtml, 'blog-page') >= 2, '/blog pagination shows more than one page')
-  assert(count(pagedHtml, 'blog-card') <= 9, '/blog shows at most one page (9) of cards at a time')
+  const cardsShown = count(pagedHtml, 'blog-card')
+  assert(cardsShown === 9, `/blog shows exactly one page (9) of cards when posts spill past it (${cardsShown})`)
 
   // AC 6, no inline styles. `scripts/gate-features.mjs` carries the canonical
   // statement of this rule: why the subject is the SERVED HTML rather than a
@@ -251,8 +257,11 @@ try {
     await mpage.goto(`${BASE}/blog`, { waitUntil: 'networkidle' })
     await mpage.waitForSelector('[data-testid="nav-mobile-toggle"]')
     await mpage.click('[data-testid="nav-mobile-toggle"]')
-    await mpage.waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
-    assert(await mpage.locator('[data-testid="nav-features-mobile"]').isVisible(), 'Features item appears in the /blog mobile drawer')
+    const drawerItemShown = await mpage
+      .waitForSelector('[data-testid="nav-features-mobile"]', { state: 'visible' })
+      .then(() => true)
+      .catch(() => false)
+    assert(drawerItemShown, 'Features item appears in the /blog mobile drawer')
     await mobile.close()
   } finally {
     await browser.close()

@@ -65,12 +65,16 @@ if (MODE === 'trip') {
     const res = await sendLink(`gate-c-link-${Date.now()}-${i}@riverbed.test`)
     linkStatuses.push(res.status)
   }
-  assert(linkStatuses.some((s) => s === 429), `magic-link sends hit the IP limit within 7 attempts (${linkStatuses})`)
+  assert(
+    linkStatuses.slice(0, 5).every((s) => s !== 429) && linkStatuses[5] === 429,
+    `magic-link sends hit the IP limit on the 6th attempt and not before (${linkStatuses})`,
+  )
 
   if (failures === 0) console.log('gate-c trip: limits engaged')
 } else {
   const { otpEmail } = JSON.parse(readFileSync(STATE, 'utf8'))
   const before = await deliveredCount(otpEmail)
+  assert(before === 5, `the tripped account still holds the 5 emails from the trip run (${before})`)
   await sendOtp(otpEmail)
   await new Promise((r) => setTimeout(r, 800))
   const after = await deliveredCount(otpEmail)
