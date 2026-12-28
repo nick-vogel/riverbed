@@ -1,7 +1,8 @@
 // Phase 2 Step 3 gate (a): magic link AND OTP end-to-end in a real browser
 // against Mailpit, plus replay safety (consumed link/OTP rejected).
+import { MongoClient } from 'mongodb'
 import { chromium } from 'playwright'
-import { requireLane } from './lib/lane.mjs'
+import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 
@@ -33,6 +34,14 @@ const meRole = async (context) => {
   const res = await context.request.get(`${BASE}/api/users/me`)
   const json = await res.json()
   return json?.user?.role ?? null
+}
+
+{
+  const pre = new MongoClient(mongoUrl())
+  await pre.connect()
+  await pre.db().collection('rateLimit').deleteMany({})
+  await pre.db().collection('authOtpCounters').deleteMany({})
+  await pre.close()
 }
 
 const browser = await chromium.launch({ headless: true })

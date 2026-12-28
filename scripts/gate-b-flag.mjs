@@ -1,7 +1,8 @@
 // Phase 2 Step 3 gate (b): REGISTRATION_OPEN posture. Run with the server
 // booted in the mode named by argv[2] ('closed' | 'open'), and restart it by hand
 // between modes (env is read at boot). Nothing runs these assertions.
-import { requireLane } from './lib/lane.mjs'
+import { MongoClient } from 'mongodb'
+import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MODE = process.argv[2]
@@ -47,6 +48,14 @@ const fullLogin = async (email) => {
   if (!otp) return { delivered: false, loggedIn: false }
   const res = await signIn(email, otp)
   return { delivered: true, loggedIn: res.ok }
+}
+
+{
+  const pre = new MongoClient(mongoUrl())
+  await pre.connect()
+  await pre.db().collection('rateLimit').deleteMany({})
+  await pre.db().collection('authOtpCounters').deleteMany({})
+  await pre.close()
 }
 
 const meta = await fetch(`${BASE}/auth-meta`).then((r) => r.json())
