@@ -224,10 +224,13 @@ export function AccountPanel({
     }
   }
 
+  const removing = useRef(new Set<string>())
   const removePasskey = async (id: string) => {
+    if (removing.current.has(id)) return
+    removing.current.add(id)
     const failed = 'Removal did not complete. Try again.'
     try {
-      const res = await authClient.passkey.deletePasskey({ id })
+      const res = await authClient.passkey.deletePasskey({ id }).finally(() => removing.current.delete(id))
       if (res?.error) setNotice(failed)
       else {
         // Off the list now, so a failed reload cannot leave a removed passkey on screen.

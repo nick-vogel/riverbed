@@ -144,6 +144,26 @@ describe('changing a passkey', () => {
     expect(names()).toEqual([])
   })
 
+  it('sends one removal for two presses, and reports it as removed', async () => {
+    await open()
+    const removals: ((answer: Response) => void)[] = []
+    answers['/auth/passkey/delete-passkey'] = () => new Promise((answer) => removals.push(answer))
+    removeLaptop()
+    removeLaptop()
+    await waitFor(() => expect(removals).not.toHaveLength(0))
+    passkeys = passkeys.filter((p) => p.id !== 'key-1')
+
+    await act(async () => {
+      removals[0]!(Response.json({ status: true }))
+      await new Promise((done) => setTimeout(done, 50))
+      removals[1]?.(Response.json({ message: 'Passkey not found' }, { status: 404 }))
+      await new Promise((done) => setTimeout(done, 50))
+    })
+    expect(screen.getByRole('status').textContent).toBe('Passkey removed. Email sign-in still works.')
+    expect(removals).toHaveLength(1)
+    expect(names()).toEqual(['Phone'])
+  })
+
   it.each(broken)('reports an added passkey, and a reload that was %s on its own', async (_how, answer) => {
     vi.stubGlobal('PublicKeyCredential', class {})
     vi.stubGlobal('navigator', {
@@ -171,14 +191,20 @@ describe('changing a passkey', () => {
     await waitFor(() => expect(names()).toEqual(['Laptop', 'Phone', 'Tablet']))
   })
 
-  it.each(broken)('keeps the passkey in the list when its removal is %s', async (_how, answer) => {
+  it.each(broken)('keeps the passkey in the list when its removal is %s, and can remove it on a second try', async (_how, answer) => {
     await open()
+    const works = answers['/auth/passkey/delete-passkey']!
     answers['/auth/passkey/delete-passkey'] = answer
     removeLaptop()
 
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Removal did not complete. Try again.'))
     expect(names()).toEqual(['Laptop', 'Phone'])
     expect(screen.queryByText(LIST_FAILED)).toBeNull()
+
+    answers['/auth/passkey/delete-passkey'] = works
+    removeLaptop()
+    await waitFor(() => expect(names()).toEqual(['Phone']))
+    expect(screen.getByRole('status').textContent).toBe('Passkey removed. Email sign-in still works.')
   })
 
   it.each(broken)('does not say there are no passkeys when the first list is %s', async (_how, answer) => {
