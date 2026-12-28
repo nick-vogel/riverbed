@@ -423,7 +423,7 @@ jobs:
       - name: Seed the public pages
         run: node scripts/seed-marketing-copy.mjs
       - name: Request-only gates
-        run: node scripts/gate-request-suite.mjs --shard=${{ matrix.shard }}/3
+        run: node scripts/gate-request-suite.mjs --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # THE ONE REQUIRED CHECK, AND ITS NAME IS LOAD-BEARING. The ruleset on `main`
   # requires a check called `checks`, and release.yml refuses to build a tag whose
