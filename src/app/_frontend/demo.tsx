@@ -708,17 +708,6 @@ export function DemoBody() {
       })
 
       if (applied) endInFlight(key)
-      // ⚠ THE FAILURE RETURN CARRIES NO `state`, AND THAT IS DELIBERATE. Two
-      // rounds were spent trying to name the item's state here correctly, and
-      // both answers were wrong on at least one of the core's four call paths:
-      // `snapshot` runs only when the key is idle, `rollback` is skipped for a
-      // superseded call, a coalesced call runs no hook at all, and the live
-      // mirror holds the OPTIMISTIC value at this moment rather than a baseline.
-      //
-      // Nothing reads it. The shared modules type `mark` as returning `unknown`,
-      // and this route's only consumer, `markReadWithUndoInner`, reads `ok`.
-      // Reporting a value nobody consumes and no path can compute correctly is
-      // how two review rounds got spent on a lie with no reader.
       if (!outcome.ok) return { ok: false }
 
       // The adapter stamps its answer when the call is MADE, so this is
@@ -736,7 +725,7 @@ export function DemoBody() {
       // function's failure path, and three review rounds found three different
       // inverses wrong. Nothing to invert is the fix.
       await reconcileCounts()
-      return { ok: true, state: result?.state ?? { readAt: optimisticReadAt } }
+      return { ok: true }
     },
     // `loadUnread` and `reconcileCounts` are both stable, so this callback is
     // stable too, which is what lets the auto-mark observer depend on it without
