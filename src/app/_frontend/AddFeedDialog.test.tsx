@@ -4,7 +4,8 @@
 // NOW. The dialog's owner is mounted for the life of the reader page, so anything
 // it keeps between openings is a value from an earlier view.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AddFeedDialog } from './AddFeedDialog'
@@ -42,6 +43,7 @@ const keepMountedWhileClosing = () => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('opening the Add feed dialog', () => {
@@ -86,5 +88,95 @@ describe('opening the Add feed dialog', () => {
     expect(folder()).toBe('Folder Y')
     expect(urlField().value).toBe('https://failed.example')
     expect(postLimit()).toBe(startingLimit)
+  })
+})
+
+// The folder routes are a stub that keeps names unique, as the real index does.
+// WHAT THIS CANNOT OBSERVE: how the real server refuses a repeated name. No gate
+// covers it. riverbed#45 checked it by hand against a real Mongo.
+describe('adding a feed to a new folder', () => {
+  const setUp = () => {
+    const saved: { id: string; name: string }[] = []
+    const added: { url: string; folder: string | null }[] = []
+    /** Set to hold or drop a create. It runs before the folder is saved. */
+    const server = { beforeCreate: (): Promise<void> => Promise.resolve() }
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') {
+        const name = new URL(url, 'http://localhost').searchParams.get('where[name][equals]')
+        return Response.json({ docs: saved.filter((f) => f.name === name) })
+      }
+      await server.beforeCreate()
+      const { name } = JSON.parse(String(init.body)) as { name: string }
+      if (saved.some((f) => f.name === name)) {
+        return Response.json({ errors: [{ message: 'Value must be unique' }] }, { status: 400 })
+      }
+      const doc = { id: `folder-${saved.length + 1}`, name }
+      saved.push(doc)
+      return Response.json({ doc }, { status: 201 })
+    })
+    const Owner = () => {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open again</button>
+          <AddFeedDialog
+            open={open}
+            onOpenChange={setOpen}
+            folders={FOLDERS}
+            onAddFeed={(url, _limit, folderId) => added.push({ url, folder: saved.find((f) => f.id === folderId)?.name ?? null })}
+            onImportOpml={() => {}}
+          />
+        </>
+      )
+    }
+    render(<Owner />)
+    return { server, added }
+  }
+
+  const subscribe = (url: string) => {
+    fireEvent.change(urlField(), { target: { value: url } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Add to folder' }), { target: { value: '__new__' } })
+    fireEvent.change(screen.getByPlaceholderText('New folder name'), { target: { value: 'News' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }))
+  }
+  const holdCreate = (server: { beforeCreate: () => Promise<void> }) => {
+    let release = () => {}
+    server.beforeCreate = () => new Promise((done) => (release = done))
+    return async () => {
+      server.beforeCreate = () => Promise.resolve()
+      await act(async () => {
+        release()
+        await new Promise((done) => setTimeout(done, 20))
+      })
+    }
+  }
+  const reopen = () => fireEvent.click(screen.getByText('Open again'))
+
+  it.each([
+    ['gone', () => {}],
+    ['still closing', keepMountedWhileClosing],
+  ])('adds nothing after Cancel, when the dialog is %s', async (_when, prepare) => {
+    prepare()
+    const { server, added } = setUp()
+    const finishCreate = holdCreate(server)
+    subscribe('https://cancelled.example')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await finishCreate()
+
+    expect(added).toEqual([])
+  })
+
+  it('adds the feed on a second try with the same folder name, and the cancelled one does not close it', async () => {
+    const { server, added } = setUp()
+    const finishCreate = holdCreate(server)
+    subscribe('https://cancelled.example')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    reopen()
+    await finishCreate()
+
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    subscribe('https://wanted.example')
+    await waitFor(() => expect(added).toEqual([{ url: 'https://wanted.example', folder: 'News' }]))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

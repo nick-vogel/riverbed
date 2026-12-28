@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 
 import { findOrCreateFolder } from '../../lib/addFeedActions'
@@ -114,7 +114,7 @@ export function AddFeedDialog({
             mounted through the 200ms exit animation and a reopen inside it would
             reuse the old form. Closing leaves the key alone, so the fields do not
             flash blank on the way out. */}
-        <AddFeedForm key={opening.count} {...form} close={() => onOpenChange(false)} />
+        <AddFeedForm key={opening.count} {...form} open={open} close={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   )
@@ -126,8 +126,19 @@ function AddFeedForm({
   initialUrl = null,
   onAddFeed,
   onImportOpml,
+  open,
   close,
-}: AddFeedFormProps & { close: () => void }) {
+}: AddFeedFormProps & { open: boolean; close: () => void }) {
+  // Whether this opening is still on screen. A folder request can outlive it: the
+  // form stays mounted while the dialog closes, and is replaced on a reopen.
+  const live = useRef(false)
+  useEffect(() => {
+    live.current = open
+    return () => {
+      live.current = false
+    }
+  }, [open])
+
   const [tab, setTab] = useState<'url' | 'opml'>('url')
 
   // Shared by both tabs: how many posts each added feed seeds. One choice for
@@ -158,6 +169,8 @@ function AddFeedForm({
     let folderId: string | null = null
     if (folderChoice === NEW_FOLDER) {
       const created = await findOrCreateFolder(newFolderName, folders)
+      // Cancelled while the folder was being made. The folder stays, the feed is not added.
+      if (!live.current) return
       if (!created.ok || !created.id) {
         setAdding(false)
         setUrlError(created.error || 'Could not create that folder.')
