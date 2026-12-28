@@ -162,7 +162,7 @@ for (const theme of ['light', 'dark']) {
 // `scripts/seed-marketing-copy.mjs` first on a database without these pages.
 for (const theme of ['light', 'dark']) {
   for (const path of ['/', '/features', '/faq', '/privacy']) {
-    const c = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    const c = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
     const p = await c.newPage()
     await p.addInitScript((t) => window.localStorage.setItem('payload-theme', t), theme)
     const res = await p.goto(`${BASE}${path}`, { waitUntil: 'networkidle' })
@@ -170,6 +170,8 @@ for (const theme of ['light', 'dark']) {
     assert(res?.status() === 200, `${path} (${theme}): the page itself is served, not a not-found page (${res?.status()})`)
     const mainCount = await p.locator('main').count()
     assert(mainCount === 1, `${path} (${theme}): exactly one <main> landmark (found ${mainCount})`)
+    const unseen = await p.$$eval('.rb-reveal', (els) => els.filter((el) => getComputedStyle(el).opacity === '0').length)
+    assert(unseen === 0, `${path} (${theme}): every section is visible to the audit (${unseen} at opacity 0)`)
     await assertThemeApplied({ page: p, theme, assert, label: `${path} (${theme})` })
     await audit(p, `${path} (${theme})`)
     await c.close()
