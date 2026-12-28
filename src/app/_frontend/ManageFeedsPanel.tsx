@@ -25,6 +25,8 @@ type GroupBy = 'folder' | 'flat'
 const selectClass =
   'h-8 rounded-md border border-input bg-background px-2 text-[0.8rem] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
+const folderIdOf = (s: Sub) => (s.folder && typeof s.folder === 'object' ? s.folder.id : (s.folder ?? null))
+
 function displayTitle(sub: Sub): string {
   return sub.title || sub.feed?.title || sub.feed?.url || 'Untitled feed'
 }
@@ -148,7 +150,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   const folderName = (folderId: string | null) => folders.find((f) => f.id === folderId)?.name ?? 'Top level'
 
   const subRow = (s: Sub) => {
-    const folderId = s.folder && typeof s.folder === 'object' ? s.folder.id : (s.folder ?? null)
+    const folderId = folderIdOf(s)
     const feedId = String(s.feed?.id)
     const throttledNotice = throttledNoticeFor(s.feed)
     return (
@@ -272,10 +274,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     body = (
       <>
         {groupIds.map((gid) => {
-          const rows = visible.filter((s) => {
-            const fid = s.folder && typeof s.folder === 'object' ? s.folder.id : (s.folder ?? null)
-            return fid === gid
-          })
+          const rows = visible.filter((s) => folderIdOf(s) === gid)
           if (rows.length === 0) return null
           return (
             <div key={gid ?? '__top_level__'} data-testid="manage-folder-group">

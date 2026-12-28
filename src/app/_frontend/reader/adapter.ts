@@ -197,8 +197,6 @@ export type SaveResult = {
 
 export type OpenResult = { status: 'ok'; html: string } | { status: 'failed' }
 
-type KickResult = { ok: true; jobId: string } | { ok: false }
-
 /**
  * Where the reading surface's boxes sit.
  *
@@ -696,12 +694,6 @@ export type ReaderAdapter = {
 
   retrySave(saveId: string): Promise<void>
   removeSave(saveId: string): Promise<void>
-
-  /**
-   * Only reachable behind `capabilities.refresh`. The fixture adapter never
-   * implements it, which is why it is optional rather than a stub that lies.
-   */
-  kickRefresh?(scope: ReadScope): Promise<KickResult>
 
   /**
    * READS only. Preference WRITES stay with the host route: they are

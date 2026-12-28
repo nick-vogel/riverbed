@@ -453,7 +453,7 @@ describe('a throwing hook must not wedge the key', () => {
     // Reachable in production, which is why this is a test and not a comment:
     // phase 3's theme snapshot reads `localStorage`, and property access on it
     // throws `SecurityError` in Safari private browsing and wherever site data
-    // is blocked. The caller is `void setTheme(opt)` and it re-enables its own
+    // is blocked. The toolbar does not await `setTheme`, which re-enables its own
     // control after the await, so the escape left every theme button dead for
     // the rest of the session AND produced an unhandled rejection nobody sees.
     const { mutate, size } = createMutator()

@@ -569,10 +569,6 @@ export function DemoBody() {
     return 'All'
   }
 
-  // No server, so no poll can fail. Stated rather than omitted so the absence
-  // reads as a fact about the demo rather than an unimplemented case.
-  const scopeFailing = (): boolean => false
-
   const scopeUnread = (): number => items.filter((i) => !stateById[i.id]?.readAt).length
 
   const toggleFolderOpen = (key: string) =>
@@ -712,17 +708,6 @@ export function DemoBody() {
       })
 
       if (applied) endInFlight(key)
-      // ⚠ THE FAILURE RETURN CARRIES NO `state`, AND THAT IS DELIBERATE. Two
-      // rounds were spent trying to name the item's state here correctly, and
-      // both answers were wrong on at least one of the core's four call paths:
-      // `snapshot` runs only when the key is idle, `rollback` is skipped for a
-      // superseded call, a coalesced call runs no hook at all, and the live
-      // mirror holds the OPTIMISTIC value at this moment rather than a baseline.
-      //
-      // Nothing reads it. The shared modules type `mark` as returning `unknown`,
-      // and this route's only consumer, `markReadWithUndoInner`, reads `ok`.
-      // Reporting a value nobody consumes and no path can compute correctly is
-      // how two review rounds got spent on a lie with no reader.
       if (!outcome.ok) return { ok: false }
 
       // The adapter stamps its answer when the call is MADE, so this is
@@ -740,7 +725,7 @@ export function DemoBody() {
       // function's failure path, and three review rounds found three different
       // inverses wrong. Nothing to invert is the fix.
       await reconcileCounts()
-      return { ok: true, state: result?.state ?? { readAt: optimisticReadAt } }
+      return { ok: true }
     },
     // `loadUnread` and `reconcileCounts` are both stable, so this callback is
     // stable too, which is what lets the auto-mark observer depend on it without
@@ -1211,11 +1196,10 @@ export function DemoBody() {
     await Promise.all([loadHistory(), loadUnread()])
   }
 
-  const visibleItems = items
   const isGrid = layout === 'grid'
   const rowEstimate = ROW_HEIGHTS[layout][layout === 'list' ? density : 'comfortable']
   const virtualizer = useVirtualizer({
-    count: visibleItems.length,
+    count: items.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowEstimate,
     overscan: 6,
@@ -1304,7 +1288,7 @@ export function DemoBody() {
     // dependencies nothing re-creates the observer when the list comes back.
     // River is silently dead for the rest of the session, and the visitor sees
     // an ordinary-looking list that never marks anything read.
-  }, [mark, visibleItems.length, layout, density, view, selectedFeed, selectedFolder, loaded])
+  }, [mark, items.length, layout, density, view, selectedFeed, selectedFolder, loaded])
 
   // Published by `MarketingLayout` while its own drawer is open. `false` on any
   // page that layout does not wrap, which is how `/reader` is unaffected without
@@ -1349,7 +1333,7 @@ export function DemoBody() {
         }
         return
       }
-      const list = visibleItems
+      const list = items
       const index = selectedId ? list.findIndex((i) => i.id === selectedId) : -1
 
       if (e.key === 'Escape') {
@@ -1385,11 +1369,9 @@ export function DemoBody() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [visibleItems, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
+  }, [items, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
 
   const activeView: ActiveView = { kind: 'shared', view }
-  const outboxPending = outbox.length
-  const visibleFolders = folders
 
   // The SUM of the per-key counters, not the number of keys: two overlapping
   // marks on one item are two mutations in flight, and reporting one of them is
@@ -1476,11 +1458,11 @@ export function DemoBody() {
                   setSelectedFolder(folder)
                   setView('unread')
                 }}
-                outboxPending={outboxPending}
+                outboxPending={outbox.length}
                 totalUnread={totalUnread}
                 selectedFeed={selectedFeed}
                 selectedFolder={selectedFolder}
-                visibleFolders={visibleFolders}
+                visibleFolders={folders}
                 allFolders={allFolders}
                 collapsedFolders={collapsedFolders}
                 toggleFolderOpen={toggleFolderOpen}
@@ -1546,7 +1528,7 @@ export function DemoBody() {
                 capabilities={capabilities}
               />
             }
-            scopeStrip={<ReaderScopeStrip label={scopeLabel()} unread={scopeUnread()} failing={scopeFailing()} />}
+            scopeStrip={<ReaderScopeStrip label={scopeLabel()} unread={scopeUnread()} failing={false} />}
             actionBar={
               <ReaderActionBar
                 // Refresh is off, so none of the first four can be raised here.
@@ -1567,7 +1549,7 @@ export function DemoBody() {
                 setOpenItem={setOpenItem}
                 openContent={openContent}
                 sheetSource={sheetSource}
-                visibleItems={visibleItems}
+                visibleItems={items}
                 history={history}
                 stateById={stateById}
                 readTimeMin={readTimeMin}
@@ -1602,7 +1584,7 @@ export function DemoBody() {
             {view === 'outbox' ? (
               <ReaderOutboxView
                 outbox={outbox}
-                outboxPending={outboxPending}
+                outboxPending={outbox.length}
                 confirmRemoveId={confirmRemoveId}
                 setConfirmRemoveId={setConfirmRemoveId}
                 onRetry={async (saveId) => {
@@ -1660,7 +1642,7 @@ export function DemoBody() {
               />
             ) : !loaded ? (
               <p className="p-8 font-sans text-muted-foreground">Loading…</p>
-            ) : visibleItems.length === 0 ? (
+            ) : items.length === 0 ? (
               // ⚠ NO FOLDER-DETAIL BRANCH HERE, and its absence is
               // `capabilities.folderDetail` being false rather than an oversight.
               // That surface exists for its Add feed call to action, and the fixture
@@ -1668,7 +1650,7 @@ export function DemoBody() {
               <EmptyState variant="all-caught-up" />
             ) : (
               <ReaderItemList
-                visibleItems={visibleItems}
+                visibleItems={items}
                 stateById={stateById}
                 selectedId={selectedId}
                 openItem={openItem}
