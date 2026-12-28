@@ -189,20 +189,17 @@ const settle = <T>(value: T): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), FIXTURE_WRITE_SETTLE_MS))
 
 /**
- * The fixture adapter, plus the two things `/demo` needs that the seam has no
+ * The fixture adapter, plus the one thing `/demo` needs that the seam has no
  * member for.
  *
- * `getCapture` and `getArticleBody` are FIXTURE-ONLY and deliberately not on
- * `ReaderAdapter`. The seam is the contract both routes honour; `/reader` reads
- * an article body over `openItem` and renders its outbox rows from the server's
- * own template, so putting these on the shared type would force the server
- * adapter to implement members it does not have.
+ * `getCapture` is FIXTURE-ONLY and deliberately not on `ReaderAdapter`. The seam
+ * is the contract both routes honour; `/reader` renders its outbox rows from the
+ * server's own template, so putting this on the shared type would force the
+ * server adapter to implement a member it does not have.
  */
 export type FixtureAdapter = ReaderAdapter & {
   /** The rendered capture markdown for a save, or null. */
   getCapture(saveId: string): string | null
-  /** The stored article HTML for an item, or null. */
-  getArticleBody(itemId: string): string | null
 }
 
 /**
@@ -449,10 +446,6 @@ export function createFixtureAdapter(): FixtureAdapter {
 
     getCapture(saveId: string): string | null {
       return captureBySaveId.get(saveId) ?? null
-    },
-
-    getArticleBody(itemId: string): string | null {
-      return itemById(itemId)?.articleBody ?? null
     },
   }
 }
