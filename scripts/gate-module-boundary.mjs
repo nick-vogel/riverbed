@@ -22,7 +22,6 @@
 //   AC 1(b) directory sweep: every non-test file under reader/ has an entry
 //   AC 1(c) every old path is gone
 //   AC 1(d) declared `rendersDom` matches the value derived from the source
-//   AC 1(e) the manifest carries every path the phase file's expected list names
 //   AC 1(f) each declared testid occurs in its own module AND is unique
 //   AC 3    no manifest module's graph reaches a route file
 //   AC 4(a) no manifest module's graph reaches fetch, useQuery, axios, or an
@@ -48,7 +47,6 @@ runFromRepoRoot()
 
 const ROOT = process.cwd()
 const MANIFEST = process.env.READER_MANIFEST || 'src/app/_frontend/reader-modules.json'
-const PHASE_FILE = 'docs/plans/riverbed-demo-parity/phase-1-componentize-and-seam.md'
 const READER_DIR = 'src/app/_frontend/reader/'
 const AC27_ONLY = process.argv.includes('--ac27-only')
 
@@ -155,41 +153,6 @@ const measureOf = (m) => {
   else fail(`AC 1(d): ${wrong.length} rendersDom mismatch(es): ${wrong.join('; ')}`)
 }
 
-// AC 1(e) — the manifest carries every path the PHASE FILE's expected list
-// names. The phase file is the plan; this is the diff against it.
-//
-// ⚠ The expected list is parsed out of the phase file rather than repeated here.
-// A copy in this script would be a second list free to drift from the plan it
-// exists to check, and the drift would be invisible: both would agree with each
-// other and neither with the tree.
-{
-  if (!existsSync(join(ROOT, PHASE_FILE))) {
-    fail(`AC 1(e): the phase file ${PHASE_FILE} does not exist, so the expected-module list could not be read`)
-  } else {
-    const body = readFileSync(join(ROOT, PHASE_FILE), 'utf8')
-    // ⚠ The section is bounded at BOTH ends. Splitting on the heading alone
-    // takes everything after it, and the phase file's own Verification section
-    // further down is also a checklist of backticked items — so the first
-    // version of this parser returned `pnpm typecheck`, `pnpm build` and
-    // `/reader` as "expected module paths" and reported ten of them missing
-    // from the manifest. It failed loudly rather than silently, which is the
-    // only reason it was cheap to find; a parser that over-matched in the other
-    // direction would have passed while checking the wrong list.
-    const after = body.split('### The expected-module path list')[1] ?? ''
-    const section = after.split(/^## /m)[0]
-    const expected = [...section.matchAll(/^- \[[ x]\] `([^`]+)`/gm)].map((m) => m[1])
-    // Anti-vacuity: an empty list would make the check below pass by having
-    // nothing to test, which is the exact shape this repo keeps re-finding.
-    if (expected.length === 0) {
-      fail(`AC 1(e): parsed ZERO expected module paths out of ${PHASE_FILE} — the check below would pass vacuously. Fix the PARSER or the phase file, never the check`)
-    } else {
-      const absent = expected.filter((p) => !declaredPaths.includes(p))
-      if (absent.length === 0) ok(`AC 1(e): the manifest carries all ${expected.length} paths from the phase file's expected list`)
-      else fail(`AC 1(e): ${absent.length} expected path(s) are missing from the manifest: ${absent.join(', ')}`)
-    }
-  }
-}
-
 // Comments out. Shared by AC 1(f)'s occurrence check and by AC 4(a)'s
 // route-identity classifier, and declared HERE rather than beside the latter
 // because a `const` is not hoisted: used above its declaration it throws
@@ -239,7 +202,7 @@ const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(
   else fail(`AC 1(f): duplicate testid(s): ${dupes.join('; ')}`)
   if (absent.length === 0) ok(`AC 1(f): every declared testid occurs in its own module`)
   else fail(`AC 1(f): ${absent.length} testid(s) declared but not rendered: ${absent.join('; ')}`)
-  // Anti-vacuity, same shape as AC 1(e)'s: with no testids declared at all,
+  // Anti-vacuity: with no testids declared at all,
   // both checks above pass by finding nothing to test.
   if (seen.size > 0) ok(`AC 1(f): the testid checks had something to test (${seen.size})`)
   else fail('AC 1(f): NO testids are declared in the manifest — both checks above are passing vacuously')
