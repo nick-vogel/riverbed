@@ -65,7 +65,9 @@ await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 const manifestLinkHref = await page.getAttribute('link[rel="manifest"]', 'href')
 assert(manifestLinkHref === '/manifest.webmanifest', `reader page links the manifest (${manifestLinkHref})`)
 
-await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then((r) => Boolean(r)), undefined, { timeout: 10000 })
+// Not `waitForFunction`: it takes the promise its predicate returns as true, so it
+// never waited here.
+await page.evaluate(() => Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 10_000))]))
 const swActive = await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => Boolean(r?.active || r?.installing || r?.waiting)))
 assert(swActive, 'service worker registered on the reader route')
 
