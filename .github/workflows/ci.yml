@@ -102,7 +102,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The one job that saves the cache: it is the shortest, so the save never holds
+      # the run up.
       - uses: ./.github/actions/setup
+        with:
+          save-cache: 'true'
       - name: Typecheck
         run: pnpm typecheck
 
