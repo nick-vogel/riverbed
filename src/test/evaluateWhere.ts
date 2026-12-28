@@ -13,10 +13,11 @@ import type { Where } from 'payload'
  * it skipped would read as "matches everything".
  */
 export const evaluateWhere = (doc: object, where: Where): boolean => {
-  if (Array.isArray(where.and)) return where.and.every((w) => evaluateWhere(doc, w))
-  if (Array.isArray(where.or)) return where.or.some((w) => evaluateWhere(doc, w))
+  const { and, or, ...fields } = where
+  if (and && !and.every((w) => evaluateWhere(doc, w))) return false
+  if (or && !or.some((w) => evaluateWhere(doc, w))) return false
 
-  for (const [field, condition] of Object.entries(where)) {
+  for (const [field, condition] of Object.entries(fields)) {
     const value = (doc as Record<string, unknown>)[field]
     for (const [op, operand] of Object.entries(condition as Record<string, unknown>)) {
       switch (op) {
