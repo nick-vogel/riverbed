@@ -1,0 +1,213 @@
+diff --git a/src/app/_frontend/ManageFeedsPanel.tsx b/src/app/_frontend/ManageFeedsPanel.tsx
+index a233103..33fae36 100644
+--- a/src/app/_frontend/ManageFeedsPanel.tsx
++++ b/src/app/_frontend/ManageFeedsPanel.tsx
+@@ -1,5 +1,5 @@
+ import { Rss } from 'lucide-react'
+-import React, { useEffect, useMemo, useState } from 'react'
++import React, { useEffect, useMemo, useRef, useState } from 'react'
+ 
+ import type { Feed, Folder, Subscription } from '../../payload-types'
+ import { moveSubscriptionFolder, refreshFeedNow, renameSubscription, unsubscribeFeed } from '../../lib/feedManageActions'
+@@ -32,7 +32,7 @@ function displayTitle(sub: Sub): string {
+ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
+   const [subs, setSubs] = useState<Sub[]>([])
+   const [folders, setFolders] = useState<Folder[]>([])
+-  const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number>>(new Map())
++  const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number> | null>(null)
+   const [loaded, setLoaded] = useState(false)
+   const [loadFailed, setLoadFailed] = useState(false)
+   const [error, setError] = useState<string | null>(null)
+@@ -46,34 +46,35 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
+   // error paragraph would say the opposite of what it means.
+   const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
+ 
++  const latestRead = useRef(0)
+   const refresh = async () => {
++    const read = ++latestRead.current
+     setLoadFailed(false)
+     try {
+-      const [subsRes, foldersRes, unreadRes] = await Promise.all([
++      const [subsRes, foldersRes, unreadJson] = await Promise.all([
+         fetch('/api/subscriptions?limit=200&depth=2&sort=-createdAt', { credentials: 'include' }),
+         fetch('/api/folders?limit=200&sort=name', { credentials: 'include' }),
+-        fetch('/app-reader/unread', { credentials: 'include' }),
++        fetch('/app-reader/unread', { credentials: 'include' }).then((res) => (res.ok ? res.json() : null)).catch(() => null),
+       ])
+       if (subsRes.status === 401 || subsRes.status === 403) {
+         window.location.href = '/login'
+         return
+       }
+       // An error body has no `docs`, so reading it would show an empty list.
+-      if (!subsRes.ok || !foldersRes.ok || !unreadRes.ok) throw new Error('a feed list read was refused')
++      if (!subsRes.ok || !foldersRes.ok) throw new Error('a feed list read was refused')
+       const subsJson = await subsRes.json()
+       const foldersJson = await foldersRes.json()
+-      const unreadJson = await unreadRes.json()
++      if (read !== latestRead.current) return
+       setSubs(subsJson?.docs ?? [])
+       setFolders(foldersJson?.docs ?? [])
+       const byFeed = new Map<string, number>()
+       for (const folder of unreadJson?.folders ?? []) {
+         for (const feed of folder.feeds ?? []) byFeed.set(feed.feedId, feed.unreadCount)
+       }
+-      setUnreadByFeed(byFeed)
++      setUnreadByFeed(unreadJson ? byFeed : null)
+       setLoaded(true)
+     } catch {
+-      setLoaded(false)
+-      setLoadFailed(true)
++      if (read === latestRead.current) setLoadFailed(true)
+     }
+   }
+ 
+@@ -207,9 +208,11 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
+                 </p>
+               )}
+             </div>
+-            <span data-testid="feed-unread-count" className="shrink-0 text-[0.8rem] tabular-nums text-muted-foreground">
+-              {unreadByFeed.get(feedId) ?? 0}
+-            </span>
++            {unreadByFeed && (
++              <span data-testid="feed-unread-count" className="shrink-0 text-[0.8rem] tabular-nums text-muted-foreground">
++                {unreadByFeed.get(feedId) ?? 0}
++              </span>
++            )}
+             <select
+               data-testid="move-folder-select"
+               aria-label={`Move ${displayTitle(s)}`}
+@@ -343,7 +346,15 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
+           {refreshNotice}
+         </p>
+       )}
+-      {loadFailed ? (
++      {loadFailed && loaded && (
++        <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
++          <span>Could not reload your feeds. This list may be out of date.</span>
++          <Button type="button" size="sm" variant="outline" onClick={asVoidHandler(refresh)}>
++            Try again
++          </Button>
++        </div>
++      )}
++      {loadFailed && !loaded ? (
+         <EmptyState variant="error" compact title="Could not load your feeds." onAction={asVoidHandler(refresh)} />
+       ) : !loaded ? (
+         <p className="text-sm text-muted-foreground">Loading…</p>
+diff --git a/src/app/_frontend/demo.tsx b/src/app/_frontend/demo.tsx
+index 3a1b06c..3b58a46 100644
+--- a/src/app/_frontend/demo.tsx
++++ b/src/app/_frontend/demo.tsx
+@@ -1166,18 +1166,20 @@ export function DemoBody() {
+     for (const id of toRemove) pending.delete(id)
+   }, [openItem])
+ 
++  const historyToItem = (h: (typeof history)[number]): UnreadItem => ({
++    id: h.id,
++    title: h.title ?? '',
++    summary: h.summary,
++    url: h.url,
++    publishedAt: h.publishedAt,
++    feedId: h.feedId ?? '',
++    feedTitle: h.feedTitle ?? '',
++  })
++
+   const navigateSheet = (dir: 1 | -1, { closeAtEnd = false }: { closeAtEnd?: boolean } = {}) => {
+     const list: UnreadItem[] =
+       sheetSourceRef.current === 'history'
+-        ? historyRef.current.map((h) => ({
+-            id: h.id,
+-            title: h.title ?? '',
+-            summary: h.summary,
+-            url: h.url,
+-            publishedAt: h.publishedAt,
+-            feedId: h.feedId ?? '',
+-            feedTitle: h.feedTitle ?? '',
+-          }))
++        ? historyRef.current.map(historyToItem)
+         : items
+     const current = openItem ? list.findIndex((i) => i.id === openItem.id) : -1
+     if (current < 0) return
+@@ -1186,11 +1188,23 @@ export function DemoBody() {
+       if (closeAtEnd) setOpenItem(null)
+       return
+     }
++    const leavesUnread = sheetSourceRef.current === 'unread' && !stateByIdRef.current[openItem!.id]?.readAt
++    if (dir === 1 && defaultModeRef.current === 'river' && leavesUnread) {
++      void mark(openItem!.id, 'read', 'auto') // a failed auto-mark stays quiet, as it does on scroll
++    }
+     void openArticle(next, sheetSourceRef.current)
+   }
+ 
+   const markUnreadInHistorySheet = async (itemId: string) => {
+-    await mark(itemId, 'unread')
++    const list = historyRef.current
++    const at = list.findIndex((h) => h.id === itemId)
++    const { ok } = await mark(itemId, 'unread')
++    if (!ok) return
++    if (openItemRef.current?.id === itemId) {
++      const successor = list[at + 1] ?? list[at - 1]
++      if (successor) void openArticle(historyToItem(successor), 'history') // the sheet shows its own load failure
++      else setOpenItem(null)
++    }
+     await loadHistory()
+   }
+ 
+@@ -1332,7 +1346,8 @@ export function DemoBody() {
+         }
+         return
+       }
+-      const list = visibleItems
++      const inHistory = view === 'history'
++      const list = inHistory ? history.map(historyToItem) : visibleItems
+       const index = selectedId ? list.findIndex((i) => i.id === selectedId) : -1
+ 
+       if (e.key === 'Escape') {
+@@ -1343,6 +1358,7 @@ export function DemoBody() {
+         }
+         return
+       }
++      if (view === 'outbox') return
+       if (e.key === 'j' || e.key === 'k') {
+         e.preventDefault()
+         const next = list[Math.min(Math.max(index + (e.key === 'j' ? 1 : -1), 0), list.length - 1)]
+@@ -1353,22 +1369,23 @@ export function DemoBody() {
+       if (!current) return
+       if (e.key === 'o') {
+         e.preventDefault()
+-        void openArticle(current)
++        void openArticle(current, inHistory ? 'history' : 'unread')
+         return
+       }
+       if (e.key === 'm') {
+         e.preventDefault()
+-        void mark(current.id, stateById[current.id]?.readAt ? 'unread' : 'read')
++        if (inHistory) void markUnreadInHistorySheet(current.id) // `mark` reports its own failure
++        else void mark(current.id, stateById[current.id]?.readAt ? 'unread' : 'read')
+         return
+       }
+-      if (e.key === 's') {
++      if (e.key === 's' && !inHistory) {
+         e.preventDefault()
+         startSave(current.id)
+       }
+     }
+     document.addEventListener('keydown', onKey)
+     return () => document.removeEventListener('keydown', onKey)
+-  }, [visibleItems, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
++  }, [visibleItems, history, view, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
+ 
+   const activeView: ActiveView = { kind: 'shared', view }
+   const outboxPending = outbox.length
+diff --git a/src/app/_frontend/reader.tsx b/src/app/_frontend/reader.tsx
+index f4740dc..78c338b 100644
+--- a/src/app/_frontend/reader.tsx
++++ b/src/app/_frontend/reader.tsx
+@@ -5756,7 +5756,7 @@ function ReaderPage() {
+               if (!next) setAddFeedPrefill(null)
+             }}
+             folders={allFolders}
+-            defaultFolderId={selectedFolder && selectedFolder !== UNGROUPED_FOLDER ? selectedFolder : null}
++            defaultFolderId={view === 'unread' && selectedFolder && selectedFolder !== UNGROUPED_FOLDER ? selectedFolder : null}
+             initialUrl={addFeedPrefill}
+             onAddFeed={asVoidHandler(runAddFeed)}
+             onImportOpml={asVoidHandler(runOpmlImport)}

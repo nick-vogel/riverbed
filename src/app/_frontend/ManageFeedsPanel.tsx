@@ -1,12 +1,14 @@
 import { Rss } from 'lucide-react'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Feed, Folder, Subscription } from '../../payload-types'
 import { moveSubscriptionFolder, refreshFeedNow, renameSubscription, unsubscribeFeed } from '../../lib/feedManageActions'
+import { asVoidHandler } from '../../lib/asVoidHandler'
 import { isFeedFailing } from '../../lib/feedHealth'
 import { REFRESH_REDDIT_NOTICE, throttledNoticeFor } from '../../lib/feedScheduleCopy'
 import { isRedditUrl } from '../../lib/redditHostClass'
 import { FailingMark } from './FailingMark'
+import { EmptyState } from './reader/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -30,8 +32,9 @@ function displayTitle(sub: Sub): string {
 export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
   const [subs, setSubs] = useState<Sub[]>([])
   const [folders, setFolders] = useState<Folder[]>([])
-  const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number>>(new Map())
+  const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number> | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [groupBy, setGroupBy] = useState<GroupBy>('folder')
@@ -43,27 +46,38 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   // error paragraph would say the opposite of what it means.
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
 
+  const latestRead = useRef(0)
   const refresh = async () => {
-    const [subsRes, foldersRes, unreadRes] = await Promise.all([
-      fetch('/api/subscriptions?limit=200&depth=2&sort=-createdAt', { credentials: 'include' }),
-      fetch('/api/folders?limit=200&sort=name', { credentials: 'include' }),
-      fetch('/app-reader/unread', { credentials: 'include' }),
-    ])
-    if (subsRes.status === 401 || subsRes.status === 403) {
-      window.location.href = '/login'
-      return
+    const read = ++latestRead.current
+    setLoadFailed(false)
+    try {
+      const [subsRes, foldersRes, unreadJson] = await Promise.all([
+        fetch('/api/subscriptions?limit=200&depth=2&sort=-createdAt', { credentials: 'include' }),
+        fetch('/api/folders?limit=200&sort=name', { credentials: 'include' }),
+        fetch('/app-reader/unread', { credentials: 'include' })
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null),
+      ])
+      if (subsRes.status === 401 || subsRes.status === 403) {
+        window.location.href = '/login'
+        return
+      }
+      // An error body has no `docs`, so reading it would show an empty list.
+      if (!subsRes.ok || !foldersRes.ok) throw new Error('a feed list read was refused')
+      const subsJson = await subsRes.json()
+      const foldersJson = await foldersRes.json()
+      if (read !== latestRead.current) return
+      setSubs(subsJson?.docs ?? [])
+      setFolders(foldersJson?.docs ?? [])
+      const byFeed = new Map<string, number>()
+      for (const folder of unreadJson?.folders ?? []) {
+        for (const feed of folder.feeds ?? []) byFeed.set(feed.feedId, feed.unreadCount)
+      }
+      setUnreadByFeed(unreadJson ? byFeed : null)
+      setLoaded(true)
+    } catch {
+      if (read === latestRead.current) setLoadFailed(true)
     }
-    const subsJson = await subsRes.json()
-    const foldersJson = await foldersRes.json()
-    const unreadJson = await unreadRes.json()
-    setSubs(subsJson?.docs ?? [])
-    setFolders(foldersJson?.docs ?? [])
-    const byFeed = new Map<string, number>()
-    for (const folder of unreadJson?.folders ?? []) {
-      for (const feed of folder.feeds ?? []) byFeed.set(feed.feedId, feed.unreadCount)
-    }
-    setUnreadByFeed(byFeed)
-    setLoaded(true)
   }
 
   useEffect(() => {
@@ -196,9 +210,11 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
                 </p>
               )}
             </div>
-            <span data-testid="feed-unread-count" className="shrink-0 text-[0.8rem] tabular-nums text-muted-foreground">
-              {unreadByFeed.get(feedId) ?? 0}
-            </span>
+            {unreadByFeed && (
+              <span data-testid="feed-unread-count" className="shrink-0 text-[0.8rem] tabular-nums text-muted-foreground">
+                {unreadByFeed.get(feedId) ?? 0}
+              </span>
+            )}
             <select
               data-testid="move-folder-select"
               aria-label={`Move ${displayTitle(s)}`}
@@ -278,9 +294,11 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     <>
       <div className="mb-1 flex items-baseline justify-between">
         <h1 className="text-xl font-semibold text-foreground">Manage Feeds</h1>
-        <p className="text-[0.8rem] text-muted-foreground">
-          {subs.length} feed{subs.length === 1 ? '' : 's'} across {folders.length} folder{folders.length === 1 ? '' : 's'}
-        </p>
+        {loaded && (
+          <p className="text-[0.8rem] text-muted-foreground">
+            {subs.length} feed{subs.length === 1 ? '' : 's'} across {folders.length} folder{folders.length === 1 ? '' : 's'}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-2">
         <Input
@@ -330,7 +348,17 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
           {refreshNotice}
         </p>
       )}
-      {!loaded ? (
+      {loadFailed && loaded && (
+        <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
+          <span>Could not reload your feeds. This list may be out of date.</span>
+          <Button type="button" size="sm" variant="outline" onClick={asVoidHandler(refresh)}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {loadFailed && !loaded ? (
+        <EmptyState variant="error" compact title="Could not load your feeds." onAction={asVoidHandler(refresh)} />
+      ) : !loaded ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : subs.length === 0 ? (
         <p className="text-sm text-muted-foreground">No feeds yet. Use the Add feed button to subscribe.</p>

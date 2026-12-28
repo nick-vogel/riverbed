@@ -595,10 +595,10 @@ export function DemoBody() {
   // ⚠ `source` SPLITS THE PER-MODE UNREAD BEHAVIOUR, and it is not a detail.
   //
   // A MANUAL read (the row toggle, or keyboard `m`) removes the item from the
-  // unread view immediately. An AUTO read (River scroll-past) leaves it in
+  // unread view immediately. An AUTO read (River, scrolling or paging past) leaves it in
   // place, DIMMED, until the next load, because a river must not reflow under
   // the reader mid-scroll. Both stamp `readAt`, so both land in Recently read at
-  // once. It defaults to `'manual'` so only the observer has to pass `'auto'`,
+  // once. It defaults to `'manual'` so only those two have to pass `'auto'`,
   // matching `reader.tsx` exactly.
   //
   // Collapsing the two was tried and is what an implementation naturally does
@@ -1166,22 +1166,30 @@ export function DemoBody() {
     for (const id of toRemove) pending.delete(id)
   }, [openItem])
 
+  const historyToItem = (h: (typeof history)[number]): UnreadItem => ({
+    id: h.id,
+    title: h.title ?? '',
+    summary: h.summary,
+    url: h.url,
+    publishedAt: h.publishedAt,
+    feedId: h.feedId ?? '',
+    feedTitle: h.feedTitle ?? '',
+  })
+
   const navigateSheet = (dir: 1 | -1, { closeAtEnd = false }: { closeAtEnd?: boolean } = {}) => {
     const list: UnreadItem[] =
       sheetSourceRef.current === 'history'
-        ? historyRef.current.map((h) => ({
-            id: h.id,
-            title: h.title ?? '',
-            summary: h.summary,
-            url: h.url,
-            publishedAt: h.publishedAt,
-            feedId: h.feedId ?? '',
-            feedTitle: h.feedTitle ?? '',
-          }))
+        ? historyRef.current.map(historyToItem)
         : items
     const current = openItem ? list.findIndex((i) => i.id === openItem.id) : -1
     if (current < 0) return
     const next = list[current + dir]
+    if (
+      openItem && dir === 1 && (next || closeAtEnd) && sheetSourceRef.current !== 'history' &&
+      defaultModeRef.current === 'river' && !stateById[openItem.id]?.readAt
+    ) {
+      void mark(openItem.id, 'read', 'auto') // a failed auto mark undoes itself and says nothing
+    }
     if (!next) {
       if (closeAtEnd) setOpenItem(null)
       return
@@ -1190,8 +1198,17 @@ export function DemoBody() {
   }
 
   const markUnreadInHistorySheet = async (itemId: string) => {
-    await mark(itemId, 'unread')
-    await loadHistory()
+    const list = historyRef.current
+    const at = list.findIndex((h) => h.id === itemId)
+    const { ok } = await mark(itemId, 'unread')
+    if (!ok) return
+    if (openItemRef.current?.id === itemId) {
+      const stillRead = (h: (typeof list)[number]) => stateByIdRef.current[h.id]?.readAt !== null
+      const successor = list.slice(at + 1).find(stillRead) ?? list.slice(0, Math.max(at, 0)).reverse().find(stillRead)
+      if (successor) void openArticle(historyToItem(successor), 'history') // the sheet shows its own load failure
+      else setOpenItem(null)
+    }
+    await Promise.all([loadHistory(), loadUnread()])
   }
 
   const visibleItems = items
@@ -1260,7 +1277,7 @@ export function DemoBody() {
             defaultModeRef.current === 'river' &&
             !stateByIdRef.current[id]?.readAt
           ) {
-            // ⚠ `'auto'`, and it is the only caller that passes it. Without it
+            // ⚠ `'auto'`, as paging on in `navigateSheet` passes too. Without it
             // the river reflows under the reader mid-scroll and takes the Undo
             // with it.
             void mark(id, 'read', 'auto')
@@ -1314,12 +1331,22 @@ export function DemoBody() {
       // matters, and it is reachable in both the list and the sheet.
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      // The active article can differ from the selected row after paging.
+      // The open article owns the shortcuts, as in `reader.tsx`: the arrows page,
+      // `s` and `m` act on it, and nothing reaches the list behind it.
       // Radix handles Escape inside the sheet, including a note's first Escape.
-      if (openItem && e.key === 'Escape') return
-      if (openItem && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        startSave(openItem.id)
+      if (openItem) {
+        const key = e.key.toLowerCase()
+        if (key === 'arrowright' || key === 'arrowleft') {
+          e.preventDefault()
+          navigateSheet(key === 'arrowright' ? 1 : -1)
+        } else if (key === 's') {
+          e.preventDefault()
+          startSave(openItem.id)
+        } else if (key === 'm' && savingItemId !== openItem.id) {
+          e.preventDefault()
+          if (sheetSourceRef.current === 'history') void markUnreadInHistorySheet(openItem.id) // `mark` reports its own failure
+          else void mark(openItem.id, stateById[openItem.id]?.readAt ? 'unread' : 'read') // `mark` reports its own failure
+        }
         return
       }
       const list = visibleItems
