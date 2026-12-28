@@ -69,8 +69,9 @@ const feed = (
     body: { canonicalUrl: `gate-a11y-${stamp}.invalid/f`, url: `https://gate-a11y-${stamp}.invalid/f`, title: 'A11y Outlet' },
   })
 ).json?.doc?.id
+const itemIds = []
 for (let i = 0; i < 3; i++) {
-  await api('POST', '/items', {
+  const item = await api('POST', '/items', {
     token: adminToken,
     body: {
       feed,
@@ -81,7 +82,9 @@ for (let i = 0; i < 3; i++) {
       publishedAt: `2026-06-0${i + 1}T00:00:00.000Z`,
     },
   })
+  itemIds.push(item.json?.doc?.id)
 }
+assert(Boolean(feed) && itemIds.every(Boolean), 'admin fixture feed + 3 items created')
 
 const otpLogin = async (page, email) => {
   await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' })
@@ -114,13 +117,18 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
 const page = await ctx.newPage()
 await otpLogin(page, `gate-a11y-${stamp}@riverbed.test`)
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })
+const sub = await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })
+assert(sub.ok(), `the fixture user subscribes to the feed (${sub.status()})`)
 
 for (const theme of ['light', 'dark']) {
   await applyTheme({ context: ctx, page, base: BASE, theme })
   for (const path of ['/reader', '/feeds', '/account']) {
     await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' })
     await sleep(600)
+    if (path === '/reader') {
+      const rows = await page.locator('[data-testid="unread-item"]').count()
+      assert(rows > 0, `/reader (${theme}): the audit sees article rows, not the empty state (${rows})`)
+    }
     // Before the audit, not after: axe's contrast rules are the whole point of
     // running each surface twice, and they measure whatever palette is on
     // screen without ever checking which one that is.
@@ -149,23 +157,28 @@ for (const theme of ['light', 'dark']) {
 // of the same role, and it also breaks any `page.locator('main')` call in
 // Playwright strict mode. Covers the four public routes gate-a11y otherwise
 // never visits at all: `/`, `/features`, `/faq`, `/privacy` (the last two
-// through the `$slug` catch-all). `/faq` and `/privacy` may or may not have a
-// published marketing page in this environment; either way MarketingLayout
-// still renders its one `<main>`, so the count assertion holds regardless.
-for (const path of ['/', '/features', '/faq', '/privacy']) {
-  const c = await browser.newContext({ viewport: { width: 1280, height: 900 } })
-  const p = await c.newPage()
-  await p.goto(`${BASE}${path}`, { waitUntil: 'networkidle' })
-  await sleep(400)
-  const mainCount = await p.locator('main').count()
-  assert(mainCount === 1, `${path}: exactly one <main> landmark (found ${mainCount})`)
-  await audit(p, `${path} (light)`)
-  await c.close()
+// through the `$slug` catch-all). The status is asserted because an audit of a
+// not-found page says nothing about the real one: run
+// `scripts/seed-marketing-copy.mjs` first on a database without these pages.
+for (const theme of ['light', 'dark']) {
+  for (const path of ['/', '/features', '/faq', '/privacy']) {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    const p = await c.newPage()
+    await p.addInitScript((t) => window.localStorage.setItem('payload-theme', t), theme)
+    const res = await p.goto(`${BASE}${path}`, { waitUntil: 'networkidle' })
+    await sleep(400)
+    assert(res?.status() === 200, `${path} (${theme}): the page itself is served, not a not-found page (${res?.status()})`)
+    const mainCount = await p.locator('main').count()
+    assert(mainCount === 1, `${path} (${theme}): exactly one <main> landmark (found ${mainCount})`)
+    await assertThemeApplied({ page: p, theme, assert, label: `${path} (${theme})` })
+    await audit(p, `${path} (${theme})`)
+    await c.close()
+  }
 }
 
 await browser.close()
 if (failures > 0) {
-  console.error(`gate-a11y: ${failures} surface(s) with serious/critical violations`)
+  console.error(`gate-a11y: ${failures} failure(s)`)
   process.exit(1)
 }
 console.log('gate-a11y: all surfaces pass (no serious/critical WCAG AA violations, both themes)')
