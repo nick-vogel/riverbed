@@ -1,6 +1,7 @@
 // Phase 2 Step 3 gate (c): rate limits trip and SURVIVE a server restart.
-// Modes: `trip` (default) exhausts both limits; `verify-persist` re-checks the
-// same identities after the orchestrator restarts the dev server.
+// Modes: `trip` (default) exhausts both limits, and `pnpm gate:request` runs it.
+// `verify-persist` re-checks the same identities after a restart, and nothing runs
+// it: restart the dev server by hand, then `pnpm gate gate-c-limits verify-persist`.
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MODE = process.argv[2] || 'trip'
 

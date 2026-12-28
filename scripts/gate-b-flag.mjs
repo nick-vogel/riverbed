@@ -1,6 +1,6 @@
 // Phase 2 Step 3 gate (b): REGISTRATION_OPEN posture. Run with the server
-// booted in the mode named by argv[2] ('closed' | 'open'); the orchestrator
-// restarts the server between modes (env is read at boot).
+// booted in the mode named by argv[2] ('closed' | 'open'), and restart it by hand
+// between modes (env is read at boot). Nothing runs these assertions.
 import { requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
