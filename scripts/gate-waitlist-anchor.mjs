@@ -75,7 +75,7 @@ const assert = (cond, m, detail = '') => {
  * never gets there runs out the bound, and the assertions report where it stopped.
  */
 const landing = async (page) => {
-  await page
+  const settled = await page
     .waitForFunction(
       () => {
         const el = document.querySelector('#waitlist')
@@ -88,8 +88,9 @@ const landing = async (page) => {
       undefined,
       { timeout: LANDING_MS },
     )
-    .catch(() => {})
-  return page.evaluate(() => {
+    .then(() => true)
+    .catch(() => false)
+  const measured = await page.evaluate(() => {
     const el = document.querySelector('#waitlist')
     const box = el ? el.getBoundingClientRect() : null
     return {
@@ -102,6 +103,7 @@ const landing = async (page) => {
       viewport: window.innerHeight,
     }
   })
+  return { ...measured, settled }
 }
 
 const browser = await chromium.launch()
@@ -127,6 +129,7 @@ try {
   const desktop = await landing(page)
   assert(desktop.path === '/', 'desktop CTA leaves /demo for /', `path ${desktop.path}${desktop.hash}`)
   assert(desktop.exists, 'desktop CTA reaches a page that has a #waitlist element')
+  assert(desktop.settled, 'desktop CTA landing hydrates and stops moving in view')
   assert(desktop.inViewport, 'desktop CTA leaves #waitlist in the viewport', `top ${desktop.top}px, viewport ${desktop.viewport}px`)
 
   // --- the banner CTA, which AC 19 names alongside the nav link ------------
@@ -147,6 +150,7 @@ try {
   const banner = await landing(page)
   assert(banner.path === '/', 'AC 19: the banner CTA leaves /demo for /', `path ${banner.path}${banner.hash}`)
   assert(banner.exists, 'AC 19: the banner CTA reaches a page that has a #waitlist element')
+  assert(banner.settled, 'AC 19: the banner CTA landing hydrates and stops moving in view')
   assert(banner.inViewport, 'AC 19: the banner CTA leaves #waitlist in the viewport', `top ${banner.top}px, viewport ${banner.viewport}px`)
 
   // --- the mobile drawer CTA -----------------------------------------------
@@ -164,6 +168,7 @@ try {
   const mobile = await landing(page)
   assert(mobile.path === '/', 'mobile CTA leaves /demo for /', `path ${mobile.path}${mobile.hash}`)
   assert(mobile.exists, 'mobile CTA reaches a page that has a #waitlist element')
+  assert(mobile.settled, 'mobile CTA landing hydrates and stops moving in view')
   assert(mobile.inViewport, 'mobile CTA leaves #waitlist in the viewport', `top ${mobile.top}px, viewport ${mobile.viewport}px`)
 } catch (err) {
   // A throw is a FAILURE, not a crash. Without this the summary line and the
