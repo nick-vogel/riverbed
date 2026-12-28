@@ -415,8 +415,7 @@ describe('portHolder', () => {
     expect(portHolder(port).state).toBe('lane')
   })
 
-  it('calls a listener outside this checkout foreign', async () => {
-    if (!hasLsof) return
+  it.skipIf(!hasLsof)('calls a listener outside this checkout foreign', async () => {
     const port = await listen()
     expect(portHolder(port, { root: '/definitely-not-this-checkout' }).state).toBe('foreign')
   })
@@ -424,8 +423,7 @@ describe('portHolder', () => {
   // THE OCCUPANT IS NAMED BY LANE, not only by path. The lane name is what a
   // developer acts on: it is the worktree they stop, and it is the same string
   // that names that lane's database.
-  it('names the lane a foreign occupant belongs to', async () => {
-    if (!hasLsof) return
+  it.skipIf(!hasLsof)('names the lane a foreign occupant belongs to', async () => {
     const port = await listen()
     const holder = portHolder(port, { root: '/definitely-not-this-checkout' })
     expect(holder.lane).toBe(laneName())
@@ -626,13 +624,13 @@ describe('a script that needs the server declares it', () => {
   // The declaration is written at the call site rather than inferred, because
   // inference cannot see a `BASE_URL` read inside a helper — and because a
   // declaration is greppable, which is what makes this test possible at all.
-  const USES_BASE = /\bBASE\b/
+  //
+  // Selected on the USE alone. Also asking for a `requireLane` call would drop the
+  // script that forgot it, which is the one this looks for.
+  const USES_BASE = /\bBASE\b|\bbaseUrl\(/
   const DECLARES = /requireLane\(\{\s*server:\s*true/
 
-  const users = scriptFiles.filter((f) => {
-    const code = codeOf(f.source)
-    return USES_BASE.test(code) && /await requireLane|process\.env\.BASE_URL/.test(code)
-  })
+  const users = scriptFiles.filter((f) => USES_BASE.test(codeOf(f.source)))
 
   it('finds the scripts that use the lane server at all', () => {
     expect(users.length).toBeGreaterThanOrEqual(100)
