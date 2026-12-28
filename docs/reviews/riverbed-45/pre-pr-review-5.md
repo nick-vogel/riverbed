@@ -108,3 +108,19 @@ The decisions in reviews 1 to 4 stand. One addition:
 ## Verdict
 
 **Not ready to merge: 1 finding not closed, MEDIUM.** Five of review 3's six findings are closed and no fix caused a regression. Finding 1 needs one attribute on the waitlist button.
+
+## Remediation: 2026-12-28
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `ebd6a1d` in Firefox, an early press after going Back threw the email away | red to green: `MarketingBlocks.test.tsx`, "cannot be submitted until hydration, when the browser would reload the page and lose the email". Live: `repro/firefox-back.mjs` exited 1 before the fix, and 0 in 3 of 3 runs after it | 2: why the attribute is a spread, and what the unit test cannot prove | proved by execution |
+
+No agent verified this fix. It is MEDIUM and its proof was run.
+
+Checked on the code of `ebd6a1d`:
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm build` and the unit suite in two shards (133 files, 1819 tests) pass.
+- `repro/live-breaks.mjs early-press` exits 0. The gates `waitlist` and `waitlist-anchor` pass, one at a time.
+- Firefox was Playwright's build, 151.0. The live runs used the dev server, with analytics pointed at a discard port.
+
+No gate was edited.
