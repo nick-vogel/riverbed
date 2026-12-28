@@ -709,9 +709,7 @@ try {
   // at mark time makes that index `-1`: the "N of total" counter stops rendering
   // and BOTH pager buttons go disabled, which is AC 13's pager gone.
   //
-  // The arrow keys are deliberately NOT asserted here. AC 10 scopes `/demo`'s
-  // keyboard to j/k/o/m/s/Esc, and the route wires no arrow handler at all, so
-  // an arrow assertion would fail on a correct build.
+  // The arrow keys are not asserted here. `demoReading.test.tsx` holds them.
   // ⚠ IT TOLERATES A CLOSED SHEET RATHER THAN HANGING ON ONE. `sheet.innerText()`
   // auto-waits 30 seconds and then throws, so a build that closes the sheet when
   // it should not turns a one-line assertion failure into an opaque `gate threw:

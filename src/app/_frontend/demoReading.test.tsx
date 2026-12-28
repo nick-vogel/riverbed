@@ -304,6 +304,51 @@ describe('saving from an open article', () => {
   })
 })
 
+// The article owns the shortcuts while it is open, as it does in the reader
+// (riverbed#38).
+describe('shortcuts, with an article open', () => {
+  const SECOND = 'The browser is quietly becoming an operating system'
+  const press = (key: string) => fireEvent.keyDown(document, { key })
+  const closeArticle = async () => {
+    fireEvent.click(screen.getByTestId('close-article'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  }
+
+  it('pages with the arrow keys, and stops at the first article', async () => {
+    await openStory()
+    press('ArrowRight')
+    expect(await screen.findByRole('dialog', { name: SECOND })).toBeTruthy()
+    press('ArrowLeft')
+    expect(await screen.findByRole('dialog', { name: STORY })).toBeTruthy()
+    press('ArrowLeft')
+    expect(screen.getByRole('dialog', { name: STORY })).toBeTruthy()
+  })
+
+  it('marks the open article, not a row behind it', async () => {
+    const article = await openStory()
+    press('j')
+    press('m')
+    expect((await within(article).findAllByRole('button', { name: 'Mark unread' })).length).toBeGreaterThan(0)
+
+    await closeArticle()
+    expect(screen.queryByRole('heading', { name: STORY })).toBeNull()
+    expect(screen.getByRole('heading', { name: SECOND })).toBeTruthy()
+  })
+
+  it('does not swap the open article for a row behind it', async () => {
+    await openStory()
+    press('j')
+    press('o')
+    expect(screen.getByRole('dialog', { name: STORY })).toBeTruthy()
+  })
+
+  it('leaves the article unread when m is pressed with the note open', async () => {
+    const { article } = await openNote()
+    press('m')
+    expect(within(article).getAllByRole('button', { name: 'Mark read' }).length).toBeGreaterThan(0)
+  })
+})
+
 describe('touch, with a note open', () => {
   /** A one-finger horizontal drag across an element. */
   const drag = (el: Element, fromX: number, toX: number) => {

@@ -1314,12 +1314,22 @@ export function DemoBody() {
       // matters, and it is reachable in both the list and the sheet.
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      // The active article can differ from the selected row after paging.
+      // The open article owns the shortcuts, as in `reader.tsx`: the arrows page,
+      // `s` and `m` act on it, and nothing reaches the list behind it.
       // Radix handles Escape inside the sheet, including a note's first Escape.
-      if (openItem && e.key === 'Escape') return
-      if (openItem && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        startSave(openItem.id)
+      if (openItem) {
+        const key = e.key.toLowerCase()
+        if (key === 'arrowright' || key === 'arrowleft') {
+          e.preventDefault()
+          navigateSheet(key === 'arrowright' ? 1 : -1)
+        } else if (key === 's') {
+          e.preventDefault()
+          startSave(openItem.id)
+        } else if (key === 'm' && savingItemId !== openItem.id) {
+          e.preventDefault()
+          if (sheetSourceRef.current === 'history') void markUnreadInHistorySheet(openItem.id) // `mark` reports its own failure
+          else void mark(openItem.id, stateById[openItem.id]?.readAt ? 'unread' : 'read') // `mark` reports its own failure
+        }
         return
       }
       const list = visibleItems
