@@ -147,8 +147,7 @@ async function refuseOnError(
   collection: string,
   feedId: string | number,
 ): Promise<void> {
-  const result = await op
-  const errors = result?.errors ?? []
+  const { errors } = await op
   if (errors.length > 0) {
     throw new APIError(
       `Could not delete feed ${feedId}: ${errors.length} ${collection} could not be removed (${errors[0]?.message ?? 'no reason given'}). ` +
