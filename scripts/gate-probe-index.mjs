@@ -121,7 +121,6 @@ const explainFilter = async (filter, sort, limit) => {
     keys: e.executionStats.totalKeysExamined,
     docs: e.executionStats.totalDocsExamined,
     ms: e.executionStats.executionTimeMillis,
-    returned: e.executionStats.nReturned,
   }
 }
 
