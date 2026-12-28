@@ -4241,7 +4241,7 @@ function ReaderPage() {
     const list = scrollRef.current
     if (!list) return
     return installScrollWitness(list)
-  }, [])
+  }, [listScopeKey])
 
   // ─── #128's FIX: the touch pause ──────────────────────────────────────────
   //
@@ -4333,11 +4333,11 @@ function ReaderPage() {
   // ⚠ NO DEPENDENCY ARRAY, AND RECONCILED BY ELEMENT IDENTITY. Both halves are
   // deliberate and neither is the obvious spelling.
   //
-  // A `[]` effect is what the witness above uses, and it is wrong for a fix. The
+  // The witness above re-attaches per scope only, and that is wrong for a fix. The
   // scroll container is CONDITIONALLY MOUNTED: the empty states, the folder
   // detail view, the outbox and the history all render in its place, so
   // `scrollRef.current` is null on plenty of mounts and holds a DETACHED node
-  // after a view swap. A `[]` effect would silently never attach in the first
+  // after a view swap. Such an effect would silently never attach in the first
   // case and listen to a dead node in the second, and either way the pause is
   // off in exactly the session that then reports the defect again.
   //
@@ -6359,6 +6359,7 @@ function ReaderPage() {
         )
       ) : (
         <ReaderVirtualList
+          key={listScopeKey}
           virtualizerRef={virtualizerRef}
           scopeKey={listScopeKey}
           savedOffsetRef={savedListOffsetRef}

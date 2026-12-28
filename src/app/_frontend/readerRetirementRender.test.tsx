@@ -54,6 +54,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderDom } from '../../test/renderDom'
 import { READ_RETIRE_DWELL_MS, ROW_HEIGHTS } from './reader/shared'
 import { MARK_ROUTE } from './readerRoutePaths'
+import { readScrollWitness, resetRetirementTraceForTests } from './retirementTrace'
 
 const ROW = ROW_HEIGHTS.list.comfortable
 const VIEWPORT = 800
@@ -77,6 +78,12 @@ const fixture = vi.hoisted(() => {
       folderName: '',
       folderUnread: 60,
       feeds: [{ feedId: 'feed-1', subscriptionId: 'sub-1', feedTitle: 'Outlet', feedUrl: 'https://outlet.invalid/f', unreadCount: 60 }],
+    },
+    {
+      folderId: 'folder-2',
+      folderName: 'Second',
+      folderUnread: 0,
+      feeds: [{ feedId: 'feed-2', subscriptionId: 'sub-2', feedTitle: 'Second Outlet', feedUrl: 'https://second.invalid/f', unreadCount: 0 }],
     },
   ]
   const unread = { items, folders, totalUnread: 60, cursor: null, windowFloor: null }
@@ -137,8 +144,14 @@ vi.mock('./reader/ReaderSidebar', async () => {
           <button type="button" onClick={() => onSelectSharedView('outbox')}>
             Outbox
           </button>
+          <button type="button" onClick={() => onSelectScope({ feed: null, folder: null })}>
+            All feeds
+          </button>
           <button type="button" onClick={() => onSelectScope({ feed: 'feed-2', folder: null })}>
             Feed 2
+          </button>
+          <button type="button" onClick={() => onSelectScope({ feed: null, folder: 'folder-2' })}>
+            Folder 2
           </button>
         </>
       )
@@ -198,7 +211,7 @@ const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
 /** Give the mounted container a browser's scroll behaviour. */
 const installScroller = (el: HTMLElement) => {
-  let position = 0
+  let position = el.scrollTop
   const clamp = (value: number) => {
     const content = Number.parseFloat((el.firstElementChild as HTMLElement).style.height)
     return Math.max(0, Math.min(value, content - VIEWPORT))
@@ -243,13 +256,14 @@ const readPast = async (count: number, top: number) => {
 
 beforeEach(() => {
   observers = []
+  for (const item of fixture.unread.items) item.feedId = 'feed-1'
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'],
   })
   vi.stubGlobal('IntersectionObserver', ManualIntersectionObserver)
   vi.stubGlobal('fetch', (input: string) => {
     const raw = String(input)
-    if (raw.startsWith('/app-reader/unread?feed=feed-2')) {
+    if (raw.startsWith('/app-reader/unread?feed=feed-2') || raw.startsWith('/app-reader/unread?folder=folder-2')) {
       const feed2Items = Array.from({ length: 40 }, (_, i) => ({
         id: `feed2-item-${i}`,
         title: `Feed 2 Article ${i}`,
@@ -372,6 +386,67 @@ describe('leaving the list and coming back', () => {
 
     expect(list().scrollTop).toBe(0)
     expect(document.querySelector('[data-item-id="feed2-item-0"]')).not.toBeNull()
+  })
+
+  describe('when the river already holds rows of both feeds', () => {
+    const click = async (name: string) => {
+      const before = list()
+      fireEvent.click(screen.getByRole('button', { name }))
+      await advance(100)
+      if (list() !== before) installScroller(list())
+    }
+    const scrollDown = async () => {
+      list().scrollTop = 15 * ROW
+      await advance(50)
+      expect(list().scrollTop).toBe(15 * ROW)
+    }
+
+    beforeEach(async () => {
+      HTMLElement.prototype.scrollTo = function scrollTo(this: HTMLElement, options?: unknown) {
+        this.scrollTop = (options as { top: number }).top
+      }
+      fixture.unread.items.forEach((item, i) => {
+        item.feedId = i % 2 ? 'feed-2' : 'feed-1'
+      })
+      await mountReader()
+    })
+
+    it.each(['Feed 2', 'Folder 2'])('starts at the top going from All to %s', async (target) => {
+      await scrollDown()
+      await click(target)
+      expect(list().scrollTop).toBe(0)
+      expect(document.querySelector('[data-item-id="feed2-item-0"]')).not.toBeNull()
+    })
+
+    it('starts at the top going from a feed back to All', async () => {
+      await click('Feed 2')
+      await scrollDown()
+      await click('All feeds')
+      expect(list().scrollTop).toBe(0)
+      expect(row(0)).not.toBeNull()
+    })
+
+    it('starts at the top on returning to a feed that was left part-way down', async () => {
+      await click('Feed 2')
+      await scrollDown()
+      await click('All feeds')
+      await click('Feed 2')
+      expect(list().scrollTop).toBe(0)
+    })
+
+    it('keeps the retirement trace watching the list that is on screen', async () => {
+      cleanup()
+      resetRetirementTraceForTests(true)
+      try {
+        await mountReader()
+        await click('Feed 2')
+        await scrollDown()
+        expect(readScrollWitness()?.lastScrollTop).toBe(15 * ROW)
+      } finally {
+        cleanup()
+        resetRetirementTraceForTests(null)
+      }
+    })
   })
 
   it('never re-activates a disconnected observer or lets a stale callback wipe auto-mark visibility', async () => {
