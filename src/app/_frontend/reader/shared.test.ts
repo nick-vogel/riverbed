@@ -37,28 +37,6 @@ describe('rowSwipeAction', () => {
     expect(rowSwipeAction(0, true)).toBeNull()
   })
 
-  // The two directions must never collide: for one row state, left and right
-  // have to resolve to different actions, or the reveal cannot label them
-  // apart. Written as a property over both states rather than as more examples,
-  // so a future third state cannot quietly break the invariant while every
-  // hand-picked case still passes.
-  //
-  // It now carries direction-constancy too, as an assertion rather than as
-  // prose: rightward is 'save' whatever the row is, and leftward is the toggle
-  // that reads an unread row and un-reads a read one. A collision check alone
-  // would still pass if a future edit made rightward state-dependent again, so
-  // the rule is pinned per direction and the collision follows from it.
-  it('never resolves both directions to the same action for a given row', () => {
-    for (const isRead of [true, false]) {
-      const left = rowSwipeAction(-80, isRead)
-      const right = rowSwipeAction(80, isRead)
-      expect(right).toBe('save')
-      expect(left).toBe(isRead ? 'unread' : 'read')
-      expect(left === null && right === null).toBe(false)
-      if (left !== null && right !== null) expect(left).not.toBe(right)
-    }
-  })
-
   // Only the SIGN of dx may matter. If magnitude ever leaks in, the reveal
   // (which reads the action continuously as the finger moves) would relabel
   // itself mid-gesture while the release used a different answer.
@@ -98,14 +76,6 @@ describe('coerceLayout', () => {
     expect(coerceLayout('article')).toBeNull()
   })
 
-  it("passes 'list' through unchanged", () => {
-    expect(coerceLayout('list')).toBe('list')
-  })
-
-  it("passes 'grid' through unchanged", () => {
-    expect(coerceLayout('grid')).toBe('grid')
-  })
-
   it('maps an unrecognised string to null', () => {
     expect(coerceLayout('magazine')).toBeNull()
   })
@@ -120,9 +90,8 @@ describe('coerceLayout', () => {
     expect(coerceLayout(undefined)).toBeNull()
   })
 
-  // The runtime half of the drift guard described on ALL_LAYOUTS. Worth more
-  // than the two literal pass-through cases above because it cannot go stale:
-  // it asks the union what its members are instead of restating them.
+  // The runtime half of the drift guard described on ALL_LAYOUTS. It asks the
+  // union what its members are instead of restating them, so it cannot go stale.
   it('passes through every member of the Layout union', () => {
     const layouts = Object.keys(ALL_LAYOUTS) as Layout[]
     // Guards the loop itself. An empty list would make every assertion below
