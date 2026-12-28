@@ -141,7 +141,7 @@ export function AccountPanel({
   const [me, setMe] = useState<Me | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
-  const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[]>([])
+  const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[] | null>(null)
   const [passkeyListFailed, setPasskeyListFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -231,7 +231,7 @@ export function AccountPanel({
       if (res?.error) setNotice(failed)
       else {
         // Off the list now, so a failed reload cannot leave a removed passkey on screen.
-        setPasskeys((list) => list.filter((p) => p.id !== id))
+        setPasskeys((list) => list?.filter((p) => p.id !== id) ?? null)
         setNotice('Passkey removed. Email sign-in still works.')
       }
       await refreshPasskeys()
@@ -451,8 +451,8 @@ export function AccountPanel({
 
       <section data-testid="passkey-list" className="flex flex-col gap-2">
         <p className="text-sm font-semibold text-foreground">Your passkeys</p>
-        {passkeys.length === 0 && !passkeyListFailed && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
-        {passkeys.map((p) => (
+        {passkeys?.length === 0 && !passkeyListFailed && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
+        {passkeys?.map((p) => (
           <div key={p.id} className="flex items-center justify-between gap-2">
             <span className="text-sm text-foreground">{p.name || 'Passkey'}</span>
             <Button type="button" variant="ghost" size="sm" onClick={asVoidHandler(() => removePasskey(p.id))}>

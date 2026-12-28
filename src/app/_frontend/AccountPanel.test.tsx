@@ -70,7 +70,7 @@ afterEach(() => {
 })
 
 describe('loading the account', () => {
-  it.each(broken)('says so, stays, and loads on Try again when the account request is %s', async (_how, answer) => {
+  it.each(broken)('says so and stays when the account request is %s, and Try again loads it with no word on passkeys until they are read', async (_how, answer) => {
     const works = answers['/api/users/me']!
     answers['/api/users/me'] = answer
     renderDom(<AccountPanel />, 1280)
@@ -80,9 +80,15 @@ describe('loading the account', () => {
     expect(page.href).toBe(HERE)
 
     answers['/api/users/me'] = works
+    let answerList = (_: Response) => {}
+    answers['/auth/passkey/list-user-passkeys'] = () => new Promise((done) => (answerList = done))
     fireEvent.click(retry)
     expect(await screen.findByText('reader@riverbed.test')).toBeTruthy()
     expect(screen.queryByText('Could not load your account.')).toBeNull()
+    expect(screen.queryByText('No passkeys yet.')).toBeNull()
+
+    answerList(Response.json([]))
+    expect(await screen.findByText('No passkeys yet.')).toBeTruthy()
   })
 
   it('goes to the login page when nobody is signed in', async () => {
