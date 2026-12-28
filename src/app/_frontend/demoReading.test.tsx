@@ -98,6 +98,15 @@ const openOutbox = async () => {
   return screen.findByTestId('outbox-item')
 }
 
+/** A one-finger horizontal drag across an element. */
+const drag = (el: Element, fromX: number, toX: number) => {
+  act(() => {
+    const down = [{ clientX: fromX, clientY: 300 }]
+    fireEvent.touchStart(el, { touches: down, changedTouches: down })
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: toX, clientY: 300, target: el }] })
+  })
+}
+
 describe('stories are text', () => {
   // The fixture feeds DO carry favicons, so an image here is one the reader drew.
   it.each(['Condensed', 'Comfortable', 'Full', 'Grid'])('names the source in words in the %s list, with no publisher image', async (view) => {
@@ -353,6 +362,56 @@ describe('shortcuts, with an article open', () => {
     expect(within(article).getAllByRole('button', { name: 'Mark read' }).length).toBeGreaterThan(0)
   })
 
+  describe('paging, and what it marks read', () => {
+    /** The mode control is out of reach behind an open article, so it is set first. */
+    const openIn = async (mode: 'River' | 'Triage', story: (titles: string[]) => string) => {
+      await renderDemo()
+      fireEvent.click(within(screen.getByTestId('mode-toggle')).getByRole('button', { name: mode }))
+      const rows = screen.getAllByRole('row').map((row) => within(row).getByRole('heading'))
+      const title = story(rows.map((row) => row.textContent!))
+      fireEvent.click(screen.getByRole('heading', { name: title }))
+      return { title, article: await screen.findByRole('dialog', { name: title }) }
+    }
+    const recentlyRead = async () => {
+      if (screen.queryByRole('dialog')) await closeArticle()
+      fireEvent.click(screen.getByTestId('nav-recently-read'))
+      await act(() => new Promise<void>((done) => setTimeout(done, 50)))
+      return screen.queryAllByTestId('history-item').map((row) => row.querySelector('p')!.textContent)
+    }
+
+    it('River marks the article you page on from, and keeps your place', async () => {
+      await openIn('River', () => STORY)
+      press('ArrowRight')
+      const article = await screen.findByRole('dialog', { name: SECOND })
+      expect(within(article).getAllByText('2 of 6').length).toBeGreaterThan(0)
+      expect(await recentlyRead()).toEqual([STORY])
+    })
+
+    it.each([
+      ['River', 'back', 'ArrowLeft', SECOND, STORY],
+      ['Triage', 'on', 'ArrowRight', STORY, SECOND],
+    ] as const)('%s marks nothing when you page %s', async (mode, _way, arrow, from, to) => {
+      await openIn(mode, () => from)
+      press(arrow)
+      await screen.findByRole('dialog', { name: to })
+      expect(await recentlyRead()).toEqual([])
+    })
+
+    it('the right arrow on the last article does nothing in River', async () => {
+      const { title } = await openIn('River', (titles) => titles.at(-1)!)
+      press('ArrowRight')
+      expect(screen.getByRole('dialog', { name: title })).toBeTruthy()
+      expect(await recentlyRead()).toEqual([])
+    })
+
+    it('a swipe on past the last article marks it in River, and closes it', async () => {
+      const { title, article } = await openIn('River', (titles) => titles.at(-1)!)
+      drag(within(article).getAllByRole('heading')[0]!, 300, 120)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(await recentlyRead()).toEqual([title])
+    })
+  })
+
   describe('opened from Recently read', () => {
     const THIRD = 'Why every gadget wants to be a subscription'
     const openRecentlyRead = async () => {
@@ -446,15 +505,6 @@ describe('shortcuts, with an article open', () => {
 })
 
 describe('touch, with a note open', () => {
-  /** A one-finger horizontal drag across an element. */
-  const drag = (el: Element, fromX: number, toX: number) => {
-    act(() => {
-      const down = [{ clientX: fromX, clientY: 300 }]
-      fireEvent.touchStart(el, { touches: down, changedTouches: down })
-      fireEvent.touchEnd(el, { changedTouches: [{ clientX: toX, clientY: 300, target: el }] })
-    })
-  }
-
   it('does not turn the page when a finger drags across the note', async () => {
     const { why } = await openNote()
     drag(why, 300, 120)

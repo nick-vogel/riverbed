@@ -595,10 +595,10 @@ export function DemoBody() {
   // ⚠ `source` SPLITS THE PER-MODE UNREAD BEHAVIOUR, and it is not a detail.
   //
   // A MANUAL read (the row toggle, or keyboard `m`) removes the item from the
-  // unread view immediately. An AUTO read (River scroll-past) leaves it in
+  // unread view immediately. An AUTO read (River, scrolling or paging past) leaves it in
   // place, DIMMED, until the next load, because a river must not reflow under
   // the reader mid-scroll. Both stamp `readAt`, so both land in Recently read at
-  // once. It defaults to `'manual'` so only the observer has to pass `'auto'`,
+  // once. It defaults to `'manual'` so only those two have to pass `'auto'`,
   // matching `reader.tsx` exactly.
   //
   // Collapsing the two was tried and is what an implementation naturally does
@@ -1184,6 +1184,12 @@ export function DemoBody() {
     const current = openItem ? list.findIndex((i) => i.id === openItem.id) : -1
     if (current < 0) return
     const next = list[current + dir]
+    if (
+      openItem && dir === 1 && (next || closeAtEnd) && sheetSourceRef.current !== 'history' &&
+      defaultModeRef.current === 'river' && !stateById[openItem.id]?.readAt
+    ) {
+      void mark(openItem.id, 'read', 'auto') // a failed auto mark undoes itself and says nothing
+    }
     if (!next) {
       if (closeAtEnd) setOpenItem(null)
       return
@@ -1271,7 +1277,7 @@ export function DemoBody() {
             defaultModeRef.current === 'river' &&
             !stateByIdRef.current[id]?.readAt
           ) {
-            // ⚠ `'auto'`, and it is the only caller that passes it. Without it
+            // ⚠ `'auto'`, as paging on in `navigateSheet` passes too. Without it
             // the river reflows under the reader mid-scroll and takes the Undo
             // with it.
             void mark(id, 'read', 'auto')
