@@ -18,9 +18,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createFixtureAdapter, DEMO_CAPABILITIES, readThemePref, subscribeThemePref } from './readerFixtureAdapter'
+import { createFixtureAdapter, DEMO_CAPABILITIES } from './readerFixtureAdapter'
 import { DEMO_FEEDS, DEMO_ITEMS } from '../../fixtures/demoData'
-import { themeChangeEvent, themeLocalStorageKey } from '../../providers/Theme/shared'
+import { readThemePref, subscribeThemePref, themeChangeEvent, themeLocalStorageKey } from '../../providers/Theme/shared'
 
 describe('readThemePref', () => {
   beforeEach(() => {
