@@ -31,13 +31,8 @@ import { triggerJobNow } from './jobTasks'
 
 const order: string[] = []
 
-const queue = vi.fn(async () => {
-  order.push('queue')
-  return { id: 'job-1' }
-})
-const runByID = vi.fn(async () => {
-  order.push('runByID')
-})
+const queue = vi.fn()
+const runByID = vi.fn()
 const run = vi.fn(async () => {})
 
 const payload = { jobs: { queue, run, runByID } } as unknown as Payload
