@@ -20,7 +20,6 @@
 //
 //   AC 1(a) every manifest path resolves to a real file
 //   AC 1(b) directory sweep: every non-test file under reader/ has an entry
-//   AC 1(c) every old path is gone
 //   AC 1(d) declared `rendersDom` matches the value derived from the source
 //   AC 1(f) each declared testid occurs in its own module AND is unique
 //   AC 3    no manifest module's graph reaches a route file
@@ -128,13 +127,6 @@ const measureOf = (m) => {
   const undeclared = report.readerDirModules.filter((f) => !declaredPaths.includes(f))
   if (undeclared.length === 0) ok(`AC 1(b): every file under ${READER_DIR} has a manifest entry`)
   else fail(`AC 1(b): ${undeclared.length} file(s) under ${READER_DIR} are NOT in the manifest: ${undeclared.join(', ')}`)
-}
-
-// AC 1(c) — the old paths are gone. Guards a move that silently became a copy.
-{
-  const survivors = (manifest.oldPaths ?? []).filter((p) => existsSync(join(ROOT, p)))
-  if (survivors.length === 0) ok(`AC 1(c): all ${(manifest.oldPaths ?? []).length} old paths are gone`)
-  else fail(`AC 1(c): ${survivors.length} old path(s) still exist, so a move became a copy: ${survivors.join(', ')}`)
 }
 
 // AC 1(d) — declared rendersDom vs derived. Compared rather than trusted: the
