@@ -177,6 +177,8 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               onKeyDown={(e) => {
+                // An input method uses these keys to accept or drop a candidate.
+                if (e.nativeEvent.isComposing) return
                 if (e.key === 'Enter') void rename(s.id, renameDraft)
                 if (e.key === 'Escape') setRenamingId(null)
               }}

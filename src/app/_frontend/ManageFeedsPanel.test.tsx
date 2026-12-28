@@ -220,4 +220,19 @@ describe('an action on a feed', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(refreshButton().disabled).toBe(false)
   })
+
+  it('leaves Enter and Escape to the input method while it is composing a name', async () => {
+    const server = await openWith(works)
+    fireEvent.click(screen.getByRole('button', { name: 'Rename The Verge' }))
+    const field = screen.getByDisplayValue('The Verge')
+    fireEvent.change(field, { target: { value: 'にほん' } })
+
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+    expect(server.requests).toEqual([])
+    expect(screen.getByDisplayValue('にほん')).toBeTruthy()
+
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(server.requests).toEqual(['PATCH /api/subscriptions/sub-1 {"title":"にほん"}']))
+  })
 })
