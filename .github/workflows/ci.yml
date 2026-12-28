@@ -158,11 +158,11 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Production build
         run: pnpm build
-      # The two gate scripts this repo runs in CI, and the exception is
-      # deliberate: every other gate-*.mjs needs a seeded database and a browser,
-      # which do not belong in a commit stage. Both of these read source or build
-      # output only, so they cost seconds — and both catch failures that are
-      # silent, which no human reviewer detects. See each script's own header.
+      # The gates in this job need no server, no database and no browser. They read
+      # source, git or build output only, so they cost seconds, and they catch
+      # failures that are silent, which no human reviewer detects. The CI
+      # gates that need a server or a database run in the `app` job below. See each
+      # script's own header.
       - name: Analytics inlined
         run: node scripts/gate-analytics-inlined.mjs
       # The reader's module boundary (AC 1, AC 3, AC 4(a), AC 27). Browserless,

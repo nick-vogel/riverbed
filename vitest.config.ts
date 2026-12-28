@@ -9,8 +9,8 @@ export default defineConfig({
   // ⚠ NOT INHERITED FROM `vite.config.ts`. When a `vitest.config.*` exists,
   // vitest loads it INSTEAD of the vite config rather than merging the two, so
   // the project's `@/` → `src/` alias is absent here unless it is restated. The
-  // 67 pure-unit test files never noticed, because every one of them imports by
-  // relative path; the first render test mounts real components, and
+  // pure-unit test files never noticed, because every one of them imports by
+  // relative path; the render tests mount real components, and
   // `ReaderShell.tsx` imports `@/components/ui/sidebar`, which failed to resolve.
   //
   // ⚠ THE SAME MAPPING IS NOW DECLARED IN THREE PLACES: here, `vite.config.ts`
@@ -53,7 +53,7 @@ export default defineConfig({
     // repo to need a DOM.
     environmentOptions: { jsdom: { url: 'http://localhost' } },
     // One guarded fix-up for jsdom's localStorage; see the file's own note. It
-    // is a no-op in the node environment, which is every file but one.
+    // is a no-op in the node environment.
     setupFiles: ['./vitest.setup.ts'],
     // Two on a developer's machine, where several sessions run the suite at once
     // (riverbed#1). CI has a runner to itself, and a public repository's hosted
