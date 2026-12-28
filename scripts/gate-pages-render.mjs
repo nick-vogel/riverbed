@@ -173,10 +173,15 @@ assert(!afterRepublish.includes(`supporting fixture body ${stamp}`), 'old conten
 // mechanism; a data-field `_status: 'draft'` write unpublishes instead of
 // creating an unpublished revision) — public route stays on the last
 // published content.
-await api('PATCH', `/marketing-pages/${supporting.json.doc.id}?draft=true`, {
+const draftEdit = await api('PATCH', `/marketing-pages/${supporting.json.doc.id}?draft=true`, {
   token: adminToken,
   body: { layout: [{ blockType: 'richText', body: richTextBody(`SHOULD NOT BE PUBLIC ${stamp}`) }] },
 })
+const storedDraft = await api('GET', `/marketing-pages/${supporting.json.doc.id}?draft=true`, { token: adminToken })
+assert(
+  draftEdit.status === 200 && JSON.stringify(storedDraft.json ?? {}).includes(`SHOULD NOT BE PUBLIC ${stamp}`),
+  `the draft edit was saved, so there is a draft to leak (${draftEdit.status})`,
+)
 const afterDraftEdit = await fetch(`${BASE}/${supportingSlug}`).then((r) => r.text())
 assert(!afterDraftEdit.includes(`SHOULD NOT BE PUBLIC ${stamp}`), 'unpublished draft edit does not leak to the public route')
 assert(afterDraftEdit.includes(`REPUBLISHED ${stamp}`), 'public route still serves the last published content, unchanged')
