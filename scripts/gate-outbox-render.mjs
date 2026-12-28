@@ -134,19 +134,25 @@ const poll = async () => {
   const json = await res.json()
   return { json, status: res.status }
 }
-// Counts the queries MONGO ran for one poll, off the profiler. A number the route
-// reports about itself misses any query nobody remembered to count.
+// Counts the reads MONGO ran for one poll, in every collection, off the profiler. A
+// number the route reports about itself misses any query nobody remembered to count,
+// and so does a list of collections.
 const pollCountingFinds = async () => {
   await db.command({ profile: 0 })
   await db.collection('system.profile').drop().catch(() => {})
   await db.command({ profile: 2 })
   const polled = await poll()
   await db.command({ profile: 0 })
-  const finds = await db.collection('system.profile').countDocuments({
-    op: 'query',
-    ns: { $in: ['saves', 'items', 'feeds', 'capture-templates'].map((c) => `${db.databaseName}.${c}`) },
-  })
-  return { ...polled, finds }
+  const reads = await db
+    .collection('system.profile')
+    .find({
+      ns: { $not: /\.(system\.|\$cmd)/ },
+      $or: [{ op: 'query' }, ...['aggregate', 'count', 'distinct'].map((c) => ({ [`command.${c}`]: { $exists: true } }))],
+    })
+    .project({ ns: 1 })
+    .toArray()
+  const collections = new Set(reads.map((r) => r.ns.slice(db.databaseName.length + 1)))
+  return { ...polled, finds: reads.length, collections }
 }
 const setTemplate = async (body, filenamePattern = 'YYYY-MM-DD_HH-mm-ss-capture.md') => {
   const existing = (await ctx.request.get(`${BASE}/api/capture-templates?limit=1`).then((r) => r.json()))?.docs?.[0]
@@ -287,7 +293,10 @@ for (let i = 0; i < 12; i += 1) {
 for (let i = 0; i < 5; i += 1) await ctx.request.post(`${BASE}/app-save`, { data: { itemId: bulkItems[i], why: `bulk why ${i}` } })
 const at5 = await pollCountingFinds()
 const finds5 = at5.finds
-assert(finds5 >= 4, `the profiler saw the saves, template, items and feeds reads (${finds5} finds at ${at5.json.items.length} entries)`)
+assert(
+  ['saves', 'capture-templates', 'items', 'feeds'].every((c) => at5.collections.has(c)),
+  `the profiler saw the saves, template, items and feeds reads (${finds5} reads in ${[...at5.collections].join(', ')} at ${at5.json.items.length} entries)`,
+)
 
 // ...then stage enough DISTINCT-item saves to exceed the route's page limit.
 //
@@ -353,7 +362,7 @@ assert(
 )
 assert(
   atFull.finds === finds5,
-  `fan-out is CONSTANT: same number of database finds at ${at5.json.items.length} entries and ${atFull.json.items.length} (${finds5} vs ${atFull.finds})`,
+  `fan-out is CONSTANT: same number of database reads at ${at5.json.items.length} entries and ${atFull.json.items.length} (${finds5} vs ${atFull.finds})`,
 )
 
 // Every entry in a page is rendered LIVE — there is no snapshot-served tail.

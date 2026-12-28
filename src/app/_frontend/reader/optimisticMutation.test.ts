@@ -11,7 +11,7 @@ import {
   userPrefKey,
 } from './mutationKeys'
 
-// One test per clause of the spec's AC 1 and AC 9. These are not a lookup
+// These cover the spec's AC 1 and AC 9. They are not a lookup
 // table: each clause exists because an earlier draft of the design got it
 // wrong, and the comment on each test says which failure it pins.
 //

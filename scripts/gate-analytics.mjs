@@ -469,6 +469,19 @@ const captureBeacons = async (ctx) => {
       })
     },
   )
+  // Count what a visitor's build sends. TanStack Start's client entry wraps the app
+  // in <StrictMode>, and in a dev build React runs every mount effect twice there, so
+  // one `demo_start` call reported two. A production build runs it once. The entry is
+  // served with a Fragment in its place. If a later version moves the entry, this
+  // stops matching and the count goes back to two.
+  await ctx.route(
+    (url) => url.pathname.endsWith('/default-entry/client.tsx'),
+    async (route) => {
+      const response = await route.fetch()
+      const source = await response.text()
+      await route.fulfill({ response, body: source.replace('["StrictMode"]', '["Fragment"]') })
+    },
+  )
   return events
 }
 
@@ -817,6 +830,7 @@ try {
   await appPage.click('[data-testid="add-button"]')
   await appPage.waitForFunction(
     () => !document.querySelector('[data-testid="add-feed-dialog"]') || Boolean(document.querySelector('[data-testid="add-error"]')),
+    undefined,
     { timeout: 30_000 },
   )
   assert((await appPage.locator('[data-testid="add-error"]').count()) === 0, 'fixture: the gate feed was accepted, not rejected')

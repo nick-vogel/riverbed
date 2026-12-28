@@ -12,7 +12,7 @@
 //
 // What survives is what still has a subject:
 //   - the shipped default carries the phase-2 tokens;
-//   - no browser-bundled consumer imports the server-only converter;
+//   - no browser-bundled consumer reaches the server-only converter;
 //   - the demo kept no second capture path;
 //   - the video no longer concatenates onto the rendered template.
 //
@@ -23,6 +23,7 @@
 //                                    a real Remotion bundle
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 
 // Run in THIS checkout, whatever directory the caller is standing in. Must come
@@ -98,10 +99,14 @@ const reachedFrom = (entry) =>
     .map((l) => /^ {2}(src\/\S+)/.exec(l)?.[1])
     .filter(Boolean)
 const resolveTs = (base) => ['.ts', '.tsx'].map((ext) => base + ext).find((path) => existsSync(path)) ?? base
-const videoFiles = ['video/Walkthrough.tsx']
+const localImportsOf = (file) =>
+  specifiersOf(readFileSync(file, 'utf8'))
+    .filter((s) => s.startsWith('.'))
+    .map((s) => resolveTs(join(dirname(file), s)))
+// `render-video.mjs` bundles from this file.
+const videoFiles = ['video/index.ts']
 for (const file of videoFiles) {
-  for (const s of specifiersOf(readFileSync(file, 'utf8')).filter((s) => s.startsWith('./'))) {
-    const path = resolveTs(`video/${s.slice(2)}`)
+  for (const path of localImportsOf(file).filter((p) => p.startsWith('video/'))) {
     if (!videoFiles.includes(path)) videoFiles.push(path)
   }
 }
@@ -112,9 +117,9 @@ const BROWSER_BUNDLED = {
   'video/Walkthrough.tsx': [
     ...videoFiles,
     ...videoFiles
-      .flatMap((file) => specifiersOf(readFileSync(file, 'utf8')))
-      .filter((s) => s.startsWith('../src/'))
-      .flatMap((s) => reachedFrom(resolveTs(s.slice(3)))),
+      .flatMap(localImportsOf)
+      .filter((p) => p.startsWith('src/'))
+      .flatMap(reachedFrom),
   ],
 }
 // Only these two BUILD a capture, so only these two must source the

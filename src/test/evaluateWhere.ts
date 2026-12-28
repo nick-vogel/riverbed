@@ -14,37 +14,37 @@ import type { Where } from 'payload'
  */
 export const evaluateWhere = (doc: object, where: Where): boolean => {
   const { and, or, ...fields } = where
-  if (and && !and.every((w) => evaluateWhere(doc, w))) return false
-  if (or && !or.some((w) => evaluateWhere(doc, w))) return false
+  let matches = (and ?? []).map((w) => evaluateWhere(doc, w)).every(Boolean)
+  if (or && !or.map((w) => evaluateWhere(doc, w)).some(Boolean)) matches = false
 
   for (const [field, condition] of Object.entries(fields)) {
     const value = (doc as Record<string, unknown>)[field]
     for (const [op, operand] of Object.entries(condition as Record<string, unknown>)) {
       switch (op) {
         case 'equals':
-          if (String(value) !== String(operand)) return false
+          if (String(value) !== String(operand)) matches = false
           break
         case 'in':
-          if (!(operand as unknown[]).map(String).includes(String(value))) return false
+          if (!(operand as unknown[]).map(String).includes(String(value))) matches = false
           break
         case 'not_equals':
           // Mongo's `$ne` MATCHES a document whose field is absent.
-          if (value != null && String(value) === String(operand)) return false
+          if (value != null && String(value) === String(operand)) matches = false
           break
         case 'exists':
           // Payload treats an explicit null as "not set".
-          if ((value != null) !== (operand === true || operand === 'true')) return false
+          if ((value != null) !== (operand === true || operand === 'true')) matches = false
           break
         case 'greater_than':
-          if (!(value != null && String(value) > String(operand))) return false
+          if (!(value != null && String(value) > String(operand))) matches = false
           break
         case 'greater_than_equal':
-          if (!(value != null && String(value) >= String(operand))) return false
+          if (!(value != null && String(value) >= String(operand))) matches = false
           break
         default:
           throw new Error(`unmodelled query operator: ${op}`)
       }
     }
   }
-  return true
+  return matches
 }

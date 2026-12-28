@@ -33,4 +33,12 @@ describe('evaluateWhere with a field beside a group', () => {
     expect(evaluateWhere(doc, { and: [] })).toBe(true)
     expect(evaluateWhere(doc, { or: [] })).toBe(false)
   })
+
+  it.each<[string, Where]>([
+    ['a matching `or` clause', { or: [matching, { user: { near: '0,0' } }] }],
+    ['a failing `and` clause', { and: [missing, { user: { near: '0,0' } }] }],
+    ['a failing field', { feed: { equals: 'feed-2' }, user: { near: '0,0' } }],
+  ])('throws on an unmodelled operator after %s', (_name, where) => {
+    expect(() => evaluateWhere(doc, where)).toThrow('unmodelled query operator: near')
+  })
 })

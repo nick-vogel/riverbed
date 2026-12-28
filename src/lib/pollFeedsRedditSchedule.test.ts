@@ -196,6 +196,18 @@ describe('the rate-limited branch uses the slot, not Retry-After (AC 4 exemption
     expect(stamp).not.toBe(now.getTime() + 23 * 60 * 60 * 1000)
   })
 
+  it('returns a throttled feed to its plain slot once a fetch resolves', async () => {
+    const [a] = distinctSlotIds(1)
+    const now = mostRecentSlotOccurrence(a, new Date('2026-08-06T12:00:00.000Z'))
+    vi.setSystemTime(now)
+    const { payload, docs } = mkCyclePayload([redditFeed(a, { rateLimitedAt: '2026-08-05T00:00:00.000Z' })])
+
+    await runPollCycle(payload)
+
+    expect(docs[0].rateLimitedAt).toBeNull()
+    expect(docs[0].nextDueAt).toBe(nextSlotOccurrence(a, now).toISOString())
+  })
+
   it('leaves consecutiveFailures untouched on a Reddit 429', async () => {
     const [a] = distinctSlotIds(1)
     vi.setSystemTime(new Date('2026-08-06T00:00:00.000Z'))

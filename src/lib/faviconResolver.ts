@@ -228,16 +228,12 @@ export const revalidateDomain = async (
           id: domainDoc.id,
           data: { sourceUrl: r.finalUrl, fetchedAt: stamp, etag: r.etag ?? null, lastModified: r.lastModified ?? null },
           file: { data: r.buffer, mimetype: mime, name: `${domainDoc.domain}.${FAVICON_EXTENSIONS[mime] ?? 'ico'}`, size: r.buffer.length },
-          // ⚠ **Load-bearing: this is the ONLY thing keeping a favicon URL
-          // stable across a refetch.** The default is `false`, and with the
-          // default Payload writes the new bytes to `<domain>-1.ico`, deletes
-          // `<domain>.ico` and repoints the doc, so every URL already rendered
-          // into a sidebar 404s until that client re-reads. That is item 20 in
-          // `docs/payload-v4-feedback.md`, and the cause is still present on
-          // `payload@4.0.0-canary.27`:
-          // `dist/uploads/docWithFilenameExists.js` queries `filename equals
-          // <name>` and is given no document id, so on UPDATE the only document
-          // it can match is the one being written.
+          // Asks Payload to reuse the filename, so that a favicon URL survives a
+          // refetch. `payload@4.0.0-beta.15` ignores this while local storage is
+          // on: it writes `<domain>-1.ico`, deletes `<domain>.ico` and repoints
+          // the doc, so a URL already rendered into a sidebar 404s until that
+          // client re-reads. Item 20 in `docs/payload-v4-feedback.md`. The flag
+          // stays, because a later version may honour it.
           //
           // Overwriting in place is safe HERE and is not a general licence. The
           // filename is derived from the domain, one doc owns one domain, and

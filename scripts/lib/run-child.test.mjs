@@ -40,7 +40,7 @@ describe('runChild', () => {
     // any earlier kills the launcher by default, which looks like a pass.
     await once(child.stdout, 'data')
     child.kill('SIGINT')
-    const [code, signal] = await once(child, 'exit')
+    const [code, signal] = await once(child, 'close')
     expect({ code, signal }).toEqual({ code: null, signal: 'SIGINT' })
   })
 

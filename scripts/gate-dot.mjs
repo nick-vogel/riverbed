@@ -623,7 +623,7 @@ const WINDOW_ITEMS = 505
   // Positive control, and it is what stops the assertion above from passing
   // because the floor swallowed everything: an arrival INSIDE the window still
   // raises the dot.
-  const datedIns = await db.collection('items').insertOne({
+  await db.collection('items').insertOne({
     feed: new ObjectId(feedId),
     guidHash: `dot-in-window-${stamp}`,
     title: `In-window arrival ${stamp}`,

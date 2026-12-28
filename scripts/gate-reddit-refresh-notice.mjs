@@ -296,6 +296,7 @@ assert(
   (await noticeRegion.count()) === 0,
   'the standing notice is cleared by the next tap — it described the scope the user just left',
 )
+assert((await visibleNoticeToast().count()) === 0, 'and the visible notice is gone with it')
 
 // SURFACE 1, CASE D2 — THE SECOND TAP STILL EXPLAINS ITSELF.
 //
@@ -469,6 +470,7 @@ assert(
   (await noticeRegion.count()) === 0,
   'row menu/non-Reddit: the standing notice is cleared, because that feed really is being fetched',
 )
+assert((await visibleNoticeToast().count()) === 0, 'row menu/non-Reddit: and the visible notice is gone with it')
 
 // SURFACE 2 — THE PER-FEED REFRESH IN MANAGE FEEDS.
 await openReader()

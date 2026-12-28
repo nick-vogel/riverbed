@@ -52,7 +52,7 @@ const DEFAULT_INTERVAL_MS = 500
  *
  * Resolves to the pre-job response shape, plus the new fields:
  *
- *   { ok, addId, status, subscriptionId, reused, feedId, error, durationMs, polls }
+ *   { ok, addId, status, subscriptionId, reused, feedId, error, polls }
  *
  * `ok` is true only for a doc that reached `done`, so it means SUBSCRIBED again,
  * exactly as it did before the job existed. A rejected enqueue, a `failed` doc
@@ -89,16 +89,6 @@ export async function addFeedAndWait(
     if (doc?.status === 'done' || doc?.status === 'failed') {
       const subscriptionId = doc.subscriptionId != null ? String(doc.subscriptionId) : undefined
 
-      // `timestamps: true` on the collection, and the job writes the terminal
-      // status as its LAST act, so this is the job's own duration and does not
-      // include this loop's polling granularity. That distinction is load-bearing
-      // for `gate-reddit-subreddit-add`, which proves a subreddit add never
-      // contacted Reddit by how long the add took: measured on the poll, the
-      // number would be a property of `intervalMs` instead of the product.
-      const createdAt = Date.parse(doc.createdAt ?? '')
-      const updatedAt = Date.parse(doc.updatedAt ?? '')
-      const durationMs = Number.isFinite(createdAt) && Number.isFinite(updatedAt) ? updatedAt - createdAt : undefined
-
       let feedId
       if (resolveFeedId && subscriptionId) {
         // `depth=0` keeps `feed` a bare id. At the default depth it comes back as
@@ -118,7 +108,6 @@ export async function addFeedAndWait(
         feedId,
         // The server's reason verbatim, as the UI renders it.
         error: doc.status === 'failed' ? doc.error : undefined,
-        durationMs,
         polls: i + 1,
       }
     }

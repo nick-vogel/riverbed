@@ -110,8 +110,8 @@ const seeded = (name, options) => {
 }
 
 /** The verdicts, printed, so this gate's log carries the evidence rather than a verdict about it. */
-const grade = (leg, repo, options) => {
-  const verdicts = emDashVerdicts({ root: repo, env: GIT_ENV, ...options })
+const grade = (leg, repo) => {
+  const verdicts = emDashVerdicts({ root: repo, env: GIT_ENV })
   console.log(`\n${leg}`)
   for (const v of verdicts) console.log(`    ${v.ok ? 'ok' : 'FAIL'}: ${v.message}`)
   return {

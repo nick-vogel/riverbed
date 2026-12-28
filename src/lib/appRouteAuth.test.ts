@@ -12,7 +12,7 @@ const SRC = join(import.meta.dirname, '..')
 // is exactly what this scan found.
 const appSources = (dir: string) =>
   sourceFiles(dir)
-    .filter((path) => !path.includes('.test.'))
+    .filter((path) => !/\.test\.tsx?$/.test(path))
     .map((path) => ({ file: path.slice(SRC.length + 1), source: readFileSync(path, 'utf8') }))
 
 // `authenticateRoute` is the one place allowed to hold either preamble.

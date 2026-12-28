@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Feed, Folder } from '../payload-types'
+import { evaluateWhere } from '../test/evaluateWhere'
 import { parseOpml } from './opml'
 import { buildExportQuery, buildOpml, compareLiteral, escapeXmlAttr, exportFilename, toExportRows } from './opmlExport'
 
@@ -272,20 +273,8 @@ describe('buildExportQuery — the two load-bearing query properties (AC 5)', ()
   // The `where` is READ AGAINST DOCUMENTS, never compared to a literal.
   // The global rule `tests-can-go-red`: a query is asserted by which documents it
   // admits, because a clause that is PRESENT BUT WRONG passes a shape
-  // comparison. The evaluator models only the operators this query uses and
-  // throws on any other, so a widened clause cannot read as "admits
-  // everything".
-  type Clause = Record<string, Record<string, unknown>>
-  const admits = (row: Record<string, unknown>, where: Clause): boolean => {
-    for (const [field, condition] of Object.entries(where)) {
-      for (const [op, operand] of Object.entries(condition)) {
-        if (op !== 'equals') throw new Error(`unmodelled query operator: ${op}`)
-        if (String(row[field]) !== String(operand)) return false
-      }
-    }
-    return true
-  }
-
+  // comparison. The shared evaluator throws on any operator it does not model,
+  // so a widened clause cannot read as "admits everything".
   const rows = [
     { id: 'sub-1', user: 'user-1' },
     { id: 'sub-2', user: 'user-2' },
@@ -294,10 +283,7 @@ describe('buildExportQuery — the two load-bearing query properties (AC 5)', ()
 
   it('admits the rows the exporting user owns, and no others', () => {
     const { where } = buildExportQuery('user-1')
-    expect(rows.filter((row) => admits(row, where as unknown as Clause)).map((row) => row.id)).toEqual([
-      'sub-1',
-      'sub-3',
-    ])
+    expect(rows.filter((row) => evaluateWhere(row, where)).map((row) => row.id)).toEqual(['sub-1', 'sub-3'])
   })
 
   it('runs with access control on, as the second of two independent tenancy layers', () => {

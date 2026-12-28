@@ -110,6 +110,10 @@ describe('the approved copy', () => {
     REFRESH_REDDIT_NOTICE,
   ]
 
+  it('leaves no notice empty', () => {
+    for (const copy of ALL) expect(copy).not.toBe('')
+  })
+
   it('contains no em-dashes', () => {
     for (const copy of ALL) expect(copy).not.toContain('—')
   })
