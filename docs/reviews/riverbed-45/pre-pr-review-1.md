@@ -395,3 +395,15 @@ PR #46 is already open, so read this as "before merge".
 ## Verdict
 
 **Not ready to merge yet.** Fix findings 1, 2 and 3 first. Each is a few lines, and the tested diffs are in `repro/recommended-fixes.patch`. Findings 4 to 12 are LOW and do not block. Findings 4 to 6 and 8 to 10 are in the same patch, so they are cheap to take now. Finding 7 can wait for a follow-up if its race run is not wanted in this PR.
+
+## Remediation: 2026-12-28
+
+This table covers findings 1 to 3 only. The commits for findings 4 to 12 name their finding in the subject, and their rows are not written yet.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `f14d897` a rename that did not save threw away the typed name | red to green: `ManageFeedsPanel.test.tsx`, "keeps the typed name in the field when a rename is %s, and closes it once saved", dropped and refused | 0 | proved by execution |
+| 2 (MEDIUM) | `f8eb6e0` a late reply could put a removed passkey back in the list | red to green: `AccountPanel.test.tsx`, "does not bring a removed passkey back when an earlier reload answers last" | 0 | proved by execution |
+| 3 (MEDIUM) | `8c27aaa` a refresh that could not reach the feed said nothing | red to green: `ManageFeedsPanel.test.tsx`, the "unable to fetch the feed" row | 0 | proved by execution |
+
+Checked at `9c824e4`, which also holds the commits for findings 4 to 12: `pnpm typecheck`, `pnpm lint` and `pnpm exec vitest run` (133 files, 1812 tests) passed. So did nine gates on this lane's server, one at a time: `manage-feeds`, `reddit-refresh-notice`, `d-passkey`, `account-prefs`, `folders`, `folder-kebab`, `feeds-add`, `account-delete` and `waitlist`. The static gates `optimistic-sources`, `emdash-oracle`, `module-boundary` and `video-shared-fixture` passed too.
