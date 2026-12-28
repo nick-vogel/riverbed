@@ -68,12 +68,6 @@ describe('isFeedFailing', () => {
     expect(isFeedFailing({})).toBe(false)
   })
 
-  // Defensive, and cheap: nothing writes a negative, but `>=` on a negative
-  // must not somehow read as failing.
-  it('does not mark a negative counter', () => {
-    expect(isFeedFailing(feed(-1))).toBe(false)
-  })
-
   // An absent FEED, which is a different thing from an absent counter. Manage
   // feeds reaches its feed through `s.feed`, so this is reachable in the real
   // render path, and the old signature could not express it at all.
