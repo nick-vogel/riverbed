@@ -190,8 +190,8 @@ describe('mutate — AC 1, the coalescing rule', () => {
   })
 
   it('10. treats the same route with different field groups as different keys', async () => {
-    // All four settings PATCH one `/api/users/:id`. Keyed on route + id alone they would collide, and a
-    // density change would drop behind an in-flight theme change.
+    // All four settings PATCH one route and one id. Keyed on those alone they
+    // would collide, and a density change would wait behind a theme change.
     //
     // The oracle is CONCURRENCY, not call counts. Asserting only that both were
     // called once passes just as well when the two collapse onto one key and
