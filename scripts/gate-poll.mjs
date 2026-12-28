@@ -7,9 +7,14 @@
 // falls through to Payload's runner — see the jobsCollectionOverrides
 // comment). Each hit below is one poll cycle, synchronous by the time the
 // response returns.
+//
+// ⚠ REQUIRES `ALLOW_LOOPBACK_FETCH=1` ON THE DEV SERVER, because its three feeds are
+// served from loopback. They were live publishers until riverbed#40.
 
 import { MongoClient } from 'mongodb'
+import { onExitCleanupFixtures } from './_fixture-cleanup.mjs'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
+import { atomFeed, pageNaming, serveFeedFixtures } from './lib/feed-fixture.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
@@ -99,6 +104,26 @@ const otpLogin = async (email) => {
 }
 
 const stamp = Date.now()
+
+// Three feeds, one per behaviour below: one that two readers share, one that keeps
+// its validators for the conditional GET, and one reached through a web page.
+const PATHS = {
+  shared: `/gate-poll-${stamp}/shared.xml`,
+  conditional: `/gate-poll-${stamp}/conditional.xml`,
+  page: `/gate-poll-${stamp}/page`,
+  discovered: `/gate-poll-${stamp}/discovered.xml`,
+}
+const fixture = await serveFeedFixtures({
+  [PATHS.shared]: atomFeed({ id: 'gate-poll-shared', title: 'Gate Poll Shared' }),
+  [PATHS.conditional]: atomFeed({ id: 'gate-poll-conditional', title: 'Gate Poll Conditional' }),
+  [PATHS.page]: pageNaming(PATHS.discovered),
+  [PATHS.discovered]: atomFeed({ id: 'gate-poll-discovered', title: 'Gate Poll Discovered' }),
+})
+const cleanupRun = onExitCleanupFixtures({
+  feeds: new RegExp(`/gate-poll-${stamp}/|gate-poll-(skip|broken)-${stamp}\\.invalid`),
+  users: new RegExp(`^gate-poll-[ab]-${stamp}@`),
+})
+
 const cookieA = await otpLogin(`gate-poll-a-${stamp}@riverbed.test`)
 const cookieB = await otpLogin(`gate-poll-b-${stamp}@riverbed.test`)
 const asA = (path, opts = {}) => fetch(`${BASE}${path}`, { ...opts, headers: { ...opts.headers, Cookie: cookieA } })
@@ -155,68 +180,68 @@ const runCron = async (auth = true) => {
 const noAuth = await runCron(false)
 assert(noAuth.status === 401 || noAuth.status === 403, `cron route rejects a request with no secret (${noAuth.status})`)
 
-// Setup: A subscribes to the three live reference feeds; B also
-// subscribes to Ars (AC 14 shared-feed check).
-const ars = await addFeed(cookieA, 'https://feeds.arstechnica.com/arstechnica/index')
-const xkcd = await addFeed(cookieA, 'https://xkcd.com/atom.xml')
-const df = await addFeed(cookieA, 'https://daringfireball.net')
-assert(ars.ok && xkcd.ok && df.ok, `A subscribed to all three reference feeds (ars=${ars.ok} xkcd=${xkcd.ok} df=${df.ok})`)
+// Setup: A subscribes to the three reference feeds; B also subscribes to
+// the shared one (AC 14 shared-feed check).
+const shared = await addFeed(cookieA, `${fixture.origin}${PATHS.shared}`)
+const conditional = await addFeed(cookieA, `${fixture.origin}${PATHS.conditional}`)
+const discovered = await addFeed(cookieA, `${fixture.origin}${PATHS.page}`)
+assert(shared.ok && conditional.ok && discovered.ok, `A subscribed to all three reference feeds (shared=${shared.ok} conditional=${conditional.ok} discovered=${discovered.ok})`)
 assert(
-  Boolean(ars.feedId && xkcd.feedId && df.feedId),
-  `and all three report a feed id, which every assertion below is keyed on (${ars.feedId}, ${xkcd.feedId}, ${df.feedId})`,
+  Boolean(shared.feedId && conditional.feedId && discovered.feedId),
+  `and all three report a feed id, which every assertion below is keyed on (${shared.feedId}, ${conditional.feedId}, ${discovered.feedId})`,
 )
 
-const arsB = await addFeed(cookieB, 'https://feeds.arstechnica.com/arstechnica/index')
-// The `Boolean(ars.feedId)` conjunct keeps this from degrading to
+const sharedB = await addFeed(cookieB, `${fixture.origin}${PATHS.shared}`)
+// The `Boolean(shared.feedId)` conjunct keeps this from degrading to
 // `undefined === undefined`, which is how the same assertion in gate-subs and
 // gate-kick-refresh went silently vacuous.
 assert(
-  arsB.ok && Boolean(ars.feedId) && arsB.feedId === ars.feedId,
-  `B subscribed to the SAME shared Ars feed doc (${ars.feedId} vs ${arsB.feedId})`,
+  sharedB.ok && Boolean(shared.feedId) && sharedB.feedId === shared.feedId,
+  `B subscribed to the SAME shared feed doc (${shared.feedId} vs ${sharedB.feedId})`,
 )
 
-// Force a real (non-conditional) fetch for xkcd so run 1 establishes a fresh
+// Force a real (non-conditional) fetch for the conditional feed so run 1 establishes a fresh
 // ETag baseline; run 2 then exercises the real conditional-GET path.
-await patchFeed(xkcd.feedId, { etag: null, lastModified: null })
+await patchFeed(conditional.feedId, { etag: null, lastModified: null })
 
 // Part 1 — Run 1: due-selection, health fields, dedupe baseline
-for (const id of [ars.feedId, xkcd.feedId, df.feedId]) await forceDue(id)
+for (const id of [shared.feedId, conditional.feedId, discovered.feedId]) await forceDue(id)
 
 const run1At = Date.now()
 const run1 = await runCron()
 assert(run1.status === 200, `run 1 (cron route, valid secret) executed (${run1.status})`)
 
-const [arsAfter1, xkcdAfter1, dfAfter1] = await Promise.all([getFeed(ars.feedId), getFeed(xkcd.feedId), getFeed(df.feedId)])
-const [arsItems1, dfItems1] = await Promise.all([itemCount(ars.feedId), itemCount(df.feedId)])
+const [sharedAfter1, conditionalAfter1, discoveredAfter1] = await Promise.all([getFeed(shared.feedId), getFeed(conditional.feedId), getFeed(discovered.feedId)])
+const [sharedItems1, discoveredItems1] = await Promise.all([itemCount(shared.feedId), itemCount(discovered.feedId)])
 
-for (const [name, feed] of [['Ars', arsAfter1], ['xkcd', xkcdAfter1], ['Daring Fireball', dfAfter1]]) {
+for (const [name, feed] of [['shared feed', sharedAfter1], ['conditional feed', conditionalAfter1], ['discovered feed', discoveredAfter1]]) {
   assert(Boolean(feed.lastPolledAt) && new Date(feed.lastPolledAt).getTime() >= run1At - 5000, `${name}: lastPolledAt set by run 1`)
   assert(Boolean(feed.nextDueAt) && new Date(feed.nextDueAt).getTime() > run1At, `${name}: nextDueAt advanced past run 1`)
 }
 // `itemCount` answers -1 when its read fails, and two empty feeds are equal too,
 // so the no-duplicates checks after run 2 mean nothing without these baselines.
-for (const [name, count] of [['Ars', arsItems1], ['Daring Fireball', dfItems1]]) {
+for (const [name, count] of [['shared feed', sharedItems1], ['discovered feed', discoveredItems1]]) {
   assert(count > 0, `${name}: has items after run 1 (${count})`)
 }
-assert(xkcdAfter1.lastStatus !== 304, `xkcd: run 1 was a real fetch, not a 304 (cleared ETag baseline; got ${xkcdAfter1.lastStatus})`)
+assert(conditionalAfter1.lastStatus !== 304, `conditional feed: run 1 was a real fetch, not a 304 (cleared ETag baseline; got ${conditionalAfter1.lastStatus})`)
 
 // Part 1 — Run 2: re-due the same feeds. A 304 returns no items, so it cannot
-// show dedupe: Ars and Daring Fireball lose their validators to force a full
-// fetch, and xkcd keeps its own for the pinned conditional-GET 304.
-for (const id of [ars.feedId, df.feedId]) await patchFeed(id, { etag: null, lastModified: null })
-for (const id of [ars.feedId, xkcd.feedId, df.feedId]) await forceDue(id)
+// show dedupe: the shared and discovered feeds lose their validators to force a full
+// fetch, and the conditional feed keeps its own for the pinned conditional-GET 304.
+for (const id of [shared.feedId, discovered.feedId]) await patchFeed(id, { etag: null, lastModified: null })
+for (const id of [shared.feedId, conditional.feedId, discovered.feedId]) await forceDue(id)
 const run2 = await runCron()
 assert(run2.status === 200, `run 2 (cron route) executed (${run2.status})`)
 
-const [arsItems2, dfItems2] = await Promise.all([itemCount(ars.feedId), itemCount(df.feedId)])
-const [arsAfter2, xkcdAfter2, dfAfter2] = await Promise.all([getFeed(ars.feedId), getFeed(xkcd.feedId), getFeed(df.feedId)])
+const [sharedItems2, discoveredItems2] = await Promise.all([itemCount(shared.feedId), itemCount(discovered.feedId)])
+const [sharedAfter2, conditionalAfter2, discoveredAfter2] = await Promise.all([getFeed(shared.feedId), getFeed(conditional.feedId), getFeed(discovered.feedId)])
 
-for (const [name, feed] of [['Ars', arsAfter2], ['Daring Fireball', dfAfter2]]) {
+for (const [name, feed] of [['shared feed', sharedAfter2], ['discovered feed', discoveredAfter2]]) {
   assert(feed.lastStatus === 200, `${name}: run 2 fetched the feed again in full (${feed.lastStatus})`)
 }
-assert(arsItems2 === arsItems1, `Ars: run 2 created 0 duplicate items (${arsItems1} -> ${arsItems2})`)
-assert(dfItems2 === dfItems1, `Daring Fireball: run 2 created 0 duplicate items (${dfItems1} -> ${dfItems2})`)
-assert(xkcdAfter2.lastStatus === 304, `xkcd: run 2 hit the conditional-GET 304 path (AC 12 pin; got ${xkcdAfter2.lastStatus})`)
+assert(sharedItems2 === sharedItems1, `shared feed: run 2 created 0 duplicate items (${sharedItems1} -> ${sharedItems2})`)
+assert(discoveredItems2 === discoveredItems1, `discovered feed: run 2 created 0 duplicate items (${discoveredItems1} -> ${discoveredItems2})`)
+assert(conditionalAfter2.lastStatus === 304, `conditional feed: run 2 hit the conditional-GET 304 path (AC 12 pin; got ${conditionalAfter2.lastStatus})`)
 
 // AC 31 (polling half) — both A and B unsubscribe from a feed;
 // the next cycle's due-feed query must skip it (zero subscribers).
@@ -256,16 +281,16 @@ assert(
 )
 
 // AC 32 — per-feed override moves nextDueAt.
-await patchFeed(df.feedId, { pollIntervalMinutes: 5 })
-await forceDue(df.feedId)
+await patchFeed(discovered.feedId, { pollIntervalMinutes: 5 })
+await forceDue(discovered.feedId)
 const run4At = Date.now()
 const run4 = await runCron()
 assert(run4.status === 200, `run 4 (cron route) executed (${run4.status})`)
-const dfAfterOverride = await getFeed(df.feedId)
-const dfExpectedDue = run4At + 5 * 60_000
+const discoveredAfterOverride = await getFeed(discovered.feedId)
+const discoveredExpectedDue = run4At + 5 * 60_000
 assert(
-  Math.abs(new Date(dfAfterOverride.nextDueAt).getTime() - dfExpectedDue) < 3 * 60_000,
-  `Daring Fireball: 5-minute pollIntervalMinutes override moved nextDueAt (got ${dfAfterOverride.nextDueAt}, expected ~${new Date(dfExpectedDue).toISOString()})`,
+  Math.abs(new Date(discoveredAfterOverride.nextDueAt).getTime() - discoveredExpectedDue) < 3 * 60_000,
+  `discovered feed: 5-minute pollIntervalMinutes override moved nextDueAt (got ${discoveredAfterOverride.nextDueAt}, expected ~${new Date(discoveredExpectedDue).toISOString()})`,
 )
 
 // AC 32 — consecutive failures back off to the daily cap.
@@ -299,20 +324,22 @@ assert(
 )
 
 // AC 32 — a successful poll resets consecutiveFailures and the
-// interval (reusing Daring Fireball's 5-minute override).
-await patchFeed(df.feedId, { consecutiveFailures: 5 })
-await forceDue(df.feedId)
+// interval (reusing the discovered feed's 5-minute override).
+await patchFeed(discovered.feedId, { consecutiveFailures: 5 })
+await forceDue(discovered.feedId)
 const run6At = Date.now()
 const run6 = await runCron()
 assert(run6.status === 200, `run 6 (cron route) executed (${run6.status})`)
-const dfAfterReset = await getFeed(df.feedId)
-assert(dfAfterReset.consecutiveFailures === 0, `Daring Fireball: consecutiveFailures reset to 0 on success (was 5)`)
-const dfResetExpectedDue = run6At + 5 * 60_000
+const discoveredAfterReset = await getFeed(discovered.feedId)
+assert(discoveredAfterReset.consecutiveFailures === 0, `discovered feed: consecutiveFailures reset to 0 on success (was 5)`)
+const discoveredResetExpectedDue = run6At + 5 * 60_000
 assert(
-  Math.abs(new Date(dfAfterReset.nextDueAt).getTime() - dfResetExpectedDue) < 3 * 60_000,
-  `Daring Fireball: interval back to the 5-minute override (not the stale backoff) after reset (got ${dfAfterReset.nextDueAt})`,
+  Math.abs(new Date(discoveredAfterReset.nextDueAt).getTime() - discoveredResetExpectedDue) < 3 * 60_000,
+  `discovered feed: interval back to the 5-minute override (not the stale backoff) after reset (got ${discoveredAfterReset.nextDueAt})`,
 )
 
+await fixture.close()
+await cleanupRun()
 if (failures > 0) {
   console.error(`gate-poll: ${failures} failure(s)`)
   process.exit(1)
