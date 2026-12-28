@@ -133,3 +133,15 @@ The branch adds no tests, so the audit was not run.
 
 ## Verdict
 **Not ready.** Findings 1 and 2 must be fixed before PR 25 merges. Finding 3 can go in the same commit. The matching gaps in `release.yml` are follow-up work and do not block this branch.
+
+## Remediation — 2026-12-28
+Nick approved Claude for this fix on 2026-12-28, because the implementer's model (Gemini 4 Neon) was out of usage. The re-check runs on Claude too, in a fresh session.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `1edaa6b` a redirect from the webhook was reported as a staging deploy | red→green: `bash docs/reviews/infra/staging-workflow/repro/webhook-non-2xx.sh` | 0 | proved by execution |
+| 2 (MEDIUM) | `127931d` the ref being built could read the job token | red→green: `bash docs/reviews/infra/staging-workflow/repro/token-in-build-context.sh` | 0 | proved by execution |
+| 3 (LOW) | — deferred | — | — | below the MEDIUM floor, in the end report |
+
+### Known regressions, deferred
+None.
