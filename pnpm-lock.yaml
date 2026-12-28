@@ -100,9 +100,6 @@ importers:
       cross-env:
         specifier: ^7.0.3
         version: 7.0.3
-      dotenv:
-        specifier: 16.4.7
-        version: 16.4.7
       graphql:
         specifier: ^16.8.2
         version: 16.14.2
@@ -123,7 +120,7 @@ importers:
         version: 0.4.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       nitro:
         specifier: 3.0.260610-beta
-        version: 3.0.260610-beta(@vercel/blob@2.3.1)(chokidar@5.0.0)(dotenv@16.4.7)(drizzle-orm@0.45.2(@types/pg@8.11.6)(@vercel/postgres@0.10.0)(kysely@0.29.3)(pg@8.20.0))(jiti@2.7.0)(lru-cache@11.5.2)(mongodb@7.10.1)(vite@8.1.5(@types/node@22.19.9)(esbuild@0.25.12)(jiti@2.7.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.23.15))
+        version: 3.0.260610-beta(@vercel/blob@2.3.1)(chokidar@5.0.0)(dotenv@17.3.1)(drizzle-orm@0.45.2(@types/pg@8.11.6)(@vercel/postgres@0.10.0)(kysely@0.29.3)(pg@8.20.0))(jiti@2.7.0)(lru-cache@11.5.2)(mongodb@7.10.1)(vite@8.1.5(@types/node@22.19.9)(esbuild@0.25.12)(jiti@2.7.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.23.15))
       nodemailer:
         specifier: ^9.0.3
         version: 9.0.3
@@ -11719,7 +11716,7 @@ snapshots:
 
   nf3@0.3.22: {}
 
-  nitro@3.0.260610-beta(@vercel/blob@2.3.1)(chokidar@5.0.0)(dotenv@16.4.7)(drizzle-orm@0.45.2(@types/pg@8.11.6)(@vercel/postgres@0.10.0)(kysely@0.29.3)(pg@8.20.0))(jiti@2.7.0)(lru-cache@11.5.2)(mongodb@7.10.1)(vite@8.1.5(@types/node@22.19.9)(esbuild@0.25.12)(jiti@2.7.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.23.15)):
+  nitro@3.0.260610-beta(@vercel/blob@2.3.1)(chokidar@5.0.0)(dotenv@17.3.1)(drizzle-orm@0.45.2(@types/pg@8.11.6)(@vercel/postgres@0.10.0)(kysely@0.29.3)(pg@8.20.0))(jiti@2.7.0)(lru-cache@11.5.2)(mongodb@7.10.1)(vite@8.1.5(@types/node@22.19.9)(esbuild@0.25.12)(jiti@2.7.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.23.15)):
     dependencies:
       consola: 3.4.2
       crossws: 0.4.10(srvx@0.11.22)
@@ -11736,7 +11733,7 @@ snapshots:
       unenv: 2.0.0-rc.24
       unstorage: 2.0.0-alpha.7(@vercel/blob@2.3.1)(chokidar@5.0.0)(db0@0.3.4(drizzle-orm@0.45.2(@types/pg@8.11.6)(@vercel/postgres@0.10.0)(kysely@0.29.3)(pg@8.20.0)))(lru-cache@11.5.2)(mongodb@7.10.1)(ofetch@2.0.0-alpha.3)
     optionalDependencies:
-      dotenv: 16.4.7
+      dotenv: 17.3.1
       jiti: 2.7.0
       vite: 8.1.5(@types/node@22.19.9)(esbuild@0.25.12)(jiti@2.7.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.23.15)
     transitivePeerDependencies:
