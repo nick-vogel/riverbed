@@ -34,7 +34,7 @@
 
 ## Confirmed Issues
 
-### 1. No gate now checks that an unread item stays out of Recently Read: MEDIUM
+### 1. No gate now checks that an unread item stays out of Recently Read — MEDIUM
 - **Location:** `scripts/gate-read-model.mjs:115-122` (where the check belongs)
 - **Attribution:** introduced, by `25f14fd` ("riverbed#30 Remove the finished read-model migration and its gate section"). `git show 2679983:scripts/gate-read-model.mjs | grep -n 'NOT yet in Recently Read'` finds the assertion, and the same grep at HEAD finds nothing.
 - **Real-world trigger:** someone changes the Recently Read query (a new filter, a paging change) and loses the `readAt` clause. Every item a reader has marked unread, or un-done, then shows up in their history. The state is ordinary: "Mark unread" and Undo both store `readAt: null`. The product is correct today, so this is lost coverage and not a live defect. It is MEDIUM because the issue requires that no remaining gate's check gets weaker.
@@ -76,7 +76,7 @@ The writer that makes the state normal, `src/app/app-items.mark.ts:19-20`: `undo
 - **Do not touch:** the deleted migration and its idempotency checks (dismissed below).
 - **Proof:** needs this lane's server and Mailpit (`pnpm mail:up`, `pnpm dev`). Run `node scripts/gate-read-model.mjs` and see it pass. Then, in a scratch copy of the route or a temporary local edit that is reverted by hand, remove `{ readAt: { exists: true } }` from `src/app/app-reader.recently-read.ts` and see the new assertion fail. Record both runs in the commit message.
 
-### 2. The module boundary gate no longer notices a reader module leaving the shared folder: MEDIUM
+### 2. The module boundary gate no longer notices a reader module leaving the shared folder — MEDIUM
 - **Location:** `scripts/gate-module-boundary.mjs:113-121` (between AC 1(b) and AC 1(d))
 - **Attribution:** introduced, by `2c542d0` ("riverbed#30 Stop the module boundary gate reading a finished plan file"), which deleted AC 1(e) outright. The commit message does not say a check was dropped.
 - **Real-world trigger:** a PR moves a reader module out of `reader/`, or folds it into a route file, and deletes its manifest row to make the gate pass. This gate is a CI step, so the PR goes green. The moved module then escapes the checks that keep the reader and the demo on shared code: no route import, no fetch, no environment read, reached by both routes. This is lost coverage, not a live defect, and MEDIUM for the same reason as Finding 1.
@@ -133,7 +133,7 @@ and, after the AC 1(b) block:
 - **Do not touch:** AC 1(c), the old-paths check. It stays deleted (dismissed below).
 - **Proof:** `sh docs/reviews/riverbed-30/repro/boundary-drops-a-module.sh` from the repo root. Today it prints `NOT CAUGHT` and exits 1. After the fix it prints `CAUGHT` and exits 0. With the argument `2679983` it shows the base result. Then `node scripts/gate-module-boundary.mjs` passes on the real tree.
 
-### 3. Unused names are left in the scripts, one of them created by this branch: LOW
+### 3. Unused names are left in the scripts, one of them created by this branch — LOW
 - **Location:** `scripts/gate-waitlist.mjs:5,8` and the sites in Full surface
 - **Attribution:** `gate-waitlist.mjs` is introduced, by `034a614` ("riverbed#30 Drop two fixture cleanup options no caller needs"), which removed the only use of `MONGO`. The other sites are pre-existing and untouched, but the issue's second criterion covers them ("Unused options, exports, branches and counters in the remaining scripts are gone").
 - **Real-world trigger:** none at run time. A reader of the script takes the name for something that matters. LOW, no behaviour changes.
@@ -164,7 +164,7 @@ const MONGO = mongoUrl()
 - **Do not touch:** exports that only a test uses (dismissed below).
 - **Proof:** `node --check` on each file, `pnpm exec vitest run scripts/lib/lane.test.mjs`, `node scripts/gate-emdash-oracle.mjs`, and `git grep -nw MONGO scripts/gate-waitlist.mjs` finding nothing.
 
-### 4. Two cleanups stop short of their last occurrences: LOW
+### 4. Two cleanups stop short of their last occurrences — LOW
 - **Location:** `scripts/access-matrix.mjs:155,156,660` and `scripts/gate-swipe-feedback.mjs:1011-1014,1019,1034,1038,1128-1130`
 - **Attribution:** pre-existing, untouched. The branch fixed the same pattern elsewhere in `c498996` ("Stop fixtures sending a subscription mode the collection no longer has") and `9bd1e06` ("Drop toast removals that sit next to a full page reload"), and these are what the same searches still find.
 - **Real-world trigger:** none at run time. The next reader sees two answers to one question. LOW.
@@ -189,7 +189,7 @@ await p10.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 - **Do not touch:** `defaultMode: 'triage'` PATCH calls in other gates. They set the real field.
 - **Proof:** the grep above finds nothing, and `git grep -n clearToasts -- scripts` finds nothing. Both files need a live lane to run: `node scripts/access-matrix.mjs` and `node scripts/gate-swipe-feedback.mjs`.
 
-### 5. Comment hygiene: LOW (aggregated)
+### 5. Comment hygiene (aggregated) — LOW
 - `src/collections/CaptureTemplates.ts:35-47`: describes a migration that sets the flag and gets re-run against production → say that `true` marks a row flagged before riverbed#23 removed the backfill (`5e07389`), `false` means the user dismissed it, unset means never flagged, nothing sets `true` now, and there is no `defaultValue` so that unset and dismissed stay different.
 - `src/app/_frontend/reader.tsx:1320-1322`: "True for a customized template that predates {{content}}" → "True on a customized template flagged before riverbed#23 removed the backfill. Nothing sets it now." The current text reads as if the app works it out.
 - `src/app/_frontend/reader.tsx:6010-6013`: "Shown only for a template the migration could not update on the user's behalf" → "Shown only for a customized template that was flagged as predating {{content}}", keeping the rest of the sentence.
