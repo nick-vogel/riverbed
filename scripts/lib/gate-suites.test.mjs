@@ -55,8 +55,12 @@ describe('every gate has a home', () => {
     expect(ciGates).toContain('gate-request-suite.mjs')
   })
 
-  it('does not count a gate that a workflow only mentions in a comment', () => {
-    expect(gatesRunBy('  # run: node scripts/gate-a.mjs\n  run: node scripts/gate-b.mjs --flag')).toEqual(['gate-b.mjs'])
+  it.each([
+    ['a comment line', '  # run: node scripts/gate-a.mjs'],
+    ['a comment after a command', '  run: echo ok # was: node scripts/gate-a.mjs'],
+    ['a step name', '  - name: Stand-in for node scripts/gate-a.mjs'],
+  ])('does not count a gate that a workflow only mentions in %s', (_where, mention) => {
+    expect(gatesRunBy(`${mention}\n  run: node scripts/gate-b.mjs --flag`)).toEqual(['gate-b.mjs'])
   })
 })
 

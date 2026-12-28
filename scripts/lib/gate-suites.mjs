@@ -106,8 +106,7 @@ export const SUITES = {
 export const gatesRunBy = (workflow) =>
   workflow
     .split('\n')
-    .filter((line) => !line.trim().startsWith('#'))
-    .flatMap((line) => [...line.matchAll(/\bnode scripts\/(gate-[a-z0-9-]+\.mjs)/g)].map((m) => m[1]))
+    .flatMap((line) => /^\s*(?:- )?(?:run: )?node scripts\/(gate-[a-z0-9-]+\.mjs)/.exec(line)?.[1] ?? [])
 
 /**
  * The members whose name contains `only` (the `GATE_ONLY` variable), or all of them
