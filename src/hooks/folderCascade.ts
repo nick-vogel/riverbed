@@ -7,16 +7,32 @@ import { refuseOnError } from './refuseOnError'
 // relationship to a doc that no longer exists. `where` scopes this to the
 // exact folder being deleted, so overrideAccess is safe — it can never touch
 // another user's subscriptions (they can't reference a folder they don't own).
-// If any of them cannot be updated, the delete is refused.
+// An update also fails for a subscription that was removed meanwhile, so the delete
+// is refused only for the ones that are still in the folder.
 export const nullifySubscriptionsOnFolderDelete: CollectionBeforeDeleteHook = async ({ id, req }) => {
-  await refuseOnError(
-    req.payload.update({
+  const inFolder = { folder: { equals: id } }
+  const moveOut = async () => {
+    const result = await req.payload.update({
       collection: 'subscriptions',
-      where: { folder: { equals: id } },
+      where: inFolder,
       data: { folder: null },
       overrideAccess: true,
       req,
-    }),
+    })
+    if (result.errors.length === 0) return result
+    const left = await req.payload.find({
+      collection: 'subscriptions',
+      where: inFolder,
+      depth: 0,
+      pagination: false,
+      overrideAccess: true,
+      req,
+    })
+    const stillIn = new Set(left.docs.map((doc) => doc.id))
+    return { ...result, errors: result.errors.filter((error) => stillIn.has(String(error.id))) }
+  }
+  await refuseOnError(
+    moveOut(),
     {
       target: `folder ${id}`,
       failed: 'feed subscription(s) could not be moved out',
