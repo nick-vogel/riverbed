@@ -76,6 +76,9 @@ if (!adminToken) {
 
 const stamp = Date.now()
 const marker1 = `RSSBODYMARKER1_${stamp}`
+// The CDATA-close sequence ]]> plus & < > and quotes, in a plain-text field (the
+// excerpt → <description>), directly exercises the CDATA split.
+const trickyExcerpt = `Edge: a ]]> sequence & "quotes" and <tags> in the summary.`
 let post1 = null
 let post2 = null
 let draft = null
@@ -86,9 +89,7 @@ try {
       body: {
         title: `RSS one ${stamp}`,
         slug: `rss-one-${stamp}`,
-        // The CDATA-close sequence ]]> plus & < > and quotes, in a plain-text
-        // field (the excerpt → <description>), directly exercises the CDATA split.
-        excerpt: `Edge: a ]]> sequence & "quotes" and <tags> in the summary.`,
+        excerpt: trickyExcerpt,
         category: 'Guides',
         author: 'Gate Runner',
         body: trickyBody(marker1),
@@ -172,6 +173,7 @@ try {
     assert(Boolean(item1), 'the tricky-content post is present in the parsed feed')
     const content1 = item1?.contentEncoded || item1?.content || ''
     assert(content1.includes(marker1), 'the tricky-content post body survived CDATA escaping (marker present in parsed content)')
+    assert(item1?.content === trickyExcerpt, `the excerpt carrying ]]> survives the CDATA split whole (got ${JSON.stringify(item1?.content)})`)
     assert(Boolean(item1?.title?.includes('RSS one')), 'the tricky-content post title parsed correctly')
 
     // 5. Newest first: post2 (dated after post1) appears BEFORE post1 in the

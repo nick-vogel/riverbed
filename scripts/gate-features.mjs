@@ -193,24 +193,23 @@ assert(count(homeHtml, 'feature-card') === 3, 'homepage renders three feature ca
 assert(count(homeHtml, 'block-editorial-quote') === 1, 'homepage renders the editorialQuote block')
 const homeDoc = (await api('GET', `/marketing-pages?where[slug][equals]=home&depth=1&limit=1`, { token: adminToken })).json?.docs?.[0]
 const editorialBlock = (homeDoc?.layout ?? []).find((b) => b.blockType === 'editorialQuote')
-if (editorialBlock?.emphasis) {
-  // ⚠ THE STORED PHRASE IS COMPARED IN ITS ESCAPED FORM. React escapes `'`, `"`,
-  // `&`, `<` and `>` on the way into the markup, so the seeded emphasis "it
-  // isn't your fault" reaches the page as `it isn&#x27;t your fault`. The raw
-  // comparison that stood here therefore reported a missing highlight against a
-  // page that renders one correctly, and it would have passed only for a phrase
-  // with no punctuation in it.
-  const escaped = editorialBlock.emphasis
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#x27;')
-  assert(
-    homeHtml.includes(`text-ember-strong">${escaped}<`),
-    'editorialQuote highlights its emphasis phrase in an ember span',
-  )
-}
+assert(Boolean(editorialBlock?.emphasis), 'the homepage editorialQuote block carries an emphasis phrase')
+// ⚠ THE STORED PHRASE IS COMPARED IN ITS ESCAPED FORM. React escapes `'`, `"`,
+// `&`, `<` and `>` on the way into the markup, so the seeded emphasis "it
+// isn't your fault" reaches the page as `it isn&#x27;t your fault`. The raw
+// comparison that stood here therefore reported a missing highlight against a
+// page that renders one correctly, and it would have passed only for a phrase
+// with no punctuation in it.
+const escapedEmphasis = (editorialBlock?.emphasis ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#x27;')
+assert(
+  homeHtml.includes(`text-ember-strong">${escapedEmphasis}<`),
+  'editorialQuote highlights its emphasis phrase in an ember span',
+)
 
 const privacyHtml = await fetch(`${BASE}/privacy`).then((r) => r.text())
 assert(homeHtml.includes('data-testid="nav-features"'), 'Features nav item renders on the homepage (desktop bar)')
