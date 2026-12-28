@@ -30,6 +30,7 @@
 - **A wait followed by an assertion of the same thing:** make the wait's outcome the assertion, `.then(() => true).catch(() => false)` and then `assert(outcome, ...)`. Precedent: `reachesCount` in `scripts/gate-demo-optimistic.mjs` and `listShown` in `scripts/gate-mobile.mjs`, both from this branch.
 - **A check on a store or control the case never populates, where another case proves the same rule with real data:** delete it. Precedent: this branch removed the fresh-account API-token check from `gate-account-delete.mjs` in `5355f0d`.
 - **A gate that audits a page with scroll-in sections:** use a `reducedMotion: 'reduce'` context. Precedent: `scripts/gate-video-embed.mjs:124`.
+- **A unit test for a static gate:** run the gate in a temporary copy of `src/`, `video/` and `scripts/` with one line added, because the gate anchors itself to its own checkout. `scripts/lib/gate-capture-consumers.test.mjs`, after the spawned-process tests in `scripts/lib/run-child.test.mjs`.
 
 ## Confirmed Issues
 
@@ -279,3 +280,21 @@ The branch adds no unit tests, so the base-checkout run does not apply. The gate
 
 ## Verdict
 **Not ready.** Fix Findings 1, 2 and 3 first, and run the changed gates on a live lane. Finding 1 needs Nick's decision on Finding 4. Findings 5 and 6 are small enough to ride along and can also be follow-ups.
+
+## Remediation — 2026-12-28
+Scope: findings 1, 2 and 3, plus finding 4's one-word colour change, which finding 1 needs. Findings 5 and 6 were left out of this pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 2 (MEDIUM) | `7836d61` the converter check missed re-exports and the video's own files | red→green: `pnpm exec vitest run scripts/lib/gate-capture-consumers.test.mjs` and `repro/capture-consumers-gaps.sh` | 1 (a JSDoc line on the test helper); one gate comment corrected as briefed | proved by execution |
+| 3 (MEDIUM) | `16db4cb` six checks could not fail | live: `gate-chrome`, `gate-blog`, `gate-features`, `gate-account-delete`, `gate-demo-stateless` and `gate-demo-shell` pass. The four repaired waits each go red by name with the click before them removed. The two deletions have no red run | 0; one comment corrected as briefed | proved by execution |
+| 4 (LOW) | `34f4db6` the ember label on the dark features page was too low in contrast | red→green: `repro/a11y-hidden-sections.mjs` | 0 | proved by execution |
+| 1 (MEDIUM) | `94b57dc` the accessibility audit could not see sections below the first screen | live `gate-a11y`: red on `/features (dark)` without `34f4db6`, red on 4 page and theme pairs without `reducedMotion`, green with both | 0 | proved by execution |
+| 5, 6 (LOW) | skipped | none | none | deferred: outside this pass |
+
+`34f4db6` and `94b57dc` wait on Nick's answer about the app change. They are the last two fix commits, so both can be dropped together. Dropping `34f4db6` alone turns `gate-a11y` red.
+
+At `94b57dc`: typecheck and lint pass, the unit suite passes (123 files, 1706 tests), and `gate-module-boundary` and `gate-emdash-oracle` pass. No verify agent ran, because every fix is MEDIUM or below with an executed proof. Of the changed browser gates, only the ones named above were run live. The others under Needs Further Investigation A are still not confirmed by this pass.
+
+### Known regressions, deferred
+- None found.
