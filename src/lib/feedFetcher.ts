@@ -524,10 +524,10 @@ async function guardedFetch(
   const timeoutMs = opts?.timeoutMs ?? FETCH_TIMEOUT_MS
   // The caller's signal, when there is one, is checked at every point this
   // loop is about to spend real time: before a DNS resolve, after the
-  // politeness sleep (up to PER_HOST_SPACING_MS, during which the caller may
-  // well have given up) and before following a redirect. Without these the
-  // abort would only be noticed by an in-flight fetch, so a cancelled attempt
-  // sitting in politeWait would still go on to make its request.
+  // politeness sleep (seconds, or minutes for a background Reddit fetch, during
+  // which the caller may well have given up) and before following a redirect.
+  // Without these the abort would only be noticed by an in-flight fetch, so a
+  // cancelled attempt sitting in politeWait would still go on to make its request.
   const abortedError = () => new Error('fetch aborted by caller')
   let current = rawUrl
   // AC 10: the budget is charged ONCE PER CALL per host group, never once per

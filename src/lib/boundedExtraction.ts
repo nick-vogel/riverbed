@@ -76,7 +76,7 @@ export const extractArticleBounded = async (
   const controller = new AbortController()
 
   try {
-    // The race is the mechanism. Remove it and the save inherits the ~42s
+    // The race is the mechanism. Remove it and the save inherits the 42s-plus
     // worst case above.
     return await Promise.race([attempt(url, deps, controller.signal), expiry])
   } finally {
@@ -110,4 +110,4 @@ export const extractArticleBounded = async (
 //
 // So the residual window is: budget expires strictly after the parse has begun.
 // That window is bounded by the parse's own duration on a body already capped
-// at 2MB, rather than by the ~42s fetch chain this module exists to hide.
+// at 2MB, rather than by the 42s-plus fetch chain this module exists to hide.
