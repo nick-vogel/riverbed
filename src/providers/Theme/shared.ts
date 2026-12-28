@@ -1,5 +1,3 @@
-import type { Theme } from './types'
-
 export const themeLocalStorageKey = 'payload-theme'
 
 /**
@@ -148,7 +146,7 @@ export function subscribeThemePref(onChange: (pref: ThemePref) => void): () => v
   }
 }
 
-export const getImplicitPreference = (): Theme | null => {
+export const getImplicitPreference = (): 'dark' | 'light' | null => {
   const mediaQuery = '(prefers-color-scheme: dark)'
   const mql = window.matchMedia(mediaQuery)
   const hasImplicitPreference = typeof mql.matches === 'boolean'
