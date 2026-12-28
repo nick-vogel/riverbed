@@ -397,6 +397,21 @@ describe('shortcuts, with an article open', () => {
       await waitFor(() => expect(listed()).toEqual([]))
     })
 
+    it.each([
+      ['back', 'ArrowRight', STORY, THIRD],
+      ['forward', 'ArrowLeft', THIRD, STORY],
+    ])('m steps %s over a story whose own un-read has not settled', async (_way, arrow, neighbour, left) => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      press('m')
+      press(arrow)
+      expect(await screen.findByRole('dialog', { name: neighbour })).toBeTruthy()
+      press('m')
+
+      expect(await screen.findByRole('dialog', { name: left })).toBeTruthy()
+      await waitFor(() => expect(listed()).toEqual([left]))
+    })
+
     it('stays on the story, and keeps it listed, when m fails', async () => {
       await openRecentlyRead()
       await openRow(SECOND)

@@ -1197,7 +1197,8 @@ export function DemoBody() {
     const { ok } = await mark(itemId, 'unread')
     if (!ok) return
     if (openItemRef.current?.id === itemId) {
-      const successor = list[at + 1] ?? list[at - 1]
+      const stillRead = (h: (typeof list)[number]) => stateByIdRef.current[h.id]?.readAt !== null
+      const successor = list.slice(at + 1).find(stillRead) ?? list.slice(0, Math.max(at, 0)).reverse().find(stillRead)
       if (successor) void openArticle(historyToItem(successor), 'history') // the sheet shows its own load failure
       else setOpenItem(null)
     }
