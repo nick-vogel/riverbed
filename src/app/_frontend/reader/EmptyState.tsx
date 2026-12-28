@@ -1,16 +1,16 @@
-import { Check, MailOpen, Rss, Search, Star, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Check, MailOpen, Rss, Star, TriangleAlert, type LucideIcon } from 'lucide-react'
 import React from 'react'
 
 // The empty-state surface (AC 22), built to the signed-off Claude Design
 // component (docs/design/components/EmptyState.d.ts + .jsx). One flexible
-// component with seven stock variants; the load-bearing nuance is no-feeds (a CTA
+// component with six stock variants; the load-bearing nuance is no-feeds (a CTA
 // that fixes it) vs all-caught-up (deliberately no action, a satisfied state).
 // A large serif headline + a sans body + a tinted glyph, optionally a primary
 // CTA and/or a low-emphasis soft link.
 
-type EmptyStateVariant = 'no-feeds' | 'all-caught-up' | 'no-unread' | 'no-results' | 'no-saved' | 'offline' | 'error'
+type EmptyStateVariant = 'no-feeds' | 'all-caught-up' | 'no-unread' | 'no-saved' | 'offline' | 'error'
 type EmptyTone = 'primary' | 'success' | 'ember' | 'destructive' | 'muted'
-type Glyph = 'feeds' | 'caught' | 'read' | 'search' | 'star' | 'offline' | 'error'
+type Glyph = 'feeds' | 'caught' | 'read' | 'star' | 'offline' | 'error'
 
 interface EmptyAction {
   label: string
@@ -44,7 +44,6 @@ const GLYPH_ICON: Record<Glyph, LucideIcon> = {
   feeds: Rss,
   caught: Check,
   read: MailOpen,
-  search: Search,
   star: Star,
   offline: TriangleAlert,
   error: TriangleAlert,
@@ -81,13 +80,6 @@ const PRESETS: Record<EmptyStateVariant, { glyph: Glyph; tone: EmptyTone; title:
     title: 'Nothing unread here',
     body: 'Every story in this feed has been read. Switch to All to see them again.',
     link: { label: 'Show all stories', id: 'show-all' },
-  },
-  'no-results': {
-    glyph: 'search',
-    tone: 'muted',
-    title: 'No matches',
-    body: 'No stories match your search. Try a different term or clear the filter.',
-    link: { label: 'Clear search', id: 'clear-search' },
   },
   'no-saved': {
     glyph: 'star',
