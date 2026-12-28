@@ -143,3 +143,58 @@ describe('when the feeds cannot be loaded', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })
+
+// WHAT THESE CANNOT OBSERVE. The server is a stub, so nothing here says how the
+// routes answer. `scripts/gate-manage-feeds.mjs` renames, moves, refreshes and
+// unsubscribes against a real one.
+describe('an action on a feed', () => {
+  type Answer = () => Promise<Response>
+  const drop: Answer = () => Promise.reject(new TypeError('Failed to fetch'))
+  const badGateway: Answer = () => Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 }))
+
+  /** Open the panel on one feed, with this answer for every action. */
+  const openWith = async (first: Answer) => {
+    const server = { answer: first, requests: [] as string[] }
+    const reads: Record<string, unknown> = {
+      '/api/subscriptions': {
+        docs: [{ id: 'sub-1', feed: { id: 'feed-1', title: 'The Verge', url: 'https://verge.invalid/feed' }, folder: null }],
+      },
+      '/api/folders': { docs: [{ id: 'folder-1', name: 'Tech' }] },
+      '/app-reader/unread': { ok: true, folders: [], items: [] },
+    }
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (!init?.method) return Promise.resolve(Response.json(reads[url.split('?')[0]!]))
+      server.requests.push(`${init.method} ${url} ${String(init.body ?? '')}`.trim())
+      return server.answer()
+    })
+    renderDom(<ManageFeedsPanel />, 1280)
+    await screen.findByText('The Verge')
+    return server
+  }
+
+  const refreshButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh The Verge' })
+  const actions = {
+    rename: () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Rename The Verge' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    },
+    move: () => fireEvent.change(screen.getByRole('combobox', { name: 'Move The Verge' }), { target: { value: 'folder-1' } }),
+    refresh: () => fireEvent.click(refreshButton()),
+    unsubscribe: () => fireEvent.click(screen.getByRole('button', { name: 'Unsubscribe' })),
+  }
+
+  it.each([
+    ['rename', 'dropped', drop, 'Rename did not save. Try again.'],
+    ['move', 'dropped', drop, 'Move did not save. Try again.'],
+    ['unsubscribe', 'dropped', drop, 'Unsubscribe did not complete. Try again.'],
+    ['refresh', 'dropped', drop, 'Refresh did not complete.'],
+    ['refresh', 'answered by a proxy error page', badGateway, 'Refresh did not complete.'],
+  ] as const)('says so when %s is %s, and can be tried again', async (action, _how, answer, message) => {
+    await openWith(answer)
+    actions[action]()
+
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    await waitFor(() => expect(refreshButton().disabled).toBe(false))
+    expect(refreshButton().textContent).toBe('Refresh')
+  })
+})
