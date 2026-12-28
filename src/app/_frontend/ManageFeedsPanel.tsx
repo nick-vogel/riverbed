@@ -1,5 +1,5 @@
 import { Rss } from 'lucide-react'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Feed, Folder, Subscription } from '../../payload-types'
 import { moveSubscriptionFolder, refreshFeedNow, renameSubscription, unsubscribeFeed } from '../../lib/feedManageActions'
@@ -46,7 +46,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   // error paragraph would say the opposite of what it means.
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
 
+  const latestRead = useRef(0)
   const refresh = async () => {
+    const read = ++latestRead.current
     setLoadFailed(false)
     try {
       const [subsRes, foldersRes, unreadRes] = await Promise.all([
@@ -63,6 +65,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       const subsJson = await subsRes.json()
       const foldersJson = await foldersRes.json()
       const unreadJson = await unreadRes.json()
+      if (read !== latestRead.current) return
       setSubs(subsJson?.docs ?? [])
       setFolders(foldersJson?.docs ?? [])
       const byFeed = new Map<string, number>()
@@ -72,8 +75,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       setUnreadByFeed(byFeed)
       setLoaded(true)
     } catch {
-      setLoaded(false)
-      setLoadFailed(true)
+      if (read === latestRead.current) setLoadFailed(true)
     }
   }
 
@@ -343,7 +345,15 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
           {refreshNotice}
         </p>
       )}
-      {loadFailed ? (
+      {loadFailed && loaded && (
+        <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
+          <span>Could not reload your feeds. This list may be out of date.</span>
+          <Button type="button" size="sm" variant="outline" onClick={asVoidHandler(refresh)}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {loadFailed && !loaded ? (
         <EmptyState variant="error" compact title="Could not load your feeds." onAction={asVoidHandler(refresh)} />
       ) : !loaded ? (
         <p className="text-sm text-muted-foreground">Loading…</p>

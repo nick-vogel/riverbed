@@ -3,7 +3,7 @@
 // Manage feeds names a feed in words beside the reader's neutral glyph, even when
 // the publisher's favicon is stored (riverbed#8).
 
-import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderDom } from '../../test/renderDom'
@@ -78,15 +78,50 @@ describe('when the feeds cannot be loaded', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 
-  it('says so when the reload after a change fails', async () => {
+  const moveToTopLevel = () =>
+    fireEvent.change(screen.getByRole('combobox', { name: 'Move The Verge' }), { target: { value: '' } })
+
+  it('says so and keeps the list on screen when the reload after a change fails', async () => {
     serve()
     renderDom(<ManageFeedsPanel />, 1280)
     await screen.findByText('The Verge')
 
     broken.set('/api/subscriptions', refuse)
-    fireEvent.change(screen.getByRole('combobox', { name: 'Move The Verge' }), { target: { value: '' } })
+    moveToTopLevel()
 
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.getByRole('alert').textContent).toContain('This list may be out of date.')
+    expect(screen.getByText('The Verge')).toBeTruthy()
     expect(screen.queryByText(/No feeds yet/)).toBeNull()
+
+    broken.clear()
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.getByText('The Verge')).toBeTruthy()
+  })
+
+  it.each([
+    ['fails', refuse],
+    ['answers with an older list', () => Promise.resolve(Response.json(answers['/api/subscriptions']))],
+  ])('keeps the latest reload when an earlier one %s after it', async (_how, answerLate) => {
+    serve()
+    renderDom(<ManageFeedsPanel />, 1280)
+    await screen.findByText('The Verge')
+    const held: ((answer: Response) => void)[] = []
+    broken.set('/api/subscriptions', () => new Promise((answer) => held.push(answer)))
+    moveToTopLevel()
+    await waitFor(() => expect(held).toHaveLength(1))
+    moveToTopLevel()
+    await waitFor(() => expect(held).toHaveLength(2))
+
+    held[1]!(Response.json({ docs: [{ id: 'sub-1', feed: { ...feed, title: 'The Verge, reloaded' }, folder: null }] }))
+    await screen.findByText('The Verge, reloaded')
+    await act(async () => {
+      held[0]!(await answerLate())
+      await new Promise((done) => setTimeout(done, 50))
+    })
+
+    expect(screen.getByText('The Verge, reloaded')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })
