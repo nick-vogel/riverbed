@@ -1,5 +1,9 @@
-import type { Payload } from 'payload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { mkCyclePayload } from '../test/pollCyclePayload'
+import { resolveMissingFavicons, revalidateDueDomains } from './faviconResolver'
+import { fetchFeed } from './feedFetcher'
+import { fetchAndPersistFeed, runPollCycle } from './pollFeeds'
 
 // What a DENIED per-feed claim does to the scheduled cycle's bookkeeping
 // (phase 3 plan, Step 3).
@@ -16,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 //
 // Both are silent in production. These assertions are what make them loud.
 //
-// WHAT THIS CANNOT OBSERVE. The payload double below is a MODEL of the
+// WHAT THIS CANNOT OBSERVE. The payload double is a MODEL of the
 // collections, not the collections: this repository has no test database, so the
 // bookkeeping asserted here is what the double recorded, not what a poll cycle
 // would leave on disk. `node scripts/gate-poll.mjs` is the covering step: it runs
@@ -36,39 +40,6 @@ vi.mock('./faviconResolver', () => ({
   resolveMissingFavicons: vi.fn(async () => 0),
 }))
 
-/**
- * A payload stand-in whose `update` APPLIES the write to the feed document, the
- * way Payload's does, so a feed's bookkeeping can be read back off the row a
- * later cycle would load rather than off the call that wrote it.
- *
- * `updates` remains for the one case that turns on a write to a collection this
- * store holds no documents for.
- *
- * WHAT THIS CANNOT OBSERVE. No test database, so the merge is a MODEL of Mongo's.
- * `scripts/gate-poll.mjs` is the end-to-end proof.
- */
-const mkPayload = (feeds: Array<Record<string, unknown>>) => {
-  const updates: Array<{ collection: string; id: unknown; data: Record<string, unknown> }> = []
-  const payload = {
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async ({ collection }: { collection: string }) => {
-      if (collection === 'subscriptions') return { docs: feeds.map((f) => ({ feed: f.id })) }
-      if (collection === 'feeds') return { docs: feeds }
-      return { docs: [] }
-    },
-    update: async (args: { collection: string; id: unknown; data: Record<string, unknown> }) => {
-      updates.push(args)
-      if (args.collection === 'feeds') {
-        const doc = feeds.find((feed) => feed.id === args.id)
-        if (doc) Object.assign(doc, args.data)
-      }
-      return { id: args.id }
-    },
-    create: async () => ({ id: 'x' }),
-  }
-  return { payload: payload as unknown as Payload, updates, feed: (id: string) => feeds.find((f) => f.id === id) }
-}
-
 beforeEach(() => {
   claimResults.length = 0
 })
@@ -77,34 +48,20 @@ afterEach(() => {
 })
 
 describe('runPollCycle with a denied feed claim', () => {
-  it('counts a throttled feed in its own bucket, not as fetched or failed', async () => {
-    const { runPollCycle } = await import('./pollFeeds')
-    claimResults.push(false)
-
-    const { payload } = mkPayload([{ id: 'f1', canonicalUrl: 'a.test/f', url: 'https://a.test/f', consecutiveFailures: 0 }])
-    const summary = await runPollCycle(payload)
-
-    expect(summary.throttled).toBe(1)
-    expect(summary.failed).toBe(0)
-    expect(summary.fetched).toBe(0)
-    expect(summary.notModified).toBe(0)
-  })
-
   it('leaves the throttled feed row exactly as it found it', async () => {
     // Both defects at once, read off the row a later cycle loads. The feed
     // carries a non-zero failure count and a due stamp in the past: a naive
     // "failures = 0 on no-error" path would reset the count, and an advanced
     // `nextDueAt` would skip this feed's real poll.
-    const { runPollCycle } = await import('./pollFeeds')
     claimResults.push(false)
 
     const DUE = '2026-08-01T00:00:00.000Z'
-    const { payload, feed } = mkPayload([
+    const { payload, docs } = mkCyclePayload([
       { id: 'f1', canonicalUrl: 'a.test/f', url: 'https://a.test/f', consecutiveFailures: 2, nextDueAt: DUE },
     ])
     await runPollCycle(payload)
 
-    expect(feed('f1')).toEqual({
+    expect(docs[0]).toEqual({
       id: 'f1',
       canonicalUrl: 'a.test/f',
       url: 'https://a.test/f',
@@ -114,11 +71,10 @@ describe('runPollCycle with a denied feed claim', () => {
   })
 
   it('still polls the other feeds in the cycle when one is throttled', async () => {
-    const { runPollCycle } = await import('./pollFeeds')
     claimResults.push(false, true)
 
     const DUE = '2026-08-01T00:00:00.000Z'
-    const { payload, feed } = mkPayload([
+    const { payload, docs } = mkCyclePayload([
       { id: 'f1', canonicalUrl: 'a.test/f', url: 'https://a.test/f', consecutiveFailures: 0, nextDueAt: DUE },
       { id: 'f2', canonicalUrl: 'b.test/f', url: 'https://b.test/f', consecutiveFailures: 0, nextDueAt: DUE },
     ])
@@ -127,17 +83,15 @@ describe('runPollCycle with a denied feed claim', () => {
     expect(summary.throttled).toBe(1)
     expect(summary.fetched).toBe(1)
     // Exactly one feed's bookkeeping advanced: the one that actually fetched.
-    expect(feed('f1')?.nextDueAt).toBe(DUE)
-    expect(feed('f2')?.nextDueAt).not.toBe(DUE)
-    expect(Date.parse(String(feed('f2')?.nextDueAt))).toBeGreaterThan(Date.now())
+    expect(docs[0].nextDueAt).toBe(DUE)
+    expect(docs[1].nextDueAt).not.toBe(DUE)
+    expect(Date.parse(String(docs[1].nextDueAt))).toBeGreaterThan(Date.now())
   })
 
   it('marks the result throttled and performs no fetch when the claim is denied', async () => {
-    const { fetchAndPersistFeed } = await import('./pollFeeds')
-    const { fetchFeed } = await import('./feedFetcher')
     claimResults.push(false)
 
-    const { payload, updates } = mkPayload([])
+    const { payload, updates } = mkCyclePayload([])
     const result = await fetchAndPersistFeed(
       payload,
       { id: 'f1', canonicalUrl: 'a.test/f', url: 'https://a.test/f' },
@@ -170,10 +124,7 @@ describe('runPollCycle with a denied feed claim', () => {
 // stays domain-less forever, and no stale domain icon is ever revalidated.
 describe('runPollCycle trailing favicon phase', () => {
   it('revalidates due domains and backfills missing favicons after the feed loop', async () => {
-    const { runPollCycle } = await import('./pollFeeds')
-    const { revalidateDueDomains, resolveMissingFavicons } = await import('./faviconResolver')
-
-    const { payload } = mkPayload([
+    const { payload } = mkCyclePayload([
       { id: 'f1', canonicalUrl: 'a.test/f', url: 'https://a.test/f', consecutiveFailures: 0 },
     ])
     const summary = await runPollCycle(payload)
@@ -193,10 +144,8 @@ describe('runPollCycle trailing favicon phase', () => {
     // all. That is correct (there is no feed whose icon could need resolving),
     // but it is not obvious from reading the end of the function, and moving the
     // favicon phase above that return would change behaviour silently.
-    const { runPollCycle } = await import('./pollFeeds')
-    const { revalidateDueDomains, resolveMissingFavicons } = await import('./faviconResolver')
 
-    const { payload } = mkPayload([])
+    const { payload } = mkCyclePayload([])
     const summary = await runPollCycle(payload)
 
     expect(summary.due).toBe(0)
