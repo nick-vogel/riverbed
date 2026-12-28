@@ -30,6 +30,9 @@ PR #29 is already open for this branch. "Before opening" below means "before mer
 - **Lost coverage:** restore a short test under a name that states the rule, or add one assertion to the surviving test. Do not bring back the old test whole.
 - **Shared fakes:** fix the fake in its one home (`src/test/`), never in a caller.
 - **Limits notes:** say what the named gate asserts, then what no gate covers, then a manual step. The precedent is `src/lib/newItemsProbeCycle.test.ts:28-32` on this branch.
+- **Unread clauses in the where evaluator:** read `and`, then `or`, then every remaining field, in `evaluateWhere` itself. Its own tests sit beside it in `src/test/evaluateWhere.test.ts`.
+- **Lane scan spellings:** one regex lists every spelling of the server address, as `USES_MAILPIT` does for mail. `laneBaseUrl(` stays out.
+- **Manual step for the lookup's `user` clause:** refresh all feeds, not only a folder. A folder has one owner, so a folder refresh looks the same with that clause gone. This replaces the folder-only step in finding 4's recommended diff.
 
 ## Confirmed Issues
 
@@ -406,3 +409,50 @@ Tests added: the coalescing key table (7 rows) and the moved favicon test. Both 
 
 ## Verdict
 **Not ready to merge.** Findings 1 to 5 come first. All are test or comment edits, and four of the five fixes are already tested. Findings 6 to 11 can follow, though most are one-line changes in files this branch already edits. The branch does what the issue asks on item 4 (no source change), and mostly on items 1 to 3.
+
+## Remediation — 2026-12-28
+
+Scope: findings 1 to 5. The LOW findings (6 to 11) were left out of this pass.
+
+**The round stopped at the tripwire.** The verify pass reported 3 introduced defects, all in the comments of finding 4, and the limit is 2. There was no rework pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `2f507e7` nothing checked that one write on two items stays independent | red→green: `run-mutant.sh coalesce-across-keys.patch` exited 0, now 1 on test 7 | 0 | proved by execution |
+| 2 (MEDIUM) | `9c5184d` the shared query reader skipped any clause beside `and` or `or` | red→green: `evaluateWhere.test.ts` 5 of 6 red, now 6 green. `run-mutant.sh unmodelled-clause-beside-and.patch` exited 0, now 1 (4 of 5 red) | 0 | fixed for the stated defect. "Half-fixed" on throwing for every unknown operator (see Open) |
+| 3 (MEDIUM) | `bd223da` the "returns without waiting" test passed when the trigger did wait | red→green: `run-mutant.sh await-the-run.patch` exited 0, now 1 (timeout) | 0 | proved by execution |
+| 4 (MEDIUM) | `2402a94` the shared fakes named gates for rules those gates do not check | not executable. The brief's three greps hold | 22 changed comment lines, no code | half-fixed: the gate claims hold, three manual steps do not |
+| 5 (MEDIUM) | `aba47d1` the lane scan missed scripts that reach the server by another name | red→green: `run-mutant.sh undeclared-server.patch` exited 0, now 1 and names `gate-lane-mismatch.mjs` | 0 | proved by execution |
+
+After the last fix: `tsc --noEmit` and `pnpm lint` pass, and the unit suite passes (122 files, 1,703 tests). The browser and database gates were not run, and no manual step was performed.
+
+### Known regressions, deferred
+All three were introduced by `2402a94` and not fixed because of the tripwire.
+- `src/test/pollCyclePayload.ts:12-14` (MEDIUM): "the "not due yet" step passes with the due filter removed". The first cycle takes the feed's 60-second claim, so a second cycle inside that minute is denied whatever the due filter does.
+- `src/lib/pollFeedsRateLimit.test.ts:34-36` (MEDIUM): "the 429 step proves nothing on a Reddit feed". A manual refresh skips Reddit feeds before any fetch. The step also does not say that the feed must be due, or to start `consecutiveFailures` above 0.
+- `src/test/pollCyclePayload.ts:12-13` (LOW): ""lands on its next daily slot" is wrong after a 429". A rate-limited Reddit feed can get a retry six hours after its last slot.
+
+Text the verifier suggested, not applied and not re-verified:
+```diff
+--- src/test/pollCyclePayload.ts
+- * step), the Reddit slot, or a subscribed feed that is not due yet. By hand, run a
+- * cycle over a due subreddit and see `nextDueAt` land on its next daily slot, then
+- * set `nextDueAt` an hour ahead, run another, and see `lastPolledAt` stay put.
++ * step), the Reddit slot, or a subscribed feed that is not due yet. By hand, run a
++ * cycle over a due subreddit that answers 200, and see `nextDueAt` equal
++ * `nextSlotOccurrence` for its id. Wait over a minute for its fetch claim to expire,
++ * set `nextDueAt` an hour ahead, run another, and see `lastPolledAt` stay put.
+--- src/lib/pollFeedsRateLimit.test.ts
+-// so no gate covers this yet. By hand, run a cycle over a subscribed feed whose host
+-// answers 429, and see `rateLimitedAt` set and `consecutiveFailures` stay put. A
+-// minute later, refresh that feed, and see `rateLimitedAt` keep the same value.
++// so no gate covers this yet. By hand, use a due, subscribed feed that is not on
++// Reddit (a refresh skips Reddit), with `consecutiveFailures` at 3 and a host that
++// answers 429. Run a cycle, and see `rateLimitedAt` set and the count still 3. Over a
++// minute later, refresh it, and see `lastManualRefreshAt` move and `rateLimitedAt` not.
+```
+
+### Open, not introduced by this round
+- `src/test/evaluateWhere.ts` (LOW): an unknown operator is skipped when an earlier clause already decides the answer, for example `or: [match, { user: { near } }]`. The short-circuit was there before.
+- `src/test/evaluateWhere.ts:18` (LOW): `or: []` matches nothing here, but the installed `@payloadcms/db-mongodb` adds no condition for an empty group (read in `parseParams.js:49`, not run). The brief asked to keep this, and `evaluateWhere.test.ts` now pins it.
+- `src/lib/pollFeedsSubredditTitle.test.ts:28`, `src/lib/pollOutcome.test.ts:29`, `src/lib/jobTasksPollOutcome.test.ts:64`: the verifier reports the same wrong-gate claim here. They are outside finding 4's surface.
