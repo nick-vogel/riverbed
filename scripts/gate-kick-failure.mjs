@@ -154,6 +154,7 @@ if (!add.ok) {
   await mongo.close()
   process.exit(1)
 }
+assert(fixtureHits > 0, `PHASE ONE: the fixture server served the add (${fixtureHits} hit(s))`)
 // PHASE TWO. Every fetch from here on errors.
 serveFailure = true
 

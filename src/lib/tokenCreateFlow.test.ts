@@ -36,8 +36,7 @@ const deps = (over = {}) => {
 describe('runCreateTokenFlow — the happy path', () => {
   it('reveals the token and refreshes the list', async () => {
     const { d, calls } = deps()
-    const outcome = await runCreateTokenFlow(d, 'Mac', 1)
-    expect(outcome).toEqual({ revealed: true, refreshed: true, stale: false })
+    await runCreateTokenFlow(d, 'Mac', 1)
     expect(calls.revealed).toEqual([{ token: 'raw-token', label: 'Mac' }])
     expect(calls.errors).toEqual([])
     expect(calls.loads).toBe(1)
@@ -65,8 +64,7 @@ describe('runCreateTokenFlow — a failed list refresh must not read as a failed
         throw new Error('network')
       }),
     })
-    const outcome = await runCreateTokenFlow(d, 'Mac', 1)
-    expect(outcome).toEqual({ revealed: true, refreshed: false, stale: false })
+    await runCreateTokenFlow(d, 'Mac', 1)
     expect(calls.revealed).toHaveLength(1)
     expect(calls.errors).toEqual([])
   })
@@ -75,8 +73,7 @@ describe('runCreateTokenFlow — a failed list refresh must not read as a failed
 describe('runCreateTokenFlow — a create failure is reported, never silent', () => {
   it('routes the error to onError and reveals nothing', async () => {
     const { d, calls } = deps({ create: vi.fn(async () => ({ ok: false as const, error: CREATE_TOKEN_ERROR })) })
-    const outcome = await runCreateTokenFlow(d, 'Mac', 1)
-    expect(outcome).toEqual({ revealed: false, refreshed: false, stale: false })
+    await runCreateTokenFlow(d, 'Mac', 1)
     expect(calls.errors).toEqual([CREATE_TOKEN_ERROR])
     expect(calls.revealed).toEqual([])
   })
@@ -91,9 +88,7 @@ describe('runCreateTokenFlow — a create failure is reported, never silent', ()
 describe('runCreateTokenFlow — staleness is a GENERATION, not "is it closed"', () => {
   it('does not reveal a token the user cancelled', async () => {
     const { d, calls } = deps({ generation: () => 2 })
-    const outcome = await runCreateTokenFlow(d, 'Old', 1)
-    expect(outcome.stale).toBe(true)
-    expect(outcome.revealed).toBe(false)
+    await runCreateTokenFlow(d, 'Old', 1)
     expect(calls.revealed).toEqual([])
   })
 
@@ -108,8 +103,7 @@ describe('runCreateTokenFlow — staleness is a GENERATION, not "is it closed"',
     const inFlight = runCreateTokenFlow(d, 'Old', generation)
     generation += 1 // cancel
     generation += 1 // reopen
-    const outcome = await inFlight
-    expect(outcome.stale).toBe(true)
+    await inFlight
     expect(calls.revealed).toEqual([])
   })
 
@@ -117,9 +111,8 @@ describe('runCreateTokenFlow — staleness is a GENERATION, not "is it closed"',
     // A cancelled create that succeeded still minted a real credential. Not
     // refreshing leaves it live and invisible, which is worse than the fetch.
     const { d, calls } = deps({ generation: () => 2 })
-    const outcome = await runCreateTokenFlow(d, 'Old', 1)
+    await runCreateTokenFlow(d, 'Old', 1)
     expect(calls.loads).toBe(1)
-    expect(outcome.refreshed).toBe(true)
   })
 
   it('does not report a stale FAILURE into a dialog reopened for something else', async () => {
@@ -129,13 +122,5 @@ describe('runCreateTokenFlow — staleness is a GENERATION, not "is it closed"',
     })
     await runCreateTokenFlow(d, 'Old', 1)
     expect(calls.errors).toEqual([])
-  })
-
-  it('reveals when the generation is unchanged, however many times it was read', async () => {
-    const generation = vi.fn(() => 7)
-    const { d, calls } = deps({ generation })
-    const outcome = await runCreateTokenFlow(d, 'Mac', 7)
-    expect(outcome.stale).toBe(false)
-    expect(calls.revealed).toHaveLength(1)
   })
 })

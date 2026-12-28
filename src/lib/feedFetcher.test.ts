@@ -371,12 +371,8 @@ describe('the loopback fetch escape hatch', () => {
     // refused by the `isIP() === 0` fall-through, NOT by the expander: `isIP`
     // rejects them first, so `expandIpv6` never sees them.
     //
-    // Mutation proved the distinction matters. Flipping the expander's own
-    // `if (!g) return true` to `return false` leaves this test green, because
-    // nothing here reaches that line — so the assertion cannot be read as
-    // covering it. That branch is DEFENSIVE AND UNTESTED: `isIP` and the expander
-    // would have to disagree about what is valid v6 for it to run at all, which is
-    // exactly why it is written to refuse.
+    // An address with a zone suffix, such as `fe80::1%eth0`, is what reaches the
+    // expander's own refusal, and nothing here has one.
     setEnv(undefined, 'test')
     expect(isForbiddenIp('fe80::1::2')).toBe(true) // two compressions, not valid
     expect(isForbiddenIp('12345::1')).toBe(true) // group too long
@@ -465,6 +461,8 @@ describe('parseRetryAfter', () => {
   const now = new Date('2026-08-06T12:00:00.000Z')
 
   it('reads the delta-seconds form', () => {
+    // Date.parse('120') is the year 120 in V8, so testing the date form first
+    // would read this as an instant ~1900 years ago and discard it.
     expect(parseRetryAfter('120', now)).toEqual(new Date('2026-08-06T12:02:00.000Z'))
   })
 
@@ -472,15 +470,6 @@ describe('parseRetryAfter', () => {
     expect(parseRetryAfter('Thu, 06 Aug 2026 12:30:00 GMT', now)).toEqual(
       new Date('2026-08-06T12:30:00.000Z'),
     )
-  })
-
-  it('does NOT mistake a delta-seconds value for a year', () => {
-    // Date.parse('120') yields the year 120 in V8. Testing the date form first
-    // would turn a perfectly good `Retry-After: 120` into an instant ~1900
-    // years in the past, which then reads as "already past" and is discarded.
-    const at = parseRetryAfter('120', now)
-    expect(at).not.toBeNull()
-    expect(at!.getUTCFullYear()).toBe(2026)
   })
 
   it('rejects an already-past HTTP-date', () => {

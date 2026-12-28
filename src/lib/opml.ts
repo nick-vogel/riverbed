@@ -5,6 +5,7 @@ import type { User } from '../payload-types'
 import { addFeedForUser } from './feedActions'
 import { coercePostLimit } from './feedSeedLimit'
 import { hostKeysOf, runPerHost } from './hostPool'
+import { relId } from './relId'
 import { decodeEntities } from './textDecode'
 
 /**
@@ -157,7 +158,7 @@ export const runOpmlImport = async (
   // Re-uploading the same OPML is unaffected — that creates a NEW import doc.
   if (doc.status === 'done') return
 
-  const userId = typeof doc.user === 'object' && doc.user ? doc.user.id : doc.user
+  const userId = relId(doc.user)
   const user = (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true })) as User
   const { createPayloadRequest } = await import('payload')
 

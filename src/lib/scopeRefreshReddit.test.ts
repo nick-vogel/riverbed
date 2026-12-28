@@ -1,10 +1,10 @@
-import type { Payload } from 'payload'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// AC 11, the behavioural half. `scopeRefresh.test.ts` proves the COLLAPSE rule
-// treats a skipped feed correctly; this file proves the fetch never happens at
-// all. Both are needed: an implementation that fetched the feed and then
-// discarded the result would satisfy every aggregation assertion while still
+import { mkScopePayload } from '../test/scopeRefreshPayload'
+
+// AC 11. A Reddit feed is never fetched on this path, and the scope still
+// reports `ok`. The status alone would not prove it: an implementation that
+// fetched the feed and then discarded the result would report `ok` too, while
 // spending one of the day's Reddit requests on every Refresh tap.
 
 vi.mock('./pollFeeds', () => ({
@@ -17,8 +17,6 @@ vi.mock('./pollFeeds', () => ({
   })),
 }))
 
-vi.mock('./newItemsProbe', () => ({}))
-
 // Feeds keyed by id, so one scope can mix Reddit and non-Reddit.
 const FEEDS: Record<string, string> = {
   'reddit-1': 'https://www.reddit.com/r/rust/top/.rss?t=day',
@@ -27,15 +25,10 @@ const FEEDS: Record<string, string> = {
 }
 
 const mkPayload = (ids: string[]) =>
-  ({
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async () => ({ docs: ids.map((id) => ({ feed: id, folder: null })) }),
-    findByID: async ({ id }: { id: string }) => ({
-      id,
-      url: FEEDS[id],
-      canonicalUrl: FEEDS[id],
-    }),
-  }) as unknown as Payload
+  mkScopePayload(
+    ids.map((id) => ({ feed: id, folder: null })),
+    (id) => ({ id, url: FEEDS[id], canonicalUrl: FEEDS[id] }),
+  )
 
 let runScopeRefresh: typeof import('./scopeRefresh').runScopeRefresh
 let fetchAndPersistFeed: typeof import('./pollFeeds').fetchAndPersistFeed
@@ -44,10 +37,6 @@ beforeEach(async () => {
   ;({ runScopeRefresh } = await import('./scopeRefresh'))
   ;({ fetchAndPersistFeed } = await import('./pollFeeds'))
   vi.mocked(fetchAndPersistFeed).mockClear()
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
 })
 
 describe('runScopeRefresh excludes the Reddit host class', () => {

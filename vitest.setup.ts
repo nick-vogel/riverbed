@@ -19,9 +19,8 @@
 // asserting against a fake is a test of the fake.
 //
 // GUARDED THREE WAYS so it can never mask a genuine regression: it is inert
-// without a `window` (the node-environment files, which are all but one of
-// them), inert when `localStorage` already works, and inert when jsdom's
-// internal is not there to re-expose.
+// without a `window` (the node-environment files), inert when `localStorage`
+// already works, and inert when jsdom's internal is not there to re-expose.
 if (typeof window !== 'undefined' && !window.localStorage) {
   const internal = (window as unknown as Record<string, unknown>)._localStorage
   if (internal) {

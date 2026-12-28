@@ -2,8 +2,6 @@
 @import 'tailwindcss/utilities';
 @import 'tw-animate-css';
 
-@config '../tailwind.config.mjs';
-
 @font-face {
   font-family: 'Geist Sans';
   src: url('/fonts/Geist-Variable.woff2') format('woff2');
@@ -21,11 +19,6 @@
 }
 
 @custom-variant dark (&:is([data-theme='dark'] *));
-@custom-variant sm (@media (width >= theme(--breakpoint-sm)));
-@custom-variant md (@media (width >= theme(--breakpoint-md)));
-@custom-variant lg (@media (width >= theme(--breakpoint-lg)));
-@custom-variant xl (@media (width >= theme(--breakpoint-xl)));
-@custom-variant 2xl (@media (width >= theme(--breakpoint-2xl)));
 
 @layer base {
   [data-frontend] *,
@@ -82,26 +75,9 @@
   }
 }
 
-@plugin "@tailwindcss/typography";
-
-@source inline("lg:col-span-4");
-@source inline("lg:col-span-6");
-@source inline("lg:col-span-8");
-@source inline("lg:col-span-12");
-@source inline("border-border");
-@source inline("bg-card");
-@source inline("border-error");
-@source inline("bg-error/30");
-@source inline("border-success");
-@source inline("bg-success/30");
-@source inline("border-warning");
-@source inline("bg-warning/30");
-
 @theme {
-  --breakpoint-sm: 40rem;
+  /* md is the Tailwind default, stated because src/lib/breakpoint.ts reads it. */
   --breakpoint-md: 48rem;
-  --breakpoint-lg: 64rem;
-  --breakpoint-xl: 80rem;
   --breakpoint-2xl: 86rem;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
   --font-sans: 'Geist Sans', ui-sans-serif, system-ui, sans-serif;
@@ -109,45 +85,6 @@
      chrome. Production face Source Serif 4 (self-host later); Georgia is the
      brief-accepted fallback + system stand-in. */
   --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
-}
-
-@layer utilities {
-  .container {
-    width: 100%;
-    margin-inline: auto;
-    padding-inline: 1rem;
-  }
-
-  @variant sm {
-    .container {
-      max-width: var(--breakpoint-sm);
-    }
-  }
-
-  @variant md {
-    .container {
-      max-width: var(--breakpoint-md);
-      padding-inline: 2rem;
-    }
-  }
-
-  @variant lg {
-    .container {
-      max-width: var(--breakpoint-lg);
-    }
-  }
-
-  @variant xl {
-    .container {
-      max-width: var(--breakpoint-xl);
-    }
-  }
-
-  @variant 2xl {
-    .container {
-      max-width: var(--breakpoint-2xl);
-    }
-  }
 }
 
 /* Confluence tokens — see docs/design/brief.md (approved 2026-07-18). Blue = water,

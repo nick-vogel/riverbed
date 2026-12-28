@@ -84,7 +84,7 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const page = await ctx.newPage()
 await otpLogin(page, email)
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })
 // An EMPTY folder owned by the test user (created via their cookie).
 const emptyFolder = (await ctx.request.post(`${BASE}/api/folders`, { data: { name: `Empty Folder ${stamp}` } }).then((r) => r.json()))?.doc?.id
 assert(Boolean(emptyFolder), "test user's empty folder created")

@@ -1,3 +1,5 @@
+import { UNGROUPED_FOLDER } from './ungroupedFolder'
+
 /**
  * The reading scope: a single feed, a folder, or neither (the All river).
  *
@@ -24,3 +26,20 @@ export type ResolvedScope = Required<ReadScope>
  * would put a value in the router's search schema that no URL can produce.
  */
 export type ScopeSearch = { feed?: string; folder?: string }
+
+/**
+ * The feeds a scope covers, out of the reader's own (`folderByFeed`: feed id to
+ * folder id, `null` for no folder). A feed the reader does not subscribe to
+ * narrows nothing.
+ *
+ * One rule, because the list, the probe and mark-all must agree on it: a dot for
+ * an item the list does not show, or a mark on one, is a bug.
+ */
+export const scopeFeedIds = (scope: ReadScope | undefined, folderByFeed: Map<string, string | null>): string[] => {
+  const { feed, folder } = scope ?? {}
+  const all = [...folderByFeed.keys()]
+  if (feed && folderByFeed.has(feed)) return [feed]
+  if (!folder) return all
+  const wanted = folder === UNGROUPED_FOLDER ? null : folder
+  return all.filter((id) => folderByFeed.get(id) === wanted)
+}

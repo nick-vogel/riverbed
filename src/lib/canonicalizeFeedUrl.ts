@@ -1,11 +1,10 @@
 // Dedupe key for the shared `feeds` collection (spec constraint "Canonical
-// feed URL"): lowercase scheme and host, strip the fragment, strip a trailing
-// slash, drop utm_* tracking params; path and remaining query are preserved.
-// Redirect targets are stored alongside the entered URL, never substituted.
+// feed URL"): lowercase scheme and host (`new URL` does both), strip the
+// fragment, strip a trailing slash, drop utm_* tracking params; path and
+// remaining query are preserved. Redirect targets are stored alongside the
+// entered URL, never substituted.
 export function canonicalizeFeedUrl(input: string): string {
   const url = new URL(input.trim())
-
-  url.hostname = url.hostname.toLowerCase()
   url.hash = ''
 
   const trackingKeys: string[] = []

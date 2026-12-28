@@ -154,15 +154,21 @@ const noHOverflow = async (label) => {
 
 // On mobile the sidebar (feed-row-all) is off-canvas; the default view already
 // shows the "All" unread list, so browse it directly.
-await page.waitForSelector('[data-testid="unread-item"]', { timeout: 8000 })
-assert((await page.locator('[data-testid="unread-item"]').count()) > 0, 'flow 1: unread list browses at 375px')
+const listShown = await page
+  .waitForSelector('[data-testid="unread-item"]', { timeout: 8000 })
+  .then(() => true)
+  .catch(() => false)
+assert(listShown, 'flow 1: unread list browses at 375px')
 await noHOverflow('unread list')
 
 // Flow 5 runs HERE, between flows 1 and 2, because the mode control lives on
 // the list toolbar and no article sheet is open yet.
 await page.click('[data-testid="mode-triage"]')
-await page.waitForFunction(() => document.querySelector('[data-testid="mode-triage"]')?.getAttribute('aria-pressed') === 'true', { timeout: 5000 })
-assert((await page.getAttribute('[data-testid="mode-triage"]', 'aria-pressed')) === 'true', 'flow 5: switched to Triage mode')
+const triageOn = await page
+  .waitForSelector('[data-testid="mode-triage"][aria-pressed="true"]', { timeout: 5000 })
+  .then(() => true)
+  .catch(() => false)
+assert(triageOn, 'flow 5: switched to Triage mode')
 await noHOverflow('Triage mode')
 await page.click('[data-testid="mode-river"]')
 await page.waitForFunction(() => document.querySelector('[data-testid="mode-river"]')?.getAttribute('aria-pressed') === 'true', { timeout: 5000 })
@@ -177,8 +183,23 @@ await sleep(300)
 assert(sheetOpened, 'flow 2: article opens in a sheet at 375px')
 await noHOverflow('article sheet open')
 
+const markLabel = () => page.getAttribute('[data-testid="article-sheet"] [data-testid="mark-read-top"]', 'aria-label')
+const labelBeforeMark = await markLabel()
+const storedUnread = async () => (await ctx.request.get(`${BASE}/app-reader/unread`).then((r) => r.json())).items.some((i) => i.id === firstId)
+const unreadBeforeMark = await storedUnread()
 await page.click('[data-testid="article-sheet"] [data-testid="mark-read-top"]')
 await sleep(300)
+const labelAfterMark = await markLabel()
+assert(
+  labelBeforeMark === 'Mark read' && labelAfterMark === 'Mark unread',
+  `flow 3: the mark control flips at 375px (label ${labelBeforeMark} -> ${labelAfterMark})`,
+)
+let unreadAfterMark = await storedUnread()
+for (let i = 0; i < 20 && unreadAfterMark; i++) {
+  await sleep(250)
+  unreadAfterMark = await storedUnread()
+}
+assert(unreadBeforeMark && !unreadAfterMark, `flow 3: the server stores the mark at 375px (unread ${unreadBeforeMark} -> ${unreadAfterMark})`)
 await noHOverflow('after mark read in sheet')
 
 // Re-open a fresh item (the prior one may have been marked/removed).

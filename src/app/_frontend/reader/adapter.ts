@@ -245,9 +245,9 @@ type ReaderLayoutCapability = {
    * at or above it.
    *
    * A single number cannot express that, and the route must NOT derive it by
-   * reading width at runtime: `useIsMobile` (`src/hooks/use-mobile.tsx`) starts
-   * its state `undefined` and returns `!!isMobile`, so it answers `false` on the
-   * first render and a naive derivation flickers the frame height on hydration.
+   * reading width at runtime: `useIsMobile` (`src/hooks/use-mobile.tsx`) answers
+   * `false` on the server and during hydration, so a naive derivation flickers
+   * the frame height on a phone.
    */
   sizing?: 'viewport' | FrameSizing
   /**

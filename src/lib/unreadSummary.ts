@@ -1,9 +1,9 @@
 import type { Payload, PayloadRequest, Where } from 'payload'
 
-import type { ReadScope } from './readScope'
+import { type ReadScope, scopeFeedIds } from './readScope'
+import { relId } from './relId'
 import { UNREAD_SORT } from './unreadOrder'
 import { isFeedFailing } from './feedHealth'
-import { UNGROUPED_FOLDER } from './ungroupedFolder'
 
 // Shared unread-summary computation: the folder/feed grouping with
 // server-computed unread counts plus the flat unread item list (River default
@@ -53,8 +53,8 @@ export type SummaryItem = {
   summary?: string | null
   url?: string | null
   publishedAt?: string | null
-  // Arrival time, not publication time. Carried so a list read can issue the
-  // probe cursor (see `probeCursor`); the reader does not render it.
+  // Arrival time, not publication time: the tiebreak when two items share a
+  // `publishedAt` (`compareUnreadOrder`). The reader does not render it.
   createdAt?: string | null
   feedId: string
   feedTitle: string
@@ -273,7 +273,7 @@ export async function readActedItemIds(opts: {
     overrideAccess: false,
     req,
   })
-  return actedStates.docs.map((d) => String(typeof d.item === 'object' && d.item ? d.item.id : d.item))
+  return actedStates.docs.map((d) => String(relId(d.item)))
 }
 
 /**
@@ -285,7 +285,7 @@ export async function readActedItemIds(opts: {
  * cursor derived from the UNREAD list therefore answers a different question
  * than the one it gets compared against, and it moves BACKWARDS the moment the
  * newest item is read — which pinned the dot on permanently, with Refresh unable
- * to clear it. The full failure is recorded in `probeCursor.ts`.
+ * to clear it.
  *
  * One document, `sort: '-createdAt'`, over the same floored feed scope the probe
  * uses, so it rides the `{feed, createdAt}` index and costs what the probe costs.
@@ -464,17 +464,15 @@ export async function computeUnreadSummary(opts: {
   const SCOPE_LIMIT = 5000
   const RIVER_LIMIT = 500
 
-  // The feeds a scope names, or `null` when it names none: no axis set, or a feed
-  // the user does not subscribe to and no folder.
-  const feedIdsInScope = ({ feed, folder }: ReadScope): string[] | null => {
-    if (feed && feedById.has(feed)) return [feed]
-    if (!folder) return null
-    return [...feedById.values()]
-      .filter((f) => (folder === UNGROUPED_FOLDER ? f.folderId === null : f.folderId === folder))
-      .map((f) => f.id)
-  }
-  const scopeFeedIds = feedIdsInScope({ feed: scopeFeed, folder: scopeFolder }) ?? feedIds
-  const listScopeFeedIds = opts.listScope && !isScoped ? feedIdsInScope(opts.listScope) : null
+  // One rule for which feeds a scope covers (`scopeFeedIds`), shared with the
+  // probe and mark-all.
+  const folderByFeed = new Map([...feedById].map(([id, feed]) => [id, feed.folderId]))
+  const inScope = scopeFeedIds(opts.scope, folderByFeed)
+  // No second list when `listScope` names nothing the reader can narrow to: that
+  // list would be the river again.
+  const { feed: listFeed, folder: listFolder } = opts.listScope ?? {}
+  const narrowsList = Boolean((listFeed && feedById.has(listFeed)) || listFolder)
+  const listScopeFeedIds = !isScoped && narrowsList ? scopeFeedIds(opts.listScope, folderByFeed) : null
 
   // The cursor is taken BEFORE the list query, and the order is load-bearing.
   //
@@ -494,7 +492,7 @@ export async function computeUnreadSummary(opts: {
     newestArrivalCursor({
       payload,
       req,
-      feedIds: isScoped ? scopeFeedIds : feedIds,
+      feedIds: inScope,
       floorByFeed,
       fallback: new Date().toISOString(),
     }),
@@ -549,7 +547,7 @@ export async function computeUnreadSummary(opts: {
   // unchanged by navigation, so skip the per-feed count queries and folder
   // grouping and return early.
   if (isScoped) {
-    const { items, windowFloor } = await readList(scopeFeedIds, SCOPE_LIMIT)
+    const { items, windowFloor } = await readList(inScope, SCOPE_LIMIT)
     // Scoped to the same feeds the list was, because the probe scopes itself the
     // same way — a cursor from a wider scope would sit ahead of this view and
     // swallow arrivals in it.

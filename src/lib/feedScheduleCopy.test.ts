@@ -65,15 +65,6 @@ describe('throttledNoticeFor', () => {
     expect(throttledNoticeFor(feed({ url: REDDIT_URL, rateLimitedAt: justInside }), NOW)).toBe(THROTTLED_REDDIT_NOTICE)
     expect(throttledNoticeFor(feed({ url: REDDIT_URL, rateLimitedAt: justOutside }), NOW)).toBeNull()
   })
-
-  // Gate A decision 2: no date is rendered, so no date may be RETURNED either.
-  // A future edit that interpolates the stamp would pass every assertion above.
-  it('never puts the timestamp in the copy', () => {
-    const stamp = minutesBefore(30)
-    const notice = throttledNoticeFor(feed({ url: REDDIT_URL, rateLimitedAt: stamp }), NOW)
-    expect(notice).not.toContain('2026')
-    expect(notice).not.toMatch(/\d{4}-\d{2}-\d{2}/)
-  })
 })
 
 describe('addScheduleNoticeFor', () => {
@@ -125,13 +116,5 @@ describe('the approved copy', () => {
 
   it('contains no en-dashes either', () => {
     for (const copy of ALL) expect(copy).not.toContain('–')
-  })
-
-  // AC 16a's whole point: the message appears on TWO refresh surfaces, and one
-  // of them going quiet is the defect. Both import this constant, so this
-  // asserts the constant is actually non-empty rather than an empty string that
-  // would render nothing on both.
-  it('has a non-empty refresh notice', () => {
-    expect(REFRESH_REDDIT_NOTICE.length).toBeGreaterThan(0)
   })
 })

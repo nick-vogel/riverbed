@@ -8,6 +8,7 @@ import { pollJitterMinutes } from './pollJitter'
 import { subredditPlaceholderTitleFor } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
 import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
+import { subscribedFeedIds } from './subscribedFeedIds'
 
 const HOURLY_MINUTES = 60
 const BACKOFF_CAP_MINUTES = 24 * 60
@@ -33,19 +34,6 @@ export const effectiveIntervalMinutes = (
   const backed = base * 2 ** Math.max(0, consecutiveFailures)
   return Math.min(backed, BACKOFF_CAP_MINUTES)
 }
-
-// AC 9's daily floor, applied AT the call sites rather than by re-cutting
-// `effectiveIntervalMinutes`, which every feed in the system depends on.
-//
-// A `pollIntervalMinutes` override below 1440 is clamped UP for a Reddit feed.
-// An override above 1440 is already impossible: `BACKOFF_CAP_MINUTES` is also
-// 1440, so the cap has handled that case since before this spec existed.
-//
-// For a Reddit feed this value now only reaches the failure log line, since
-// AC 9a's slot schedule is what actually sets `nextDueAt`. It is still floored
-// so the log does not report an interval the scheduler will not honour.
-export const redditFloor = (isReddit: boolean, minutes: number): number =>
-  isReddit ? Math.max(minutes, REDDIT_INTERVAL_MINUTES) : minutes
 
 type PollSummary = {
   due: number
@@ -362,24 +350,14 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
   }
   const now = new Date()
 
-  const subs = await payload.find({
-    collection: 'subscriptions',
-    limit: 0,
-    pagination: false,
-    depth: 0,
-    select: { feed: true },
-    overrideAccess: true,
-  })
-  const subscribedFeedIds = [
-    ...new Set(subs.docs.map((d) => String(typeof d.feed === 'object' && d.feed ? d.feed.id : d.feed))),
-  ]
-  if (subscribedFeedIds.length === 0) return summary
+  const feedIds = await subscribedFeedIds(payload)
+  if (feedIds.length === 0) return summary
 
   const due = await payload.find({
     collection: 'feeds',
     where: {
       and: [
-        { id: { in: subscribedFeedIds } },
+        { id: { in: feedIds } },
         {
           or: [{ nextDueAt: { less_than_equal: now.toISOString() } }, { nextDueAt: { exists: false } }],
         },
@@ -468,10 +446,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
       // of which the clamp touches.
       const carried = feed.consecutiveFailures ?? 0
       const reddit = isRedditUrl(feed.url)
-      const ownInterval = redditFloor(
-        reddit,
-        effectiveIntervalMinutes(feed.pollIntervalMinutes, carried),
-      )
+      const ownInterval = effectiveIntervalMinutes(feed.pollIntervalMinutes, carried)
 
       // ONE fresh clock, read at the write instant, shared by BOTH halves of the
       // non-Reddit arithmetic below: the base of the stamp, and the `Retry-After`
@@ -535,7 +510,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
 
     const failures = result.error ? (feed.consecutiveFailures ?? 0) + 1 : 0
     const reddit = isRedditUrl(feed.url)
-    const interval = redditFloor(reddit, effectiveIntervalMinutes(feed.pollIntervalMinutes, failures))
+    const interval = effectiveIntervalMinutes(feed.pollIntervalMinutes, failures)
 
     // AC 9a, the second of the two write sites. The gate mirrors what this
     // poll's own observation just did to `rateLimitedAt`: a fetch that RESOLVED
@@ -585,7 +560,10 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
 
     if (result.error) {
       summary.failed += 1
-      payload.logger.warn(`poll: ${feed.canonicalUrl} failed (${result.error}); backoff ${interval}m`)
+      // A Reddit feed's next poll comes from its daily slot, not from `interval`.
+      payload.logger.warn(
+        `poll: ${feed.canonicalUrl} failed (${result.error}); backoff ${reddit ? REDDIT_INTERVAL_MINUTES : interval}m`,
+      )
     } else if (result.notModified) {
       summary.notModified += 1
     } else {

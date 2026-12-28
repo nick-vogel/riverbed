@@ -78,6 +78,7 @@ const fullLayout = [
 let homeRes = await api('GET', `/marketing-pages?where[slug][equals]=home&limit=1&depth=0`, { token: adminToken })
 const originalHome = homeRes.json?.docs?.[0] ?? null
 let homeId = originalHome?.id
+const homeStatusBefore = (await fetch(`${BASE}/`)).status
 
 const restoreHome = async () => {
   if (originalHome) {
@@ -173,10 +174,15 @@ assert(!afterRepublish.includes(`supporting fixture body ${stamp}`), 'old conten
 // mechanism; a data-field `_status: 'draft'` write unpublishes instead of
 // creating an unpublished revision) — public route stays on the last
 // published content.
-await api('PATCH', `/marketing-pages/${supporting.json.doc.id}?draft=true`, {
+const draftEdit = await api('PATCH', `/marketing-pages/${supporting.json.doc.id}?draft=true`, {
   token: adminToken,
   body: { layout: [{ blockType: 'richText', body: richTextBody(`SHOULD NOT BE PUBLIC ${stamp}`) }] },
 })
+const storedDraft = await api('GET', `/marketing-pages/${supporting.json.doc.id}?draft=true`, { token: adminToken })
+assert(
+  draftEdit.status === 200 && JSON.stringify(storedDraft.json ?? {}).includes(`SHOULD NOT BE PUBLIC ${stamp}`),
+  `the draft edit was saved, so there is a draft to leak (${draftEdit.status})`,
+)
 const afterDraftEdit = await fetch(`${BASE}/${supportingSlug}`).then((r) => r.text())
 assert(!afterDraftEdit.includes(`SHOULD NOT BE PUBLIC ${stamp}`), 'unpublished draft edit does not leak to the public route')
 assert(afterDraftEdit.includes(`REPUBLISHED ${stamp}`), 'public route still serves the last published content, unchanged')
@@ -186,8 +192,12 @@ assert(afterDraftEdit.includes(`REPUBLISHED ${stamp}`), 'public route still serv
 
 // Verify the restore actually took: `/` no longer serves the gate fixture, so
 // the live homepage is back to its real (seeded) content.
-const restoredHtml = await fetch(`${BASE}/`).then((r) => r.text())
-assert(!restoredHtml.includes(`homepage fixture body ${stamp}`), 'home restored: `/` no longer serves the gate fixture body after the run')
+const restored = await fetch(`${BASE}/`)
+const restoredHtml = await restored.text()
+assert(
+  restored.status === homeStatusBefore && !restoredHtml.includes(`homepage fixture body ${stamp}`),
+  `home restored: \`/\` answers as it did before the run and no longer serves the gate fixture body (${homeStatusBefore} -> ${restored.status})`,
+)
 
 if (failures > 0) {
   console.error(`gate-pages-render: ${failures} failure(s)`)

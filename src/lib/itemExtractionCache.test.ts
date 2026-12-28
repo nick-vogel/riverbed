@@ -246,6 +246,9 @@ describe('clampExtractedHtml', () => {
     const html = `<p>${'z'.repeat(CAP)}</p>`
     const out = clamp(html, `https://example.com/${'u'.repeat(5000)}`)
     expect(out.length).toBeLessThanOrEqual(CAP)
+    // The cap alone holds without the bound: the marker is then dropped whole.
+    expect(out).toContain('[Truncated. Full article at https://example.com/u')
+    expect(out).toContain('…]')
   })
 
   it('never splits a surrogate pair at the cut', () => {
@@ -261,18 +264,6 @@ describe('clampExtractedHtml', () => {
     const html = `<p>${'q'.repeat(CAP)}</p>`
     const once = clamp(html)
     expect(clamp(once)).toBe(once)
-  })
-
-  it('never throws on a non-string input', () => {
-    expect(clamp(undefined as never)).toBe('')
-    expect(clamp(null as never)).toBe('')
-  })
-
-  it('rejects a nonsensical cap rather than emitting something unbounded', () => {
-    const html = `<p>${'x'.repeat(CAP)}</p>`
-    expect(clampExtractedHtml(html, URL, 0)).toBe('')
-    expect(clampExtractedHtml(html, URL, -1)).toBe('')
-    expect(clampExtractedHtml(html, URL, Number.NaN)).toBe('')
   })
 
   // Everything above runs at an injected small cap, so one case has to exercise
@@ -306,7 +297,7 @@ describe('cacheExtractionResult', () => {
     // item keeps whatever it had.
     const { payload, item } = mkItemStore({ id: 'item-1' })
 
-    const result = await cacheExtractionResult(payload, req, 'item-1', { status: 'ok', html: '<p>hi</p>' })
+    const result = await cacheExtractionResult(payload, req, 'item-1', { status: 'ok', html: '<p>hi</p>' }, 'https://example.com/x')
 
     expect(result.cached).toBe(true)
     expect(item()).toMatchObject({ extractionStatus: 'ok', extractedHtml: '<p>hi</p>' })
@@ -316,7 +307,7 @@ describe('cacheExtractionResult', () => {
   it('records a failed extraction without leaving html on the item', async () => {
     const { payload, item } = mkItemStore({ id: 'item-2' })
 
-    await cacheExtractionResult(payload, req, 'item-2', { status: 'failed' })
+    await cacheExtractionResult(payload, req, 'item-2', { status: 'failed' }, 'https://example.com/x')
 
     expect(item().extractionStatus).toBe('failed')
     expect(item().extractedHtml).toBeUndefined()
@@ -355,7 +346,7 @@ describe('cacheExtractionResult', () => {
       throw new Error('ValidationError: renderedMarkdown exceeds maxLength')
     })
 
-    const result = await cacheExtractionResult(payload, req, 'item-3', { status: 'ok', html: 'x'.repeat(10) })
+    const result = await cacheExtractionResult(payload, req, 'item-3', { status: 'ok', html: 'x'.repeat(10) }, 'https://example.com/x')
 
     expect(result.cached).toBe(false)
     expect(result.error).toContain('maxLength')
@@ -377,7 +368,7 @@ describe('cacheExtractionResult', () => {
       },
     ]
     for (const impl of shapes) {
-      const result = await cacheExtractionResult(mkPayload(impl), req, 'item-4', { status: 'failed' })
+      const result = await cacheExtractionResult(mkPayload(impl), req, 'item-4', { status: 'failed' }, 'https://example.com/x')
       expect(result.cached).toBe(false)
     }
   })

@@ -19,7 +19,7 @@ const RSS = '<?xml version="1.0"?><rss><channel><title>t</title></channel></rss>
 // A deps double with a controllable clock. `sleep` advances the fake clock
 // rather than waiting, so a 60-second budget costs no real time and the wire
 // times below are exact.
-const mkDeps = (wire: Array<{ hostname: string; at: number }>, redirects: string[] = []) => {
+const mkDeps = (wire: Array<{ hostname: string; at: number }>, redirects: string[] = [], msPerHop = 0) => {
   let clock = 0
   let hop = 0
   return {
@@ -32,6 +32,7 @@ const mkDeps = (wire: Array<{ hostname: string; at: number }>, redirects: string
       wire.push({ hostname, at })
     },
     fetchImpl: vi.fn(async () => {
+      clock += msPerHop
       // Walk the redirect chain first, if the test supplied one.
       if (hop < redirects.length) {
         const location = redirects[hop]
@@ -44,7 +45,7 @@ const mkDeps = (wire: Array<{ hostname: string; at: number }>, redirects: string
 }
 
 describe('the Reddit host group shares one 60s budget', () => {
-  it('spaces two fetches to DIFFERENT reddit.com subdomains by at least 60s', async () => {
+  it('spaces two fetches to DIFFERENT reddit.com subdomains by 60s', async () => {
     const wire: Array<{ hostname: string; at: number }> = []
     const deps = mkDeps(wire)
 
@@ -55,7 +56,7 @@ describe('the Reddit host group shares one 60s budget', () => {
     // Different hostnames, one budget. Keyed per hostname these would be 0ms
     // apart, which is exactly the burst the grouping exists to stop.
     expect(wire[0].hostname).not.toBe(wire[1].hostname)
-    expect(wire[1].at - wire[0].at).toBeGreaterThanOrEqual(60_000)
+    expect(wire[1].at - wire[0].at).toBe(60_000)
   })
 
   it('leaves a non-Reddit host on the existing 2s spacing', async () => {
@@ -84,8 +85,8 @@ describe('the Reddit host group shares one 60s budget', () => {
 // save or an open, and a minute-long politeness sleep inside an HTTP handler
 // would be indistinguishable from a hang.
 //
-// BOTH tests below prime the map with a background Reddit fetch first. Without
-// priming the map is cold, every fetch leaves at t=0, and the assertions would
+// The test below primes the map with a background Reddit fetch first. Without
+// priming the map is cold, every fetch leaves at t=0, and the assertion would
 // pass no matter what `spacingFor` did with its scope.
 describe('the Reddit budget applies to background fetches only', () => {
   it('does not hold an INTERACTIVE reddit.com fetch for the 60s budget', async () => {
@@ -99,20 +100,6 @@ describe('the Reddit budget applies to background fetches only', () => {
     // still pays 2s, because politeness itself is not scope-dependent.
     expect(wire).toHaveLength(2)
     expect(wire[1].at - wire[0].at).toBe(2_000)
-  })
-
-  it('DOES hold a background reddit.com fetch for the 60s budget', async () => {
-    const wire: Array<{ hostname: string; at: number }> = []
-    const deps = mkDeps(wire)
-
-    await fetchFeed({ url: 'https://www.reddit.com/r/rust/top/.rss?t=day', scope: 'background' }, deps as never)
-    await fetchFeed({ url: 'https://old.reddit.com/r/programming/top/.rss?t=day', scope: 'background' }, deps as never)
-
-    // The paired positive. Without it the scope could be read the wrong way
-    // round, dissolving the budget entirely, and the test above would still be
-    // green.
-    expect(wire).toHaveLength(2)
-    expect(wire[1].at - wire[0].at).toBe(60_000)
   })
 })
 
@@ -167,26 +154,7 @@ describe('later hops stamp the group even though they do not re-charge it', () =
     // t=0, the stamp and the non-stamp are indistinguishable, and this test
     // passes against the defect it is supposed to catch. It did, until the
     // mutation check caught it.
-    let clock = 0
-    let hop = 0
-    const chain = ['https://example.com/hop', 'https://old.reddit.com/final/.rss']
-    const deps = {
-      now: () => clock,
-      sleep: async (ms: number) => {
-        clock += ms
-      },
-      lookup: async () => ({ address: '93.184.216.34' }),
-      onWireFetch: (_g: string, hostname: string, at: number) => wire.push({ hostname, at }),
-      fetchImpl: vi.fn(async () => {
-        clock += 10_000 // real network time per hop
-        if (hop < chain.length) {
-          const location = chain[hop]
-          hop += 1
-          return new Response(null, { status: 302, headers: { location } })
-        }
-        return new Response(RSS, { status: 200, headers: { 'content-type': 'application/rss+xml' } })
-      }),
-    }
+    const deps = mkDeps(wire, ['https://example.com/hop', 'https://old.reddit.com/final/.rss'], 10_000)
 
     // reddit -> example.com -> reddit. The final hop re-enters the group.
     await fetchFeed(

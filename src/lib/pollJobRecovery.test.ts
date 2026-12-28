@@ -61,14 +61,6 @@ const matchesCondition = (doc: Doc, field: string, op: string, value: unknown): 
       return actual !== value
     case 'exists':
       return (actual !== undefined && actual !== null) === value
-    case 'less_than':
-      return String(actual) < String(value)
-    case 'less_than_equal':
-      return String(actual) <= String(value)
-    case 'in':
-      return (value as unknown[]).map(String).includes(String(actual))
-    case 'not_in':
-      return !(value as unknown[]).map(String).includes(String(actual))
     default:
       throw new Error(`fake payload: unsupported operator "${op}" — teach the fake before using it`)
   }
@@ -84,20 +76,13 @@ const matchesWhere = (doc: Doc, where: Record<string, unknown> | undefined): boo
   })
 }
 
-/**
- * Starts at the real current time on purpose. `ensurePollJobQueued` reads the wall
- * clock (that is how it runs in production), so a fixture pinned to a fixed date
- * would make every job look hours old and these cases would pass or fail for
- * reasons having nothing to do with the logic.
- */
-const makeClock = (startMs: number = Date.now()) => {
-  let t = startMs
-  return { now: () => t, advance: (ms: number) => (t += ms), iso: () => new Date(t).toISOString() }
-}
+// The real current time on purpose. `ensurePollJobQueued` reads the wall clock
+// (that is how it runs in production), so a fixture pinned to a fixed date would
+// make every job look hours old and these cases would pass or fail for reasons
+// having nothing to do with the logic.
+const nowIso = () => new Date().toISOString()
 
-type Clock = ReturnType<typeof makeClock>
-
-const makeFakePayload = (clock: Clock, seed: Record<string, Doc[]> = {}) => {
+const makeFakePayload = (seed: Record<string, Doc[]> = {}) => {
   const store: Record<string, Doc[]> = { 'payload-jobs': [], subscriptions: [], feeds: [], items: [], ...seed }
   const queued: Doc[] = []
 
@@ -117,7 +102,7 @@ const makeFakePayload = (clock: Clock, seed: Record<string, Doc[]> = {}) => {
     update: async ({ collection, id, data }: { collection: string; id: string; data: Record<string, unknown> }) => {
       const doc = (store[collection] ?? []).find((d) => d.id === id)
       if (!doc) throw new Error(`fake payload: no ${collection} doc ${id}`)
-      Object.assign(doc, data, { updatedAt: clock.iso() })
+      Object.assign(doc, data, { updatedAt: nowIso() })
       return doc
     },
     create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
@@ -127,7 +112,7 @@ const makeFakePayload = (clock: Clock, seed: Record<string, Doc[]> = {}) => {
     },
     jobs: {
       queue: async ({ task }: { task: string }) => {
-        const doc: Doc = { id: `job-${store['payload-jobs'].length + 1}`, taskSlug: task, updatedAt: clock.iso() }
+        const doc: Doc = { id: `job-${store['payload-jobs'].length + 1}`, taskSlug: task, updatedAt: nowIso() }
         store['payload-jobs'].push(doc)
         queued.push(doc)
         return doc
@@ -205,9 +190,8 @@ describe('the pending count stays scoped to pollFeeds', () => {
     // `ensurePollJobQueued` counts PENDING pollFeeds jobs to decide whether to
     // queue one. Widening that count to other task slugs would mean a pending
     // OPML import suppresses polling for the whole import.
-    const clock = makeClock()
-    const { payload, queued } = makeFakePayload(clock, {
-      'payload-jobs': [{ id: 'job-1', taskSlug: 'importOpml', updatedAt: clock.iso() }],
+    const { payload, queued } = makeFakePayload({
+      'payload-jobs': [{ id: 'job-1', taskSlug: 'importOpml', updatedAt: nowIso() }],
     })
 
     await ensurePollJobQueued(payload)
@@ -221,9 +205,8 @@ describe('the pending count stays scoped to pollFeeds', () => {
     // and must NOT be duplicated. Payload's lease is what makes the existing
     // doc selectable again; enqueuing a replacement would give two jobs for one
     // cycle.
-    const clock = makeClock()
-    const { payload, queued } = makeFakePayload(clock, {
-      'payload-jobs': [{ id: 'job-1', taskSlug: 'pollFeeds', updatedAt: clock.iso() }],
+    const { payload, queued } = makeFakePayload({
+      'payload-jobs': [{ id: 'job-1', taskSlug: 'pollFeeds', updatedAt: nowIso() }],
     })
 
     await ensurePollJobQueued(payload)
@@ -237,8 +220,7 @@ describe('recoverBeforeRun — the /run wrapper cannot be broken by its own reco
   // can throw, a transient database error 500s the cron and skips the poll
   // entirely. The config's fall-through is unconditional only because this holds.
   it('swallows a failure from the pending count and logs it', async () => {
-    const clock = makeClock()
-    const { payload } = makeFakePayload(clock)
+    const { payload } = makeFakePayload()
     ;(payload as unknown as { count: () => Promise<never> }).count = () =>
       Promise.reject(new Error('connection reset'))
 
@@ -247,8 +229,7 @@ describe('recoverBeforeRun — the /run wrapper cannot be broken by its own reco
   })
 
   it('swallows a failure from the enqueue too', async () => {
-    const clock = makeClock()
-    const { payload } = makeFakePayload(clock)
+    const { payload } = makeFakePayload()
     ;(payload as unknown as { jobs: { queue: () => Promise<never> } }).jobs = {
       queue: () => Promise.reject(new Error('queue unavailable')),
     }
@@ -258,8 +239,7 @@ describe('recoverBeforeRun — the /run wrapper cannot be broken by its own reco
   })
 
   it('still queues normally when nothing is wrong', async () => {
-    const clock = makeClock()
-    const { payload, queued } = makeFakePayload(clock)
+    const { payload, queued } = makeFakePayload()
     await recoverBeforeRun(payload)
     expect(queued).toHaveLength(1)
     expect(payload.logger.error).not.toHaveBeenCalled()
@@ -273,7 +253,7 @@ describe('an OPML import is replayed only when it really died midway', () => {
   // actually encounter — and widening the done-guard to also skip `running`
   // passed the whole suite while silently abandoning every replayed import
   // half-done.
-  const mkImport = (clock: Clock, entryCount: number, status: 'queued' | 'running' | 'done' = 'queued') => {
+  const mkImport = (entryCount: number, status: 'queued' | 'running' | 'done' = 'queued') => {
     const outlines = Array.from(
       { length: entryCount },
       (_, i) => `<outline type="rss" text="Feed ${i}" xmlUrl="https://example.com/${i}/rss" />`,
@@ -284,14 +264,14 @@ describe('an OPML import is replayed only when it really died midway', () => {
       postLimit: 25,
       status,
       opml: `<opml version="1.0"><body>\n${outlines}\n</body></opml>`,
-      updatedAt: clock.iso(),
+      updatedAt: nowIso(),
     }
   }
 
-  const mkFixture = (clock: Clock, entryCount: number, status: 'queued' | 'running' | 'done' = 'queued') =>
-    makeFakePayload(clock, {
-      'payload-jobs': [{ id: 'job-1', taskSlug: 'importOpml', updatedAt: clock.iso() }],
-      'opml-imports': [mkImport(clock, entryCount, status)],
+  const mkFixture = (entryCount: number, status: 'queued' | 'running' | 'done' = 'queued') =>
+    makeFakePayload({
+      'payload-jobs': [{ id: 'job-1', taskSlug: 'importOpml', updatedAt: nowIso() }],
+      'opml-imports': [mkImport(entryCount, status)],
       users: [{ id: 'user-1', email: 'importer@riverbed.test' }],
     })
 
@@ -301,8 +281,7 @@ describe('an OPML import is replayed only when it really died midway', () => {
     // the lease expires and the runner re-selects it. Replaying would flip the
     // doc back to `running` for the length of a full re-fetch and overwrite a
     // real report with an all-`reused` one.
-    const clock = makeClock()
-    const { payload, store } = mkFixture(clock, 5, 'done')
+    const { payload, store } = mkFixture(5, 'done')
     store['opml-imports'][0].created = 5
     vi.mocked(addFeedForUser).mockResolvedValue({ ok: false, error: 'must not be called' })
 
@@ -321,8 +300,7 @@ describe('an OPML import is replayed only when it really died midway', () => {
     // 'running'` — a very plausible "don't re-enter a running job" edit — passes
     // every other case, while every replayed import is silently abandoned
     // half-done with the reader UI spinning until its three-minute timeout.
-    const clock = makeClock()
-    const { payload, store } = mkFixture(clock, 3, 'running')
+    const { payload, store } = mkFixture(3, 'running')
     vi.mocked(addFeedForUser).mockResolvedValue({
       ok: true,
       feedId: 'f1',
@@ -338,9 +316,8 @@ describe('an OPML import is replayed only when it really died midway', () => {
   })
 
   it('runs a queued import end to end', async () => {
-    const clock = makeClock()
-    const { payload, store } = makeFakePayload(clock, {
-      'opml-imports': [mkImport(clock, 3)],
+    const { payload, store } = makeFakePayload({
+      'opml-imports': [mkImport(3)],
       users: [{ id: 'user-1', email: 'importer@riverbed.test' }],
     })
     vi.mocked(addFeedForUser).mockResolvedValue({ ok: false, error: 'stand-in' })

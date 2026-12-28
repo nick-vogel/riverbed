@@ -113,18 +113,11 @@ describe('createApiToken', () => {
     })
   })
 
-  it('treats a 200 ok:true with NO token as a failure', async () => {
-    // Otherwise the reveal step renders `undefined` as the secret and the user
-    // copies the string "undefined" into their plugin config.
-    const fetchImpl = vi.fn(async () => jsonResponse(200, { ok: true, id: 'tok_1' }))
-    const result = await createApiToken(fetchImpl as unknown as typeof fetch, 'Mac')
-    expect(result.ok).toBe(false)
-  })
-
-  it('never resolves to ok:true without a non-empty error-free token', async () => {
+  it('never resolves to ok:true without a token string', async () => {
     // Guards the whole contract in one place: anything that is not a usable
-    // token has to come back as ok:false.
-    for (const body of [{ ok: true, token: 42 }, { ok: true, token: null }, {}, null]) {
+    // token has to come back as ok:false. With no token at all, the reveal step
+    // would render `undefined` as the secret and the user would copy it.
+    for (const body of [{ ok: true, id: 'tok_1' }, { ok: true, token: 42 }, { ok: true, token: null }, {}, null]) {
       const fetchImpl = vi.fn(async () => jsonResponse(200, body))
       const result = await createApiToken(fetchImpl as unknown as typeof fetch, 'Mac')
       expect(result.ok).toBe(false)

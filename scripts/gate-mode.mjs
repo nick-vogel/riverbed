@@ -140,8 +140,6 @@ assert((await modePressed('triage')) === 'true', 'Triage persists across a reloa
 const userDoc = await ctx.request.get(`${BASE}/api/users/${userId}`).then((r) => r.json())
 assert(userDoc?.defaultMode === 'triage', `defaultMode persisted to the Users doc (${userDoc?.defaultMode})`)
 
-// The feed's own mode is triage as well, and that is irrelevant here: the GLOBAL
-// mode is the one this leg changes and the one the rule is about.
 await page.click(`[data-testid="feed-row"][data-feed-id="${feedId}"]`, { position: { x: 8, y: 8 } })
 await sleep(400)
 await setScroll(0)

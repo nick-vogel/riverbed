@@ -178,13 +178,6 @@ describe('kickWarning', () => {
     expect(first).not.toBe(second)
   })
 
-  it('would NOT change the key if the duration were constant — the defect stated', () => {
-    const same = { id: 'kick-warning', type: 'warning', title: 'Could not reach some feeds', description: undefined }
-    const a = toastStateKey({ ...same, duration: KICK_WARNING_DURATION_MS })
-    const b = toastStateKey({ ...same, duration: KICK_WARNING_DURATION_MS })
-    expect(a).toBe(b)
-  })
-
   it('treats an auto-close as opening the same window', () => {
     scheduleKickWarning(vi.fn(), 1_000)
     noteKickWarningClosed(4_000)

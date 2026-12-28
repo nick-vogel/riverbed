@@ -50,8 +50,8 @@ const page = await ctx.newPage()
 await otpLogin(page, email)
 // A user-owned folder with the feed inside it (so the folder shows with a count).
 const folderId = (await ctx.request.post(`${BASE}/api/folders`, { data: { name: 'Tech' } }).then((r) => r.json()))?.doc?.id
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, folder: folderId, mode: 'triage' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feed2, mode: 'triage' } }) // ungrouped
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, folder: folderId } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feed2 } }) // ungrouped
 const dismiss = async () => { const n = page.locator('[data-testid="passkey-prompt"] button:text-is("Not now")'); if (await n.count()) { await n.click(); await sleep(250) } }
 
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' }); await dismiss(); await sleep(400)
@@ -59,12 +59,9 @@ assert((await page.locator(`[data-testid="folder-row"][data-folder-id="${folderI
 
 // ---------- the Unsorted pseudo-folder has NO kebab ----------
 const ungrouped = page.locator('[data-testid="folder-group"]', { has: page.locator('[data-folder-id=""]') })
-if (await ungrouped.count()) {
-  await ungrouped.first().hover()
-  assert((await ungrouped.first().locator('[data-testid="folder-row-menu-trigger"]').count()) === 0, 'the Unsorted pseudo-folder has NO rename/delete kebab')
-} else {
-  console.log('ok: (no Unsorted row present to check — skipped)')
-}
+assert((await ungrouped.count()) === 1, 'the Unsorted pseudo-folder renders in the sidebar')
+await ungrouped.hover()
+assert((await ungrouped.locator('[data-testid="folder-row-menu-trigger"]').count()) === 0, 'the Unsorted pseudo-folder has NO rename/delete kebab')
 
 // A second (empty) folder "Zebra" so folder ordering is observable. It lives in
 // the sidebar via the empty-folder merge path — exactly the path that was NOT

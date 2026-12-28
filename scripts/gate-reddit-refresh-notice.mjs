@@ -162,7 +162,7 @@ await page.waitForURL(`${BASE}/reader`, { timeout: 15000 })
 // The non-Reddit feed is subscribed later, which is what turns the same ALL
 // scope into a mixed one without changing anything else.
 for (const id of [redditAId, redditBId]) {
-  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id, mode: 'triage' } })
+  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id } })
 }
 
 const openReader = async () => {
@@ -215,7 +215,7 @@ assert(
 //
 // The inverse, and the assertion that proves the check is `every` rather than
 // `some`. Subscribing one non-Reddit feed is the only thing that changes.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId } })
 await openReader()
 await page.locator('[data-testid="refresh-scope"]').click()
 await sleep(3500)
@@ -376,7 +376,7 @@ assert(
 
 // Put it back: Surface 2's inverse case below refreshes this very feed, and
 // leaving it unsubscribed would make that case fail for an unrelated reason.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId } })
 
 // SURFACE 3 — THE SIDEBAR ROW MENU'S "Refresh now".
 //
@@ -396,8 +396,8 @@ await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId, mod
 // short pass rather than a broken gate. `gate-feed-health` documents this exact
 // trap, and the first version of this helper walked straight into it with a
 // wrong selector.
-const rowMenuRefresh = async (feedId, title) => {
-  await openReader()
+const rowMenuRefresh = async (feedId, title, { reload = true } = {}) => {
+  if (reload) await openReader()
   const toggles = page.locator('[data-testid="folder-toggle"]')
   for (let i = 0; i < (await toggles.count()); i++) {
     const t = toggles.nth(i)
@@ -441,6 +441,7 @@ const rowMenuRefresh = async (feedId, title) => {
 }
 
 assert(await rowMenuRefresh(redditAId, 'Refresh reddit-a'), 'precondition: the Reddit feed row menu opened and Refresh now was clicked')
+const rowRaisedAt = Date.now()
 await sleep(1500)
 assert(
   (await noticeRegion.count()) === 1,
@@ -451,11 +452,22 @@ assert(
   'row menu/Reddit: and it is a real toast on screen',
 )
 
-assert(await rowMenuRefresh(plainId, 'Refresh plain'), 'precondition: the non-Reddit feed row menu opened and Refresh now was clicked')
-await sleep(1500)
+// ⚠ NO RELOAD, and inside the notice's own window. The Reddit notice above is still
+// standing here, which is the only state in which this path's clear has anything
+// to do.
+assert(
+  await rowMenuRefresh(plainId, 'Refresh plain', { reload: false }),
+  'precondition: the non-Reddit feed row menu opened and Refresh now was clicked',
+)
+await sleep(400)
+const sinceRowRaise = Date.now() - rowRaisedAt
+assert(
+  sinceRowRaise < NOTICE_DURATION_MS - 1000,
+  `row menu/non-Reddit: sampled INSIDE the notice's own ${NOTICE_DURATION_MS}ms window (${sinceRowRaise}ms since it was raised)`,
+)
 assert(
   (await noticeRegion.count()) === 0,
-  'row menu/non-Reddit: no notice — that feed really is being fetched, so claiming otherwise would be false',
+  'row menu/non-Reddit: the standing notice is cleared, because that feed really is being fetched',
 )
 
 // SURFACE 2 — THE PER-FEED REFRESH IN MANAGE FEEDS.

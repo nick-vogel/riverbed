@@ -110,6 +110,15 @@ function evaluateMediaQuery(query: string, viewportWidthPx: number): boolean {
  * until a test needs otherwise.
  */
 export function renderDom(ui: ReactElement, viewportWidthPx: number): RenderResult {
+  stubMatchMedia(viewportWidthPx)
+  return render(ui)
+}
+
+/**
+ * The `matchMedia` half of `renderDom`, for a test that cannot use `render`:
+ * hydration starts from server HTML and needs `hydrateRoot`.
+ */
+export function stubMatchMedia(viewportWidthPx: number): void {
   window.matchMedia = (query: string): MediaQueryList => ({
     matches: evaluateMediaQuery(query, viewportWidthPx),
     media: query,
@@ -125,6 +134,4 @@ export function renderDom(ui: ReactElement, viewportWidthPx: number): RenderResu
     removeListener: () => {},
     dispatchEvent: () => false,
   })
-
-  return render(ui)
 }

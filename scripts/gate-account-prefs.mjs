@@ -14,11 +14,6 @@
 // `gate-account-prefs: 2 failure(s) [AC20 x2]`, so the failing criterion is
 // attributable without reading the log.
 //
-// Explicitly requesting a case that is not built yet FAILS with a clear
-// message rather than passing vacuously; the default all-cases run prints a
-// loud `skip:` line for those instead, so `--case=redirect` and the bare run
-// both work fully while Steps 2 and 3 land.
-//
 // The redirect case is built FIRST, before any phase-3 feature, against guards
 // that already exist (`reader.tsx` bounces a null /api/users/me user;
 // `AccountPanel.tsx` does the same on /account), so a green run proves the
@@ -47,7 +42,6 @@ runFromRepoRoot()
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
 
-// A case not yet built has `run: null`. Steps 2 and 3 fill these in.
 const CASES = {
   redirect: { criterion: 'AC20', run: runRedirect },
   prefs: { criterion: 'AC17', run: runPrefs },
@@ -67,8 +61,7 @@ for (const arg of process.argv.slice(2)) {
   }
   requested.push(m[1])
 }
-const explicit = requested.length > 0
-const toRun = explicit ? requested : Object.keys(CASES)
+const toRun = requested.length > 0 ? requested : Object.keys(CASES)
 
 const failures = [] // one criterion string per failed assertion
 const assertFor = (criterion) => (cond, m) => {
@@ -482,33 +475,19 @@ async function runEmail() {
   }
 }
 
-let notImplementedRequested = false
 for (const name of toRun) {
   const c = CASES[name]
-  if (!c.run) {
-    if (explicit) {
-      console.error(
-        `gate-account-prefs: --case=${name} (${c.criterion}) is not yet implemented; it is built in a later phase-3 step. Refusing to pass vacuously.`,
-      )
-      notImplementedRequested = true
-    } else {
-      console.log(`skip: [${c.criterion}] case "${name}" not yet implemented (built in a later phase-3 step); not counted as a pass`)
-    }
-    continue
-  }
   console.log(`case: ${name} [${c.criterion}]`)
   await c.run()
 }
 
 await cleanupRun()
 
-if (failures.length > 0 || notImplementedRequested) {
-  if (failures.length > 0) {
-    const counts = new Map()
-    for (const criterion of failures) counts.set(criterion, (counts.get(criterion) ?? 0) + 1)
-    const grouped = [...counts.entries()].map(([criterion, n]) => `${criterion} x${n}`).join(', ')
-    console.error(`gate-account-prefs: ${failures.length} failure(s) [${grouped}]`)
-  }
+if (failures.length > 0) {
+  const counts = new Map()
+  for (const criterion of failures) counts.set(criterion, (counts.get(criterion) ?? 0) + 1)
+  const grouped = [...counts.entries()].map(([criterion, n]) => `${criterion} x${n}`).join(', ')
+  console.error(`gate-account-prefs: ${failures.length} failure(s) [${grouped}]`)
   process.exit(1)
 }
 console.log('gate-account-prefs: all assertions passed')

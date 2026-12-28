@@ -48,9 +48,8 @@
 // There is no Payload migration runner in this repo (no src/migrations/, no
 // migrationDir in payload.config.ts; the package.json "migrate" script is
 // Payload's CLI wired to nothing), so this follows the repo's operator-script
-// convention (migrate-folders.mjs, migrate-read-model.mjs,
-// migrate-capture-templates.mjs): raw MongoDB driver, runnable against
-// production over Tailscale, no app boot required.
+// convention: raw MongoDB driver, runnable against production over Tailscale, no
+// app boot required.
 //
 // Idempotent by its filter: only `{ layout: 'article' }` is a candidate, and
 // after a run there are none, so a second run matches 0 and modifies 0.

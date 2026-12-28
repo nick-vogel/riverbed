@@ -47,7 +47,7 @@ export const CaptureTemplates: CollectionConfig = {
       // exists if the field has no default.
       admin: {
         description:
-          'Set by scripts/migrate-capture-templates.mjs on a customized template that predates the {{content}} token. Cleared when the user dismisses the nudge in Settings.',
+          'Marks a customized template that predates the {{content}} token. Cleared when the user dismisses the nudge in Settings.',
       },
     },
   ],

@@ -1,5 +1,8 @@
-import type { Payload } from 'payload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { mkScopePayload } from '../test/scopeRefreshPayload'
+import { fetchAndPersistFeed } from './pollFeeds'
+import { isNotFound, runScopeRefresh } from './scopeRefresh'
 
 // Which feeds a kick actually covers.
 //
@@ -10,13 +13,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 // second check is the one under test here, and it is the reason a forged or
 // stale input cannot widen a kick's reach.
 //
-// WHAT THIS CANNOT OBSERVE. The payload double below is a MODEL of the
+// WHAT THIS CANNOT OBSERVE. The payload double is a MODEL of the
 // subscription lookup, not the lookup: this repository has no test database, the
 // double answers `find` from a fixed list WITHOUT evaluating the `where`, and
 // access control never runs. So the scope asserted here is the one the job
 // derived from those rows, not the one a real query would have returned.
-// `node scripts/gate-kick-refresh.mjs` is the covering step: it kicks a real
-// scope through the real server and reads which feeds were fetched.
+// `src/test/scopeRefreshPayload.ts` names what the gate covers and the manual step.
 
 const fetched: string[] = []
 
@@ -39,13 +41,6 @@ const SUBS = [
   { feed: 'feed-c', folder: null },
 ]
 
-const mkPayload = (subs = SUBS) =>
-  ({
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async () => ({ docs: subs }),
-    findByID: async ({ id }: { id: string }) => ({ id, canonicalUrl: `${id}.invalid/f`, url: `https://${id}.invalid/f` }),
-  }) as unknown as Payload
-
 afterEach(() => {
   fetched.length = 0
   vi.clearAllMocks()
@@ -53,21 +48,14 @@ afterEach(() => {
 
 describe('runScopeRefresh scope resolution', () => {
   it('covers every subscribed feed when the kick names no scope', async () => {
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    const result = await runScopeRefresh(mkPayload(), { userId: 'u1' })
+    const result = await runScopeRefresh(mkScopePayload(SUBS), { userId: 'u1' })
+    // `feed-c` has two subscription rows, and is fetched once.
     expect(fetched.sort()).toEqual(['feed-a', 'feed-b', 'feed-c'])
     expect(result.feeds).toBe(3)
   })
 
-  it('deduplicates a feed the user holds more than one subscription row for', async () => {
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    await runScopeRefresh(mkPayload(), { userId: 'u1' })
-    expect(fetched.filter((f) => f === 'feed-c')).toHaveLength(1)
-  })
-
   it('narrows to a single feed when the kick names one', async () => {
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    await runScopeRefresh(mkPayload(), { userId: 'u1', feed: 'feed-b' })
+    await runScopeRefresh(mkScopePayload(SUBS), { userId: 'u1', feed: 'feed-b' })
     expect(fetched).toEqual(['feed-b'])
   })
 
@@ -75,8 +63,7 @@ describe('runScopeRefresh scope resolution', () => {
     // The backstop. Even if the input names someone else's feed — a forged job,
     // or a subscription dropped between enqueue and run — the scope resolves
     // empty and no fetch happens.
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    const result = await runScopeRefresh(mkPayload(), { userId: 'u1', feed: 'somebody-elses-feed' })
+    const result = await runScopeRefresh(mkScopePayload(SUBS), { userId: 'u1', feed: 'somebody-elses-feed' })
     expect(fetched).toEqual([])
     expect(result.feeds).toBe(0)
     // An empty scope is `ok`, not `all-throttled`: nothing was attempted, but
@@ -85,8 +72,7 @@ describe('runScopeRefresh scope resolution', () => {
   })
 
   it('narrows to a folder when the kick names one', async () => {
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    await runScopeRefresh(mkPayload(), { userId: 'u1', folder: 'folder-1' })
+    await runScopeRefresh(mkScopePayload(SUBS), { userId: 'u1', folder: 'folder-1' })
     expect(fetched.sort()).toEqual(['feed-a', 'feed-b'])
   })
 
@@ -94,14 +80,12 @@ describe('runScopeRefresh scope resolution', () => {
     // The sentinel is a real trap: compared as an ordinary id it matches no
     // folder, so the kick would silently cover nothing and report `ok` — a
     // refresh that looks successful and fetched zero feeds.
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    await runScopeRefresh(mkPayload(), { userId: 'u1', folder: '__ungrouped__' })
+    await runScopeRefresh(mkScopePayload(SUBS), { userId: 'u1', folder: '__ungrouped__' })
     expect(fetched).toEqual(['feed-c'])
   })
 
   it('prefers the named feed over a named folder when both are given', async () => {
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    await runScopeRefresh(mkPayload(), { userId: 'u1', feed: 'feed-c', folder: 'folder-1' })
+    await runScopeRefresh(mkScopePayload(SUBS), { userId: 'u1', feed: 'feed-c', folder: 'folder-1' })
     expect(fetched).toEqual(['feed-c'])
   })
 })
@@ -124,17 +108,12 @@ describe('a subscription whose feed no longer exists', () => {
   const notFound = () => Object.assign(new Error('Not Found'), { status: 404, name: 'NotFound' })
 
   const mkPayloadWithDeadFeed = (deadIds: string[]) =>
-    ({
-      logger: { info: () => {}, warn: () => {}, error: () => {} },
-      find: async () => ({ docs: SUBS }),
-      findByID: async ({ id }: { id: string }) => {
-        if (deadIds.includes(id)) throw notFound()
-        return { id, canonicalUrl: `${id}.invalid/f`, url: `https://${id}.invalid/f` }
-      },
-    }) as unknown as Payload
+    mkScopePayload(SUBS, (id) => {
+      if (deadIds.includes(id)) throw notFound()
+      return { id, canonicalUrl: `${id}.invalid/f`, url: `https://${id}.invalid/f` }
+    })
 
   it('is skipped rather than reported as a feed we could not reach', async () => {
-    const { runScopeRefresh } = await import('./scopeRefresh')
     const result = await runScopeRefresh(mkPayloadWithDeadFeed(['feed-b']), { userId: 'u1' })
     // The live feeds were still fetched, so this is a skip and not an abort.
     expect(fetched.sort()).toEqual(['feed-a', 'feed-c'])
@@ -144,24 +123,20 @@ describe('a subscription whose feed no longer exists', () => {
   it('still reports failure when the feed EXISTS and the fetch genuinely fails', async () => {
     // The control that stops the fix from swallowing real errors. Without it,
     // "skip anything that throws" passes the test above identically.
-    const { fetchAndPersistFeed } = await import('./pollFeeds')
     vi.mocked(fetchAndPersistFeed).mockRejectedValueOnce(new Error('socket hang up'))
-    const { runScopeRefresh } = await import('./scopeRefresh')
-    const result = await runScopeRefresh(mkPayload(), { userId: 'u1' })
+    const result = await runScopeRefresh(mkScopePayload(SUBS), { userId: 'u1' })
     expect(result.status).toBe('failed')
   })
 
   it('reports ok, not failed, when EVERY feed in scope is gone', async () => {
     // The shape a reader with one dangling subscription is in when they tap
     // Refresh on that feed: an empty scope. 'ok' is honest — nothing failed.
-    const { runScopeRefresh } = await import('./scopeRefresh')
     const result = await runScopeRefresh(mkPayloadWithDeadFeed(['feed-a', 'feed-b', 'feed-c']), { userId: 'u1' })
     expect(fetched).toEqual([])
     expect(result.status).toBe('ok')
   })
 
   it('matches on the error SHAPE, so a 404 from somewhere else cannot pass as one', async () => {
-    const { isNotFound } = await import('./scopeRefresh')
     expect(isNotFound(notFound())).toBe(true)
     // A fetch-layer 404 is not Payload saying the document is missing, and
     // treating it as one would silence a feed whose URL really did 404.

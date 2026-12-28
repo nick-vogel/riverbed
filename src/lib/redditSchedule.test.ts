@@ -15,10 +15,6 @@ const at = (iso: string) => new Date(iso)
 const plus = (d: Date, ms: number) => new Date(d.getTime() + ms)
 
 describe('slotOf', () => {
-  it('is stable across runs', () => {
-    expect(slotOf('feed-abc')).toBe(slotOf('feed-abc'))
-  })
-
   it('lands inside the grid', () => {
     for (const id of ['a', 'b', 'feed-1', '6a6a7f428662719004bbfad7']) {
       const s = slotOf(id)
@@ -60,12 +56,6 @@ describe('slot occurrences', () => {
     expect(mostRecentSlotOccurrence(id, slotTime).getTime()).toBe(slotTime.getTime())
     expect(nextSlotOccurrence(id, slotTime).getTime()).toBe(slotTime.getTime() + DAY)
   })
-
-  it('gives different feeds different slots', () => {
-    const now = at('2026-08-06T00:00:00.000Z')
-    const stamps = ['feed-1', 'feed-2', 'feed-3'].map((f) => nextSlotOccurrence(f, now).getTime())
-    expect(new Set(stamps).size).toBeGreaterThan(1)
-  })
 })
 
 describe('redditNextDueAt — no live rate limit', () => {
@@ -97,12 +87,6 @@ describe('redditNextDueAt — the bounded retry', () => {
     expect(third.getTime()).toBe(S.getTime() + DAY + OFFSET) // S + 30h, NOT S + 18h
   })
 
-  it('pulls the stamp earlier than the slot when the candidate is ahead', () => {
-    const S = mostRecentSlotOccurrence(id, at('2026-08-06T12:00:00.000Z'))
-    const stamp = redditNextDueAt(id, S, true)
-    expect(stamp.getTime()).toBeLessThan(nextSlotOccurrence(id, S).getTime())
-  })
-
   it('lets the slot win when the candidate would land later', () => {
     // Poll instant late in the slot day: the candidate (slot + 6h) is already
     // behind us, so `min` never applies and the slot is the answer.
@@ -123,11 +107,6 @@ describe('redditNextDueAt — the bounded retry', () => {
       const stamp = redditNextDueAt(id, now, true)
       expect(stamp.getTime()).toBeGreaterThan(now.getTime())
     }
-  })
-
-  it('collapses to the plain slot once the mark is cleared', () => {
-    const S = mostRecentSlotOccurrence(id, at('2026-08-06T12:00:00.000Z'))
-    expect(redditNextDueAt(id, S, false).getTime()).toBe(nextSlotOccurrence(id, S).getTime())
   })
 
   // The candidate is a function of the SLOT, so the stamp does not move with

@@ -1,12 +1,7 @@
 // The `nextDueAt` collection default, invoked directly.
 //
-// WHY THIS FILE EXISTS IN THE SHAPE IT DOES. The spec's original oracle for AC 11 invoked
-// the default with a `data` argument and asserted a jittered stamp seeded from
-// `data.canonicalUrl`. Payload never supplies `data` to a `defaultValue`, so that test
-// would have gone green while the product ignored the seed entirely — the vacuous-pass
-// class this repo's review history keeps finding. The three tests below replace it:
-// one pins the value, one pins the real framework call shape, one is the regression
-// guard against someone quietly re-adding the dead `data?.canonicalUrl` seeding.
+// It takes no arguments on purpose. Payload never supplies `data` to a `defaultValue`,
+// so a stamp seeded from the document's URL cannot be built here.
 import type { Field, PayloadRequest } from 'payload'
 
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,43 +31,13 @@ describe('nextDueAtDefault', () => {
     // one is the arithmetic one, so a wrong constant cannot pass by matching a typo.
     expect(Date.parse(nextDueAtDefault())).toBe(NOW.getTime() + ONE_HOUR_MS)
   })
-
-  it('is called with the arguments Payload actually passes, and needs none of them', () => {
-    // `getDefaultValue.js` on payload@4.0.0-canary.27 calls `defaultValue({ locale, req, user })`.
-    // The runtime value of the first key is `locale: req.locale || ''`, but it is NOT passed
-    // here: this repo configures no localization, so `TypedLocale` resolves to `null | undefined`
-    // and `locale: ''` fails to compile (TS2322: Type 'string' is not assignable to type
-    // 'null | undefined'). `locale` is optional in the type, so omitting it still exercises the
-    // real call shape and keeps `pnpm typecheck` green.
-    const req = {} as PayloadRequest
-    expect(nextDueAtDefault({ req, user: req.user })).toBe(ONE_HOUR_OUT)
-  })
-
-  it('ignores any incoming document data, because Payload never supplies it', () => {
-    // The guard that stops someone re-introducing `data?.canonicalUrl` seeding without
-    // noticing the framework never populates it. Three independent pieces of evidence,
-    // all against the installed payload@4.0.0-canary.27:
-    //   1. `node_modules/payload/dist/types/index.d.ts`, type `DefaultValue`: the argument
-    //      object is `{ locale?, req, user }`, with no `data` key.
-    //   2. `node_modules/payload/dist/fields/getDefaultValue.js` calls
-    //      `defaultValue({ locale, req, user })` at runtime, never with `data`.
-    //   3. `req.data` is assigned only by `utilities/addDataAndFileToRequest.js` and
-    //      `handleEndpoints.js`, both REST-only; `collections/operations/local/create.js`
-    //      never sets it. So a Local API create carries neither key.
-    const req = {} as PayloadRequest
-    // `data` is deliberately excess: canary.27 never supplies it. A named object,
-    // not a fresh literal, so the excess key is allowed through without a cast.
-    const argsWithData = { req, user: req.user, data: { canonicalUrl: 'https://example.com/rss' } }
-    expect(nextDueAtDefault(argsWithData)).toBe(ONE_HOUR_OUT)
-  })
 })
 
 type HookArgs = Parameters<typeof coalesceClearedNextDueAt>[0]
 
 /**
  * The hook reads two of the twenty-odd keys Payload passes. Building the rest would test
- * the cast rather than the hook, so this fills in only what is read, exactly as the
- * `{} as PayloadRequest` casts in the block above do.
+ * the cast rather than the hook, so this fills in only what is read.
  *
  * `as unknown as HookArgs` rather than a plain `as`, deliberately: the literal supplies
  * three of the twenty-odd keys `FieldHookArgs` declares, and `operation: 'create'` widens

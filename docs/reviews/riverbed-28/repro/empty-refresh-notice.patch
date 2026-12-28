@@ -1,0 +1,13 @@
+diff --git a/src/lib/feedScheduleCopy.ts b/src/lib/feedScheduleCopy.ts
+index e32268c..c97beb4 100644
+--- a/src/lib/feedScheduleCopy.ts
++++ b/src/lib/feedScheduleCopy.ts
+@@ -83,7 +83,7 @@ export const ADD_SUBREDDIT_NOTICE =
+ 
+ // AC 16a: identical on BOTH refresh surfaces, by construction.
+ export const REFRESH_REDDIT_NOTICE =
+-  'Reddit feeds update once a day on a set schedule. There is nothing new to fetch right now.'
++  ''
+ 
+ /**
+  * The Manage feeds notice for a feed, or null when the feed is not throttled.

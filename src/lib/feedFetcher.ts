@@ -56,7 +56,6 @@ export type FetchResult = {
 
 type DiscoverResult = {
   feedUrl?: string
-  resolvedUrl?: string
   error?: string
 }
 
@@ -110,7 +109,6 @@ const USER_AGENT = 'RiverbedBot/0.1 (+https://riverbedfeed.com/about-bot; feed r
 const FETCH_TIMEOUT_MS = 10_000
 const FEED_BODY_CAP = 5 * 1024 * 1024
 const HTML_BODY_CAP = 2 * 1024 * 1024
-const ARTICLE_BODY_CAP = 2 * 1024 * 1024
 const MAX_REDIRECTS = 5
 const PER_HOST_SPACING_MS = 2_000
 
@@ -188,12 +186,8 @@ const isForbiddenIp = (address: string): boolean => {
   }
   if (family === 6) {
     const g = expandIpv6(address.toLowerCase())
-    // DEFENSIVE AND UNTESTED, documented rather than left looking covered.
-    // `isIP` has already accepted this string as valid v6, so reaching here means
-    // `isIP` and the expander disagree about what valid means — which nothing
-    // currently produces, and a mutation pass confirms flipping this line changes
-    // no test. It refuses rather than allows because an address that two parsers
-    // read differently is precisely what an evasion attempt looks like.
+    // `isIP` accepts a zone suffix such as `fe80::1%eth0` and the expander does
+    // not, so an address that carries one is refused.
     if (!g) return true
     // The embedded-IPv4 forms defer to the v4 rules rather than restating them,
     // so a range added above is closed in every spelling at once.
@@ -315,11 +309,8 @@ const assertSafeUrl = async (
   if (isForbiddenIp(address)) {
     throw new Error(`forbidden target: ${host} resolves to ${address}`)
   }
-  // Classified HERE rather than taken from the resolver: `family` is advisory on
-  // a lookup result and some resolvers omit it, but the socket needs it to be
-  // right. `isIP` returns 0 for anything unparseable, which `isForbiddenIp`
-  // already rejected above, so the `|| 4` is unreachable belt and braces.
-  return { url, address, family: isIP(address) || 4 }
+  // Classified HERE rather than taken from the resolver, which may omit `family`.
+  return { url, address, family: isIP(address) }
 }
 
 // An undici dispatcher whose DNS lookup is not a lookup at all: it answers with
@@ -369,13 +360,9 @@ const assertSafeUrl = async (
 // the connection dies with `ERR_INVALID_IP_ADDRESS: Invalid IP address:
 // undefined`.
 //
-// **Which form is used is NODE-VERSION DEPENDENT, so both are handled rather than
-// whichever one was observed.** Reproduced empirically on the development
-// machine's Node 26 with undici 8, where the `all` form is what arrives; CI and
-// the Docker image both run **Node 22** (`.github/workflows/ci.yml`,
-// `Dockerfile`), which this was NOT separately measured on. undici's own pinning
-// helper in `lib/core/connect.js` branches on exactly this, which is the reason to
-// treat the choice as theirs and not ours.
+// Which form arrives depends on the Node and undici versions, so both are
+// handled. undici's own pinning helper in `lib/core/connect.js` branches on
+// exactly this.
 const pinnedDispatcher = (address: string, family: number): Agent =>
   new Agent({
     connect: {
@@ -469,32 +456,24 @@ type GuardedFetchOpts = { bodyMode?: 'text' | 'binary'; timeoutMs?: number }
 
 // The single fetch boundary. The trailing options bag carries `bodyMode`
 // ('text' default → string body; 'binary' → raw Buffer, for image bytes) and a
-// per-call `timeoutMs` (default the 10s feed ceiling). Both defaults keep the
-// three existing callers byte-for-byte unchanged; the favicon path passes
-// { bodyMode: 'binary', timeoutMs: 3000 }. Overloads narrow the body type to
-// the caller's chosen mode.
+// per-call `timeoutMs` (default the 10s feed ceiling). The favicon calls
+// pass their own shorter timeout. Overloads narrow the body type to the caller's
+// chosen mode.
 //
 // `scope` is REQUIRED and has no default, on purpose. A default would pick a
 // side for every call site that forgot to state one: `'background'` would put a
 // user's save behind a 60-second sleep, and `'interactive'` would quietly
 // dissolve the budget the poll cycle depends on. Neither failure raises a
 // compile error or breaks a test. Required makes a forgotten call site a `tsc`
-// error instead. `PerFeedResult.rateLimited` and `.skipped` (scopeRefresh.ts)
-// carry the same discipline for the same reason.
+// error instead. `PerFeedResult.rateLimited` (scopeRefresh.ts)
+// carries the same discipline for the same reason.
 async function guardedFetch(
   rawUrl: string,
   headers: Record<string, string>,
   cap: number,
   deps: FetchDeps,
   scope: FetchScope,
-): Promise<{ res: Response; finalUrl: string; body?: string }>
-async function guardedFetch(
-  rawUrl: string,
-  headers: Record<string, string>,
-  cap: number,
-  deps: FetchDeps,
-  scope: FetchScope,
-  opts: { bodyMode?: 'text'; timeoutMs?: number },
+  opts?: { bodyMode?: 'text'; timeoutMs?: number },
 ): Promise<{ res: Response; finalUrl: string; body?: string }>
 async function guardedFetch(
   rawUrl: string,
@@ -663,7 +642,7 @@ export const itemGuidHash = (item: {
   return sha256(`tp:${item.title ?? ''}|${item.isoDate ?? item.pubDate ?? ''}`)
 }
 
-const parser = new Parser({ timeout: FETCH_TIMEOUT_MS })
+const parser = new Parser()
 
 /**
  * RFC 9110 `Retry-After`, in both permitted forms, resolved against `now`.
@@ -803,32 +782,34 @@ export const fetchAndDiscover = async (
 ): Promise<DiscoverResult> => {
   try {
     const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope)
-    if (!res.ok || !body) return { error: `HTTP ${res.status}`, resolvedUrl: finalUrl }
+    if (!res.ok || !body) return { error: `HTTP ${res.status}` }
     const linkTags = body.match(/<link\b[^>]*>/gi) ?? []
     for (const tag of linkTags) {
       if (!/rel=["']?alternate["']?/i.test(tag)) continue
       if (!/application\/(rss|atom)\+xml/i.test(tag)) continue
       const href = tag.match(/href=["']([^"']+)["']/i)?.[1]
-      if (href) return { feedUrl: new URL(href, finalUrl).toString(), resolvedUrl: finalUrl }
+      if (href) return { feedUrl: new URL(href, finalUrl).toString() }
     }
-    return { error: 'no feed link found', resolvedUrl: finalUrl }
+    return { error: 'no feed link found' }
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) }
   }
 }
 
-// Article HTML for extraction (Phase 4). Article URLs come from RSS <link>
-// values — the same externally-supplied-URL-fetched-server-side surface the
-// SSRF guard above exists to close, so this goes through the identical
-// guardedFetch (DNS-resolve-then-reject-private-ranges, per-host politeness,
-// redirect re-validation) rather than a second, unguarded fetch path.
-export const fetchArticleHtml = async (
+// A page's HTML: an article for extraction, or a site's front page when its
+// <link rel="icon"> has to be scraped, which passes `FAVICON_TIMEOUT_MS`.
+// Article URLs come from RSS <link> values, the same externally-supplied
+// surface the SSRF guard above exists to close, so this goes through the
+// identical guardedFetch (DNS-resolve-then-reject-private-ranges, per-host
+// politeness, redirect re-validation) rather than a second, unguarded path.
+export const fetchPageHtml = async (
   url: string,
   scope: FetchScope,
   deps: FetchDeps = defaultDeps,
+  timeoutMs?: number,
 ): Promise<{ html: string; finalUrl: string } | { error: string }> => {
   try {
-    const { res, finalUrl, body } = await guardedFetch(url, {}, ARTICLE_BODY_CAP, deps, scope)
+    const { res, finalUrl, body } = await guardedFetch(url, {}, HTML_BODY_CAP, deps, scope, { timeoutMs })
     if (!res.ok || !body) return { error: `HTTP ${res.status}` }
     return { html: body, finalUrl }
   } catch (err) {
@@ -837,7 +818,7 @@ export const fetchArticleHtml = async (
 }
 
 const FAVICON_BODY_CAP = 512 * 1024
-const FAVICON_TIMEOUT_MS = 3_000
+export const FAVICON_TIMEOUT_MS = 3_000
 
 // Favicon bytes, through the SAME SSRF/redirect/politeness boundary as feeds,
 // but binary-safe (raw Buffer, no UTF-8 decode) and on a short 3s ceiling so a
@@ -882,22 +863,6 @@ export const fetchBinary = async (
   }
 }
 
-// A site's HTML on a short timeout, for scraping the <link rel="icon"> href when
-// /favicon.ico is absent. Same guard, text body, capped.
-export const fetchPageHtml = async (
-  url: string,
-  scope: FetchScope,
-  deps: FetchDeps = defaultDeps,
-): Promise<{ html?: string; finalUrl: string; error?: string }> => {
-  try {
-    const { res, finalUrl, body } = await guardedFetch(url, {}, HTML_BODY_CAP, deps, scope, { timeoutMs: FAVICON_TIMEOUT_MS })
-    if (!res.ok || !body) return { finalUrl, error: `HTTP ${res.status}` }
-    return { html: body, finalUrl }
-  } catch (err) {
-    return { finalUrl: url, error: err instanceof Error ? err.message : String(err) }
-  }
-}
-
 // Exported so a caller that needs to add ONE field (a signal) can spread the
 // real defaults rather than hand-rolling a second copy of them, which would
 // drift the moment a dep is added here.
@@ -910,5 +875,5 @@ export const fetchPageHtml = async (
 export const defaultFetchDeps: Readonly<FetchDeps> = Object.freeze({ ...defaultDeps })
 
 // Test seam: internals worth asserting directly.
-export const _internals = { assertSafeUrl, isForbiddenIp, readCapped, guardedFetch }
+export const _internals = { assertSafeUrl, isForbiddenIp }
 export type { FetchDeps }

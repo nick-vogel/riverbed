@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { EXTRACTION_BUDGET_MS, extractArticleBounded } from './boundedExtraction'
 import { extractFromHtml } from './extraction'
-import { fetchArticleHtml } from './feedFetcher'
+import { fetchPageHtml } from './feedFetcher'
 import type { FetchDeps } from './feedFetcher'
 
 // Spied, not stubbed: it delegates to the real implementation, so every test in
@@ -21,7 +21,7 @@ vi.mock('./extraction', async (importOriginal) => {
 // rest of the module come through the spread untouched.
 vi.mock('./feedFetcher', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./feedFetcher')>()
-  return { ...actual, fetchArticleHtml: vi.fn(actual.fetchArticleHtml) }
+  return { ...actual, fetchPageHtml: vi.fn(actual.fetchPageHtml) }
 })
 
 const publicLookup = async () => ({ address: '93.184.216.34' })
@@ -399,17 +399,17 @@ describe('extractArticleBounded — fetch scope (AC 10)', () => {
   const REDDIT_POST = 'https://www.reddit.com/r/selfhosted/comments/abc123/a_self_text_post/'
 
   beforeEach(() => {
-    vi.mocked(fetchArticleHtml).mockClear()
+    vi.mocked(fetchPageHtml).mockClear()
   })
 
-  it("asks fetchArticleHtml for the 'interactive' budget, never the background one", async () => {
+  it("asks fetchPageHtml for the 'interactive' budget, never the background one", async () => {
     const result = await extractArticleBounded(REDDIT_POST, {
       deps: mkDeps({ fetchImpl: async () => new Response(ARTICLE, { status: 200 }) }),
     })
     expect(result.status).toBe('ok')
 
-    expect(fetchArticleHtml).toHaveBeenCalledTimes(1)
-    const [url, scope] = vi.mocked(fetchArticleHtml).mock.calls[0]
+    expect(fetchPageHtml).toHaveBeenCalledTimes(1)
+    const [url, scope] = vi.mocked(fetchPageHtml).mock.calls[0]
     expect(url).toBe(REDDIT_POST)
     expect(scope).toBe('interactive')
   })

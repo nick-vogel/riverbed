@@ -35,19 +35,6 @@ why: {{why}}
 {{content}}
 `
 
-// The template shipped before the header block, kept because the migration
-// (phase 2 step 9) has to recognize a row that is an untouched save-through of
-// the old default and rewrite it, while leaving a genuinely customized row
-// alone. The migration and its gate both need to compare against this exact
-// string; without one shared constant each would hand-copy it, which is
-// precisely the drift AC 8 exists to police. Do not edit — its only job is to
-// equal what used to ship.
-export const LEGACY_DEFAULT_BODY_TEMPLATE = `{{title}}
-{{url}}
-{{source}} - {{published}}
-why: {{why}}
-`
-
 // Uppercase MM = month, lowercase mm/ss = minute/second (day.js/moment
 // casing convention) — the filename grammar is a distinct six-token
 // date-format set, not the body's {{}} substitution; see captureTemplate.ts.

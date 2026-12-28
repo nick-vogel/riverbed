@@ -33,17 +33,26 @@ const okFeed = () => ({
   resolvedUrl: 'https://example.com/rss',
 })
 
-const mkPayload = (): Payload =>
-  ({
-    // No existing feed and no existing items: forces the NEW-feed path, which
-    // is the one that seeds items and resolves a favicon — i.e. the path with
-    // the most blocking phases to cover.
+/**
+ * A payload with no existing feed and no existing items, which forces the
+ * NEW-feed path: the one that seeds items and resolves a favicon. `created` holds
+ * what reached `payload.create`, by collection.
+ *
+ * WHAT THIS CANNOT OBSERVE. It is a MODEL, so no unique index and no hook runs, and
+ * `find` answers empty whatever the query asks. `node scripts/gate-feeds-add.mjs`
+ * covers a plain add and `node scripts/gate-reddit-subreddit-add.mjs` a subreddit.
+ */
+const recordingPayload = () => {
+  const created: Record<string, Record<string, unknown>[]> = { feeds: [], items: [] }
+  const payload = {
     find: async () => ({ docs: [], totalDocs: 0 }),
-    create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => ({
-      id: `${collection}-1`,
-      ...data,
-    }),
-  }) as unknown as Payload
+    create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
+      ;(created[collection] ??= []).push(data)
+      return { id: `${collection}-1`, ...data }
+    },
+  } as unknown as Payload
+  return { payload, created }
+}
 
 const user = { id: 'user-1' } as unknown as User
 const req = {} as PayloadRequest
@@ -72,14 +81,7 @@ describe('addFeedForUser discovery path', () => {
     // that second fetch returned. A discovery hop that dropped its re-fetch
     // leaves a feed with no items; one that persisted the submitted URL leaves
     // the poller hitting a page forever.
-    const created: Record<string, Record<string, unknown>[]> = { feeds: [], items: [] }
-    const payload = {
-      find: async () => ({ docs: [], totalDocs: 0 }),
-      create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
-        ;(created[collection] ??= []).push(data)
-        return { id: `${collection}-1`, ...data }
-      },
-    } as unknown as Payload
+    const { payload, created } = recordingPayload()
 
     // A stand-in NETWORK rather than a queue of canned answers: only the real
     // feed URL parses as a feed, so a re-fetch of the wrong URL fails the add.
@@ -108,18 +110,11 @@ describe('addFeedForUser discovery path', () => {
     // change: a loop collapsed to a single write still returns ok.
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
 
-    const createdItems: Record<string, unknown>[] = []
-    const counting = {
-      find: async () => ({ docs: [], totalDocs: 0 }),
-      create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
-        if (collection === 'items') createdItems.push(data)
-        return { id: `${collection}-1`, ...data }
-      },
-    } as unknown as Payload
+    const { payload, created } = recordingPayload()
 
-    await addFeedForUser(counting, req, user, 'https://example.com/rss', 25)
+    await addFeedForUser(payload, req, user, 'https://example.com/rss', 25)
 
-    expect(createdItems).toHaveLength(2)
+    expect(created.items).toHaveLength(2)
 
     // AC 9a's third direction: UNTAGGED BY DESIGN. An add's seed items must carry
     // no `createdByJob` key at all, so the probe's exclusion clause — which holds
@@ -129,13 +124,13 @@ describe('addFeedForUser discovery path', () => {
     // mid-flight. Asserted on key PRESENCE, not on the value: writing an explicit
     // null or undefined would be a different value rather than an absence, and
     // `undefined === undefined` would let that regression through.
-    for (const data of createdItems) {
+    for (const data of created.items) {
       expect('createdByJob' in data).toBe(false)
     }
   })
 
   it('completes a plain add with no discovery hop', async () => {
-    const payload = mkPayload()
+    const { payload } = recordingPayload()
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
 
     const result = await addFeedForUser(payload, req, user, 'https://example.com/rss', 25)
@@ -157,16 +152,6 @@ describe('addFeedForUser discovery path', () => {
 describe('addFeedForUser subreddit canonicalization', () => {
   const CANONICAL = 'https://www.reddit.com/r/rust/top/.rss?t=day'
 
-  // Capture what actually reached `payload.create` for the feed doc.
-  const capturingPayload = (created: Record<string, unknown>[]): Payload =>
-    ({
-      find: async () => ({ docs: [], totalDocs: 0 }),
-      create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
-        if (collection === 'feeds') created.push(data)
-        return { id: `${collection}-1`, ...data }
-      },
-    }) as unknown as Payload
-
   it.each([
     ['bare', 'https://www.reddit.com/r/rust'],
     ['slash dot rss', 'https://www.reddit.com/r/rust/.rss'],
@@ -174,14 +159,14 @@ describe('addFeedForUser subreddit canonicalization', () => {
     ['new listing', 'https://old.reddit.com/r/rust/new/.rss'],
     ['mixed case', 'https://www.reddit.com/r/Rust/.rss'],
   ])('persists BOTH url and canonicalUrl as the canonical endpoint (%s)', async (_label, input) => {
-    const created: Record<string, unknown>[] = []
+    const { payload, created } = recordingPayload()
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
 
-    await addFeedForUser(capturingPayload(created), req, user, input, 25)
+    await addFeedForUser(payload, req, user, input, 25)
 
-    expect(created).toHaveLength(1)
-    expect(created[0].url).toBe(CANONICAL)
-    expect(created[0].canonicalUrl).toBe(CANONICAL)
+    expect(created.feeds).toHaveLength(1)
+    expect(created.feeds[0].url).toBe(CANONICAL)
+    expect(created.feeds[0].canonicalUrl).toBe(CANONICAL)
   })
 
   // SUPERSEDED BY AC 17, deliberately, and replaced rather than deleted.
@@ -197,7 +182,7 @@ describe('addFeedForUser subreddit canonicalization', () => {
   it('makes NO fetch at all for a subreddit add (AC 17)', async () => {
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
 
-    await addFeedForUser(mkPayload(), req, user, 'https://www.reddit.com/r/rust/.rss', 25)
+    await addFeedForUser(recordingPayload().payload, req, user, 'https://www.reddit.com/r/rust/.rss', 25)
 
     expect(vi.mocked(fetchFeed)).not.toHaveBeenCalled()
     expect(vi.mocked(fetchAndDiscover)).not.toHaveBeenCalled()
@@ -223,28 +208,28 @@ describe('addFeedForUser subreddit canonicalization', () => {
     )
     vi.mocked(fetchAndDiscover).mockResolvedValue({})
 
-    const result = await addFeedForUser(mkPayload(), req, user, permalink, 25)
+    const result = await addFeedForUser(recordingPayload().payload, req, user, permalink, 25)
 
     expect(result).toMatchObject({ ok: true })
   })
 
   it('leaves a non-subreddit Reddit URL alone', async () => {
-    const created: Record<string, unknown>[] = []
+    const { payload, created } = recordingPayload()
     const permalink = 'https://www.reddit.com/r/rust/comments/abc123/some_slug/.rss'
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
 
-    await addFeedForUser(capturingPayload(created), req, user, permalink, 25)
+    await addFeedForUser(payload, req, user, permalink, 25)
 
-    expect(created[0].url).toBe(permalink)
+    expect(created.feeds[0].url).toBe(permalink)
   })
 
   it('leaves a non-Reddit URL alone', async () => {
-    const created: Record<string, unknown>[] = []
+    const { payload, created } = recordingPayload()
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
 
-    await addFeedForUser(capturingPayload(created), req, user, 'https://example.com/rss', 25)
+    await addFeedForUser(payload, req, user, 'https://example.com/rss', 25)
 
-    expect(created[0].url).toBe('https://example.com/rss')
+    expect(created.feeds[0].url).toBe('https://example.com/rss')
   })
 })
 
@@ -253,40 +238,19 @@ describe('addFeedForUser subreddit canonicalization', () => {
 // visibly empty. Due-immediately hands it to the next cron tick instead; the
 // slot schedule takes over from the poll after that.
 describe('addFeedForUser first fill', () => {
-  const capturingPayload = (created: Record<string, unknown>[]): Payload =>
-    ({
-      find: async () => ({ docs: [], totalDocs: 0 }),
-      create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
-        if (collection === 'feeds') created.push(data)
-        return { id: `${collection}-1`, ...data }
-      },
-    }) as unknown as Payload
-
-  it('makes a new subreddit due immediately', async () => {
-    const created: Record<string, unknown>[] = []
-    vi.mocked(fetchFeed).mockResolvedValue(okFeed())
-    const before = Date.now()
-
-    await addFeedForUser(capturingPayload(created), req, user, 'https://www.reddit.com/r/rust/.rss', 25)
-
-    const due = new Date(created[0].nextDueAt as string).getTime()
-    expect(due).toBeGreaterThanOrEqual(before)
-    expect(due).toBeLessThanOrEqual(Date.now())
-  })
-
   // NO SOONER THAN an hour, not exactly an hour. The stamp is the 60-minute base
   // plus this feed's own jitter, and `https://example.com/rss` is the `+30m`
   // bucket, so the real value here is 90 minutes out. The assertion below was
   // always one-sided and is unchanged; only the name was wrong, because the
   // jitter is one-sided too and can therefore never pull a feed under the hour.
   it('leaves a non-Reddit feed no sooner than an hour out', async () => {
-    const created: Record<string, unknown>[] = []
+    const { payload, created } = recordingPayload()
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
     const before = Date.now()
 
-    await addFeedForUser(capturingPayload(created), req, user, 'https://example.com/rss', 25)
+    await addFeedForUser(payload, req, user, 'https://example.com/rss', 25)
 
-    const due = new Date(created[0].nextDueAt as string).getTime()
+    const due = new Date(created.feeds[0].nextDueAt as string).getTime()
     expect(due).toBeGreaterThanOrEqual(before + 60 * 60 * 1000)
   })
 
@@ -303,7 +267,7 @@ describe('addFeedForUser first fill', () => {
   // produce a 15-minute spread here rather than 45, and fail. Seeding the
   // fixtures on already-canonical strings would leave that bug invisible.
   it('spreads two OPML-imported feeds into different cron buckets', async () => {
-    const created: Record<string, unknown>[] = []
+    const { payload, created } = recordingPayload()
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
     // The two adds are separate awaits, so a real clock is free to tick between
     // them and turn "exactly 45 minutes" into 45 minutes less a millisecond.
@@ -311,14 +275,14 @@ describe('addFeedForUser first fill', () => {
     vi.useFakeTimers()
     try {
       await addFeedForUser(
-        capturingPayload(created),
+        payload,
         req,
         user,
         'https://daringfireball.net/feeds/main/',
         25,
       )
       await addFeedForUser(
-        capturingPayload(created),
+        payload,
         req,
         user,
         'https://simonwillison.net/atom/everything/',
@@ -329,10 +293,10 @@ describe('addFeedForUser first fill', () => {
     }
 
     // The stored key is the canonical form, which is what the stamp is seeded on.
-    expect(created[0].canonicalUrl).toBe('https://daringfireball.net/feeds/main')
-    expect(created[1].canonicalUrl).toBe('https://simonwillison.net/atom/everything')
+    expect(created.feeds[0].canonicalUrl).toBe('https://daringfireball.net/feeds/main')
+    expect(created.feeds[1].canonicalUrl).toBe('https://simonwillison.net/atom/everything')
 
-    const [daringFireball, simonWillison] = created.map((data) =>
+    const [daringFireball, simonWillison] = created.feeds.map((data) =>
       new Date(data.nextDueAt as string).getTime(),
     )
     // `+0m` and `+45m` at a 60-minute interval, pinned by pollJitter.test.ts.

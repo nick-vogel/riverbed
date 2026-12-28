@@ -560,7 +560,7 @@ export interface CaptureTemplate {
    */
   filenamePattern: string;
   /**
-   * Set by scripts/migrate-capture-templates.mjs on a customized template that predates the {{content}} token. Cleared when the user dismisses the nudge in Settings.
+   * Marks a customized template that predates the {{content}} token. Cleared when the user dismisses the nudge in Settings.
    */
   contentTokenNudge?: boolean | null;
   createdBy?: {

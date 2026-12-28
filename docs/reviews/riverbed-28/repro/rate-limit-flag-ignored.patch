@@ -1,0 +1,12 @@
+diff --git a/src/lib/redditSchedule.ts b/src/lib/redditSchedule.ts
+index b5d0cc3..4b3a4b0 100644
+--- a/src/lib/redditSchedule.ts
++++ b/src/lib/redditSchedule.ts
+@@ -70,7 +70,6 @@ export function nextSlotOccurrence(feedId: string, at: Date): Date {
+ // due, and the feed would be fetched every cycle.
+ export function redditNextDueAt(feedId: string, at: Date, rateLimited: boolean): Date {
+   const next = nextSlotOccurrence(feedId, at)
+-  if (!rateLimited) return next
+ 
+   const candidate = mostRecentSlotOccurrence(feedId, at).getTime() + RETRY_OFFSET_MS
+   if (candidate <= at.getTime()) return next

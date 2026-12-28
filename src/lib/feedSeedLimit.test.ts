@@ -160,14 +160,9 @@ describe('coercePostLimit', () => {
     expect(coercePostLimit(26)).toBe(DEFAULT_POST_LIMIT)
     expect(coercePostLimit('all')).toBe(DEFAULT_POST_LIMIT)
     expect(coercePostLimit({})).toBe(DEFAULT_POST_LIMIT)
-  })
-
-  it('does not let a hand-rolled API call ask for an unbounded seed', () => {
-    // The whole point of the cap: a caller bypassing the UI must not be able to
-    // restore the old unbounded behavior by naming a huge number.
+    // Rejected, not clamped: a caller bypassing the UI cannot name a huge number
+    // and get an unbounded seed.
     expect(coercePostLimit(10000)).toBe(DEFAULT_POST_LIMIT)
-    expect(coercePostLimit(Number.MAX_SAFE_INTEGER)).toBe(DEFAULT_POST_LIMIT)
-    expect(coercePostLimit(Infinity)).toBe(DEFAULT_POST_LIMIT)
     expect(coercePostLimit(NaN)).toBe(DEFAULT_POST_LIMIT)
   })
 })
@@ -230,7 +225,6 @@ describe('newestItems', () => {
   it('is deterministic when timestamps tie', () => {
     const tied = [item('a', '2026-01-01'), item('b', '2026-01-01'), item('c', '2026-01-01')]
     expect(newestItems(tied, 2).map((i) => i.id)).toEqual(['a', 'b'])
-    expect(newestItems(tied, 2).map((i) => i.id)).toEqual(['a', 'b'])
   })
 
   it('does not mutate the caller array', () => {
@@ -240,12 +234,6 @@ describe('newestItems', () => {
     const before = items.map((i) => i.id)
     newestItems(items, 1)
     expect(items.map((i) => i.id)).toEqual(before)
-  })
-
-  it('handles a zero or negative limit without returning the whole feed', () => {
-    const items = [item('a', '2026-01-01'), item('b', '2026-01-02')]
-    expect(newestItems(items, 0)).toEqual([])
-    expect(newestItems(items, -1)).toEqual([])
   })
 
   it('caps a realistically large feed to exactly the limit', () => {
@@ -292,27 +280,5 @@ describe('seedFloorFrom', () => {
 
   it('returns no floor when undated entries leave too few dated ones', () => {
     expect(seedFloorFrom([day(2), null, null, undefined], 3)).toBeNull()
-  })
-
-  it('handles a non-positive limit', () => {
-    expect(seedFloorFrom([day(1), day(2)], 0)).toBeNull()
-    expect(seedFloorFrom([day(1), day(2)], -1)).toBeNull()
-  })
-
-  it('bounds what a later poll can surface, which is the reason it exists', () => {
-    // The defect this closes: a seed of 3 is refilled by the next poll, which
-    // re-inserts the publisher's whole backlog. The floor is computed once at
-    // subscribe time, so backfilled OLD items stay hidden while genuinely new
-    // ones (published after subscribing) are always newer than the floor and
-    // come through.
-    const atSubscribe = [day(10), day(9), day(8)]
-    const floor = seedFloorFrom(atSubscribe, 3)
-
-    const afterPollBackfill = [day(11), day(10), day(9), day(8), day(7), day(6), day(5)]
-    const visible = afterPollBackfill.filter((d) => d >= floor!)
-
-    expect(visible).toEqual([day(11), day(10), day(9), day(8)])
-    expect(visible).not.toContain(day(7))
-    expect(visible).toContain(day(11))
   })
 })

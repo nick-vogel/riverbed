@@ -1,5 +1,7 @@
 import type { RelationshipField } from 'payload'
 
+import { isAdminUser } from '../access/roles'
+
 // The `user` relationship every tenant-scoped collection carries. It is the
 // field `ownerScopedAccess` reads and `forceOwnUser` writes, so the three
 // belong together: a collection that takes one takes all three.
@@ -18,7 +20,7 @@ export const ownerField = ({ unique = false }: { unique?: boolean } = {}): Relat
   relationTo: 'users',
   required: true,
   access: {
-    update: ({ req }) => req.user?.role === 'admin',
+    update: ({ req }) => isAdminUser(req),
   },
   unique,
   index: true,

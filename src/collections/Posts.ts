@@ -1,7 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
 import { isAdmin } from '../access/roles'
-import { canReadPost } from '../access/posts'
+import { publishedOrAdmin } from '../access/publishedOrAdmin'
 
 // The content-marketing blog (UI-overhaul Phase 4, ACs 16-19). Same shape and
 // access contract as MarketingPages: drafts/versions enabled so an editor can
@@ -21,7 +21,7 @@ export const Posts: CollectionConfig = {
   access: {
     create: isAdmin,
     delete: isAdmin,
-    read: canReadPost,
+    read: publishedOrAdmin,
     update: isAdmin,
   },
   admin: {
