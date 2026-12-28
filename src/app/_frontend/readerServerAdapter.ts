@@ -137,6 +137,15 @@ export async function jsonOrThrow<T = unknown>(res: Response): Promise<T | null>
   }
 }
 
+// What every JSON write here sends. Each function keeps its own `fetch` and its
+// own reading of the reply, because those differ on purpose.
+const jsonInit = (method: 'POST' | 'PATCH', body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  credentials: 'include',
+  body: JSON.stringify(body),
+})
+
 // The theme slice of the seam (demo-parity AC 6).
 
 /**
@@ -182,12 +191,7 @@ export function serverThemeSlice(loadedTheme: 'dark' | 'light' | null) {
 // 200 carrying `{ ok: false }` would read as success, and this route does
 // exactly that for an unauthorized or malformed request.
 export async function sendMark(itemId: string, action: MarkAction): Promise<unknown> {
-  const res = await fetch(MARK_ROUTE, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ itemId, action }),
-  })
+  const res = await fetch(MARK_ROUTE, jsonInit('POST', { itemId, action }))
   return res.json()
 }
 
@@ -195,12 +199,7 @@ export async function sendMark(itemId: string, action: MarkAction): Promise<unkn
 // `/app-save` answers 200 with `{ ok: false }` for an unauthorized or malformed
 // request, so testing `Response.ok` would read those as success.
 export async function sendSave(itemId: string, why: string): Promise<unknown> {
-  const res = await fetch(SAVE_ROUTE, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ itemId, why }),
-  })
+  const res = await fetch(SAVE_ROUTE, jsonInit('POST', { itemId, why }))
   return res.json()
 }
 
@@ -220,12 +219,7 @@ export async function sendUserPref(
   userId: string,
   patch: Partial<Record<UserPrefField, string>>,
 ): Promise<unknown> {
-  const res = await fetch(userRoute(userId), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify(patch),
-  })
+  const res = await fetch(userRoute(userId), jsonInit('PATCH', patch))
   return { ok: res.ok }
 }
 
@@ -234,12 +228,7 @@ export async function sendUserPref(
 // clash, since folders are unique on user + name) is a 4xx whose body carries
 // no `ok` field. A network throw propagates and the optimistic core catches it.
 export async function sendFolderRename(folderId: string, name: string): Promise<unknown> {
-  const res = await fetch(folderRoute(folderId), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ name }),
-  })
+  const res = await fetch(folderRoute(folderId), jsonInit('PATCH', { name }))
   return { ok: res.ok }
 }
 
@@ -358,12 +347,7 @@ export async function fetchAllFolders(): Promise<{ docs?: unknown[] } | null> {
 // the catch, the wrapper's throw maps to `null`, which is what "unknown" means
 // here already.
 export async function sendMarkAll(scope: ReadScope): Promise<{ markedIds?: unknown } | null> {
-  return fetch('/app-items/mark-all', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ ...scope, action: 'read' }),
-  })
+  return fetch('/app-items/mark-all', jsonInit('POST', { ...scope, action: 'read' }))
     .then((r) => jsonOrThrow<{ markedIds?: unknown }>(r))
     .catch(() => null)
 }
@@ -377,12 +361,7 @@ export async function sendMarkAll(scope: ReadScope): Promise<{ markedIds?: unkno
 // rejected request and a non-2xx reply, which the caller treats as "not
 // restored".
 export async function sendMarkAllUndo(itemIds: unknown[]): Promise<{ restored?: unknown } | null> {
-  const res = await fetch('/app-items/mark-all', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ action: 'undo', itemIds }),
-  }).catch(() => null)
+  const res = await fetch('/app-items/mark-all', jsonInit('POST', { action: 'undo', itemIds })).catch(() => null)
   if (!res?.ok) return null
   return res.json().catch(() => null)
 }
@@ -393,12 +372,7 @@ export async function sendMarkAllUndo(itemIds: unknown[]): Promise<{ restored?: 
 // on its next poll; clearing the error just returns the reader's badge to
 // pending. Swallows its own failure, exactly as the call site did.
 export async function clearSaveSyncError(saveId: string): Promise<void> {
-  await fetch(`/api/saves/${saveId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ syncError: null }),
-  }).catch(() => null)
+  await fetch(`/api/saves/${saveId}`, jsonInit('PATCH', { syncError: null })).catch(() => null)
 }
 
 // Remove a save from the outbox: deletes the Save doc, owner-scoped. Swallows
@@ -425,12 +399,7 @@ export async function deleteSave(saveId: string): Promise<void> {
 // Widening here rather than asserting at the call site keeps the serialized body
 // byte-identical to what this path sent before the move.
 export async function resaveFromOutbox(itemId: string | null, why: string): Promise<{ ok: boolean } | null> {
-  const res = await fetch(SAVE_ROUTE, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ itemId, why }),
-  }).catch(() => null)
+  const res = await fetch(SAVE_ROUTE, jsonInit('POST', { itemId, why })).catch(() => null)
   return res ? { ok: res.ok } : null
 }
 
@@ -551,12 +520,7 @@ export async function sendPasskeyPromptFlag(
   userId: string,
   patch: PasskeyPromptFlags,
 ): Promise<{ ok: boolean }> {
-  const res = await fetch(userRoute(userId), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
-    credentials: 'include',
-  })
+  const res = await fetch(userRoute(userId), jsonInit('PATCH', patch))
   return { ok: res.ok }
 }
 
@@ -622,12 +586,7 @@ export async function saveCaptureTemplate(
   templateId: string | null,
   patch: { body: string; filenamePattern: string; contentTokenNudge?: boolean },
 ): Promise<{ doc?: { id?: string } } | null> {
-  const res = await fetch(captureTemplateRoute(templateId), {
-    method: templateId ? 'PATCH' : 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify(patch),
-  })
+  const res = await fetch(captureTemplateRoute(templateId), jsonInit(templateId ? 'PATCH' : 'POST', patch))
   return jsonOrThrow<{ doc?: { id?: string } }>(res)
 }
 
@@ -636,10 +595,5 @@ export async function saveCaptureTemplate(
 // — the caller has already cleared the flag locally, and the next read of the
 // panel reconciles.
 export async function sendContentTokenNudgeDismissal(templateId: string): Promise<void> {
-  await fetch(captureTemplateRoute(templateId), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ contentTokenNudge: false }),
-  })
+  await fetch(captureTemplateRoute(templateId), jsonInit('PATCH', { contentTokenNudge: false }))
 }
