@@ -160,17 +160,14 @@ assert(serifInputs.length === 0, `no chrome input renders in the reading serif (
 
 // Also assert the add-feed dialog's URL input is sans (chrome input the user
 // types a feed URL into).
-await page.click('[data-testid="close-article"]').catch(() => {})
-await page.waitForSelector('[data-testid="article-sheet"]', { state: 'detached' }).catch(() => {})
-await page.click('button:has-text("Add feed"), [data-testid="add-feed"]').catch(() => {})
-const addFeedInput = await page.$('input[type="url"], [data-testid="add-feed-dialog"] input')
-if (addFeedInput) {
-  const fam = await addFeedInput.evaluate((el) => getComputedStyle(el).fontFamily)
-  assert(isSans(fam) && !isSerif(fam), `add-feed input is sans (${fam})`)
-  await page.keyboard.press('Escape').catch(() => {})
-} else {
-  console.log('note: add-feed input not reachable in this run (non-blocking); sheet + mounted-input checks stand')
-}
+await page.click('[data-testid="close-article"]')
+await page.waitForSelector('[data-testid="article-sheet"]', { state: 'detached' })
+await page.click('[data-testid="add-feed-button"]')
+await page.waitForSelector('[data-testid="add-url"]', { state: 'visible' })
+const addFeedFamily = await page.$eval('[data-testid="add-url"]', (el) => getComputedStyle(el).fontFamily)
+assert(isSans(addFeedFamily) && !isSerif(addFeedFamily), `add-feed input is sans (${addFeedFamily})`)
+await page.keyboard.press('Escape')
+await page.waitForSelector('[data-testid="add-feed-dialog"]', { state: 'detached' })
 
 // (fix) dismissing the passkey prompt leaves no residual bar, across a reload.
 const shellTop = () =>

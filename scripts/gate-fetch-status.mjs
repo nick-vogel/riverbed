@@ -224,7 +224,8 @@ try {
     page.route(glob, (route) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ errors: [{ message: 'arranged failure' }] }) }))
 
   /**
-   * Load `/reader` and resolve once the named client read has LANDED.
+   * Load `/reader` and resolve once the named client read has LANDED. Returns
+   * whether it did, so a leg can assert that its fault was really applied.
    *
    * The wait is on `requestfinished` rather than on the route handler, because
    * fulfilling a route says the fault was applied and says nothing about the
@@ -234,8 +235,9 @@ try {
   const gotoReaderAwaiting = async (match) => {
     const landed = page.waitForEvent('requestfinished', { predicate: (req) => match(req.url()), timeout: 15000 }).catch(() => null)
     await page.goto(`${BASE}/reader`, { waitUntil: 'domcontentloaded' })
-    await landed
+    const didLand = Boolean(await landed)
     await sleep(600)
+    return didLand
   }
 
   const isUnread = (url) => url.includes('/app-reader/unread')
@@ -271,7 +273,7 @@ try {
   // `/api/users/me` is answering 500 to the list read as well.
   await faultWith('**/api/users/me*', 500)
   await faultWith('**/app-reader/unread*', 500)
-  await gotoReaderAwaiting(isMe)
+  assert(await gotoReaderAwaiting(isMe), 'C: the current-user read was made, so the 500 was applied')
 
   assert(new URL(page.url()).pathname === '/reader', 'C: a 500 on the current-user read does NOT navigate to /login')
   assert((await emptyState.getAttribute('data-variant')) === 'error', 'C: it is reported as a failed load instead')
@@ -283,7 +285,7 @@ try {
   // those two guesses throws away the user's place in the list.
   await page.unroute('**/api/users/me*')
   await faultWith('**/api/users/me*', 401)
-  await gotoReaderAwaiting(isMe)
+  assert(await gotoReaderAwaiting(isMe), 'D: the current-user read was made, so the 401 was applied')
 
   assert(new URL(page.url()).pathname === '/reader', 'D: a 401 on the current-user read does NOT navigate to /login')
   assert((await emptyState.getAttribute('data-variant')) === 'error', 'D: the 401 is reported as a failed load, exactly like the 500')
@@ -312,7 +314,7 @@ try {
   // is the one helper that refuses that value.
   await page.unroute('**/api/users/me*')
   await page.route('**/api/users/me*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '' }))
-  await gotoReaderAwaiting(isMe)
+  assert(await gotoReaderAwaiting(isMe), 'F: the current-user read was made, so the empty body was served')
   assert(new URL(page.url()).pathname === '/reader', 'F: a SUCCESSFUL current-user read with an EMPTY body does NOT navigate to /login')
 
   // =====================================================================

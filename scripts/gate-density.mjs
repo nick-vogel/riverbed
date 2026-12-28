@@ -191,6 +191,7 @@ const fit = Math.floor(listH / HEIGHTS.comfortable)
 assert(fit >= 6, `(a2) >= 6 comfortable rows fit in the visible pane at 1440x900 (list ${listH}px / ${HEIGHTS.comfortable}px = ${fit} rows)`)
 
 // ---- (c) the control is inert (absent) on grid ----
+assert((await page.locator('[data-testid="density-toggle"]').count()) === 1, '(c) density control is present on list')
 await page.click('[data-testid="layout-grid"]')
 await sleep(300)
 assert((await page.locator('[data-testid="density-toggle"]').count()) === 0, '(c) density control is absent on grid')
