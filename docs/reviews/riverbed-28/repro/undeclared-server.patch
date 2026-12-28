@@ -1,0 +1,13 @@
+diff --git a/scripts/gate-lane-mismatch.mjs b/scripts/gate-lane-mismatch.mjs
+index b1eeda6..ef9cf09 100644
+--- a/scripts/gate-lane-mismatch.mjs
++++ b/scripts/gate-lane-mismatch.mjs
+@@ -50,7 +50,7 @@ const assert = (cond, m) => {
+ 
+ // --- positive control --------------------------------------------------------
+ 
+-const lane = await requireLane({ server: true, mail: true })
++const lane = await requireLane({ mail: true })
+ console.log(
+   `gate-lane-mismatch: lane ${lane.name} — ${lane.base} is paired with ${redact(lane.mongo)}, ` +
+     `mailbox ${lane.mailpit} is ${mailpitContainerFor(lane.name)}`,
