@@ -257,10 +257,9 @@ const afterUrl = updated.json?.url
 const after = await fetchImageBytes(afterUrl)
 assert(isImage(after), '(e) the replaced favicon bytes are still a valid image')
 // The URL is re-read from the doc above, so a rename is FOLLOWED here rather
-// than observed. This is the assertion that observes it: without
-// `overwriteExistingFiles: true` on the byte-carrying update in
-// `revalidateDomain`, Payload writes the replacement to `<domain>-1.ico` and
-// every URL already rendered into a sidebar 404s. Item 20 in
+// than observed. This is the assertion that observes it. EXPECTED RED on
+// `payload@4.0.0-beta.15` with local storage: Payload renames the file even though
+// `revalidateDomain` passes `overwriteExistingFiles: true`. Item 20 in
 // `docs/payload-v4-feedback.md`.
 assert(afterUrl === beforeUrl, `(e) the favicon URL is unchanged across the replacement (${beforeUrl} → ${afterUrl})`)
 assert(sha(before) !== sha(after), '(e) refresh past the TTL replaced the stored blob with the new icon (bytes changed)')
