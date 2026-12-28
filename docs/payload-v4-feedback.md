@@ -436,7 +436,7 @@ changes its icon. Its comment now says so, and says not to remove the flag on th
 header still covers the defect.
 
 **A guard test is added for this item, because nothing else fails when the flag is deleted.**
-`src/lib/faviconResolverOverwrite.test.ts` calls `revalidateDomain` with a Payload stand-in and a
+`src/lib/faviconResolverReddit.test.ts` calls `revalidateDomain` with a Payload stand-in and a
 stubbed fetch, and asserts that the one `payload.update` carrying a `file` also carries
 `overwriteExistingFiles: true`. It was proven by removing the flag and watching it fail. The reader
 gate suite does not cover this on its own, and the earlier note in this section claiming it did was

@@ -1,0 +1,13 @@
+diff --git a/src/app/_frontend/readerFixtureAdapter.ts b/src/app/_frontend/readerFixtureAdapter.ts
+index 981973c..3141ffe 100644
+--- a/src/app/_frontend/readerFixtureAdapter.ts
++++ b/src/app/_frontend/readerFixtureAdapter.ts
+@@ -412,7 +412,7 @@ export function createFixtureAdapter(): FixtureAdapter {
+       // and the Retry control is reachable whenever a row renders.
+       const save = outbox.find((s) => s.id === saveId)
+       if (save) {
+-        save.status = 'pending'
++        save.status = 'error'
+         save.errorReason = null
+       }
+       return Promise.resolve()

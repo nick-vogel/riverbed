@@ -1,0 +1,13 @@
+diff --git a/src/lib/pollFeeds.ts b/src/lib/pollFeeds.ts
+index 54924ef..09c4114 100644
+--- a/src/lib/pollFeeds.ts
++++ b/src/lib/pollFeeds.ts
+@@ -456,7 +456,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
+     // that was already throttled keeps its bounded retry. Reading
+     // `feed.rateLimitedAt` here is correct precisely because `feed` is the
+     // pre-poll document.
+-    const markLive = result.status > 0 ? false : feed.rateLimitedAt != null
++    const markLive = feed.rateLimitedAt != null
+     // A FEED'S EFFECTIVE PERIOD CHANGES HERE, and that is the point (FR-A10).
+     // The hash-derived jitter is added on top of the configured interval, so an
+     // hourly feed now polls every 60, 75, 90 or 105 minutes rather than every

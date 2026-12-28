@@ -246,6 +246,9 @@ describe('clampExtractedHtml', () => {
     const html = `<p>${'z'.repeat(CAP)}</p>`
     const out = clamp(html, `https://example.com/${'u'.repeat(5000)}`)
     expect(out.length).toBeLessThanOrEqual(CAP)
+    // The cap alone holds without the bound: the marker is then dropped whole.
+    expect(out).toContain('[Truncated. Full article at https://example.com/u')
+    expect(out).toContain('…]')
   })
 
   it('never splits a surrogate pair at the cut', () => {

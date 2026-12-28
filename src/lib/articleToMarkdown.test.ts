@@ -273,23 +273,23 @@ describe('convertArticleHtml — totality (never throws)', () => {
 
 })
 
+const hasUnclosedFence = (md: string): boolean => {
+  let open: number | null = null
+  for (const raw of md.split('\n')) {
+    const m = /^ {0,3}(`{3,})(.*)$/.exec(raw.trimEnd())
+    if (!m) continue
+    if (open === null) { if (!m[2].includes('`')) open = m[1].length }
+    else if (m[1].length >= open && m[2].trim() === '') open = null
+  }
+  return open !== null
+}
+
 describe('truncateRendered — cap-aware truncation (AC 5)', () => {
   const URL = 'https://example.com/a-long-article-slug'
   // Stands in for the real template shape: a header block plus {{content}}.
   const header = ['---', 'title: A piece', `url: ${URL}`, 'why: worth keeping', '---', ''].join('\n')
   const body = (n: number) =>
     Array.from({ length: n }, (_, i) => `Paragraph ${i} with a reasonable amount of prose in it.`).join('\n\n')
-
-  const hasUnclosedFence = (md: string): boolean => {
-    let open: number | null = null
-    for (const raw of md.split('\n')) {
-      const m = /^ {0,3}(`{3,})(.*)$/.exec(raw.trimEnd())
-      if (!m) continue
-      if (open === null) { if (!m[2].includes('`')) open = m[1].length }
-      else if (m[1].length >= open && m[2].trim() === '') open = null
-    }
-    return open !== null
-  }
 
   it('leaves a normal-sized note untouched, with no marker', () => {
     const rendered = header + body(5)
@@ -421,16 +421,6 @@ describe('truncateRendered — fence scanning distinguishes openers from closers
   const prose = (n: number) =>
     Array.from({ length: n }, (_, i) => `Prose line ${i} carrying enough text to matter.`).join('\n')
 
-  const hasUnclosed = (md: string): boolean => {
-    let open: number | null = null
-    for (const raw of md.split('\n')) {
-      const m = /^ {0,3}(`{3,})(.*)$/.exec(raw.trimEnd())
-      if (!m) continue
-      if (open === null) { if (!m[2].includes('`')) open = m[1].length }
-      else if (m[1].length >= open && m[2].trim() === '') open = null
-    }
-    return open !== null
-  }
   // The closer this module appends is always a fence line on its own line.
   const endsWithAppendedFence = (out: string): boolean => {
     const body = out.slice(0, out.indexOf('\n\n[Truncated.'))
@@ -445,7 +435,7 @@ describe('truncateRendered — fence scanning distinguishes openers from closers
     const rendered = `Intro.\n\n\`\`\`\`\n\`\`\`\n\`\`\`\`\n\n${prose(200)}`
     const out = truncateRendered(rendered, 2000, URL)
     expect(out.length).toBeLessThanOrEqual(2000)
-    expect(hasUnclosed(out)).toBe(false)
+    expect(hasUnclosedFence(out)).toBe(false)
     expect(endsWithAppendedFence(out)).toBe(false)
   })
 
@@ -454,7 +444,7 @@ describe('truncateRendered — fence scanning distinguishes openers from closers
     // unclosed and appends a spurious fence to a balanced note.
     const rendered = `Intro.\n\n\`\`\`\ncode line\n\`\`\`\`\n\n${prose(200)}`
     const out = truncateRendered(rendered, 2000, URL)
-    expect(hasUnclosed(out)).toBe(false)
+    expect(hasUnclosedFence(out)).toBe(false)
     expect(endsWithAppendedFence(out)).toBe(false)
   })
 
@@ -464,7 +454,7 @@ describe('truncateRendered — fence scanning distinguishes openers from closers
     // block opened and append a closer to a balanced note.
     const rendered = `Intro.\n\n\`\`\`inline\`\`\`\n\n${prose(200)}`
     const out = truncateRendered(rendered, 2000, URL)
-    expect(hasUnclosed(out)).toBe(false)
+    expect(hasUnclosedFence(out)).toBe(false)
     expect(endsWithAppendedFence(out)).toBe(false)
   })
 
@@ -478,7 +468,7 @@ describe('truncateRendered — fence scanning distinguishes openers from closers
     const hostile = convertArticleHtml(`<pre>${'`'.repeat(200_000)}</pre>`)
     const out = truncateRendered(hostile, 1000, 'https://evil.example.com/a')
     expect(out.length).toBeLessThanOrEqual(1000)
-    expect(hasUnclosed(out)).toBe(false)
+    expect(hasUnclosedFence(out)).toBe(false)
   })
 
   it('holds the cap across fence-shaped content at many caps', () => {
@@ -502,7 +492,7 @@ describe('truncateRendered — fence scanning distinguishes openers from closers
         // fits comes back verbatim, and repairing a caller's own unbalanced
         // markup is not this function's job — two of these samples are
         // deliberately unbalanced to begin with.
-        if (sample.length > cap) expect(hasUnclosed(out), where).toBe(false)
+        if (sample.length > cap) expect(hasUnclosedFence(out), where).toBe(false)
 
         // A truncation must be a PREFIX of its input, modulo the fence closer
         // this module may append. Cheap to assert and it pins the property most

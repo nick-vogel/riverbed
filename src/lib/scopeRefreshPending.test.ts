@@ -1,7 +1,7 @@
 import type { Payload } from 'payload'
 import { describe, expect, it } from 'vitest'
 
-import { readPendingKick } from './scopeRefresh'
+import { readPendingKick, writeRefreshOutcome } from './scopeRefresh'
 
 // Reusing an in-flight kick instead of stacking a second one.
 //
@@ -145,7 +145,6 @@ const mkWriteHarness = (existing: Record<string, unknown> | null) => {
 
 describe('writeRefreshOutcome ownership', () => {
   it('leaves the row reporting our terminal when the row is already ours', async () => {
-    const { writeRefreshOutcome } = await import('./scopeRefresh')
     const { payload, row } = mkWriteHarness({ id: 'row-1', user: 'u1', status: 'pending', jobId: 'job-1' })
 
     await writeRefreshOutcome(payload, 'u1', 'ok', 'job-1')
@@ -156,7 +155,6 @@ describe('writeRefreshOutcome ownership', () => {
   it('leaves a row owned by a DIFFERENT job exactly as it was', async () => {
     // The sibling case. Its fetched items are already persisted; only its report
     // is dropped, and the owner's report is the one the user is waiting for.
-    const { writeRefreshOutcome } = await import('./scopeRefresh')
     const seeded = { id: 'row-1', user: 'u1', status: 'pending', jobId: 'job-OTHER' }
     const { payload, row } = mkWriteHarness(seeded)
 
@@ -169,7 +167,6 @@ describe('writeRefreshOutcome ownership', () => {
     // The enqueue write is the ownership transfer, so it must not be guarded —
     // otherwise the first kick of a session would own the row forever and no
     // later kick could ever report.
-    const { writeRefreshOutcome } = await import('./scopeRefresh')
     const { payload, row } = mkWriteHarness({ id: 'row-1', user: 'u1', status: 'ok', jobId: 'job-OTHER' })
 
     await writeRefreshOutcome(payload, 'u1', 'pending', 'job-NEW')
@@ -180,7 +177,6 @@ describe('writeRefreshOutcome ownership', () => {
   it('creates the row for a user who has never refreshed', async () => {
     // The other branch of the upsert. Without it the first kick of a new account
     // reports nothing at all and the client waits out its poll.
-    const { writeRefreshOutcome } = await import('./scopeRefresh')
     const { payload, row } = mkWriteHarness(null)
 
     await writeRefreshOutcome(payload, 'u1', 'pending', 'job-1')

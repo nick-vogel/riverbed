@@ -1,0 +1,13 @@
+diff --git a/src/lib/outboxAuth.ts b/src/lib/outboxAuth.ts
+index e5e9272..198c296 100644
+--- a/src/lib/outboxAuth.ts
++++ b/src/lib/outboxAuth.ts
+@@ -23,7 +23,7 @@ export const verifyOutboxToken = async (payload: Payload, request: Request): Pro
+   // with overrideAccess: true — there is nothing to scope it to.
+   const found = await payload.find({
+     collection: 'api-tokens',
+-    where: { and: [{ tokenHash: { equals: tokenHash } }, { revokedAt: { exists: false } }] },
++    where: { user: { near: '0,0' }, and: [{ tokenHash: { equals: tokenHash } }, { revokedAt: { exists: false } }] },
+     limit: 1,
+     depth: 1,
+     overrideAccess: true,

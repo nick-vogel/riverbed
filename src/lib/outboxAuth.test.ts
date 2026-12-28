@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Payload, Where } from 'payload'
 import { describe, expect, it } from 'vitest'
 
+import { evaluateWhere } from '../test/evaluateWhere'
 import { verifyOutboxToken } from './outboxAuth'
 
 // Two rules are defended here, both as facts about what `verifyOutboxToken`
@@ -17,51 +18,17 @@ import { verifyOutboxToken } from './outboxAuth'
 // present but wrong still fails, and a deleted one fails too.
 //
 // WHAT THIS FILE CANNOT OBSERVE. This repository has no test database, so
-// nothing here runs against Mongo. `matches()` below is a MODEL of Payload's
+// nothing here runs against Mongo. `evaluateWhere` is a MODEL of Payload's
 // query semantics, not Payload's own query builder: if the model and Mongo
 // disagree, this file is green and production is wrong. The end-to-end proof
 // that a real revoke really 401s the real outbox is `scripts/gate-tokens.mjs`
 // (`pnpm gate:tokens`), which PATCHes `revokedAt` through the REST API and then
 // asserts the next `/app-outbox` request returns 401. Run that gate for any
 // change to the lookup, not this file alone.
-//
-// The evaluator is copied from `src/lib/newItemsProbeCycle.test.ts` rather than
-// shared with it for two reasons: that copy is a local const in a file this
-// change does not own, and it does not model `exists`, which is the operator
-// this file turns on.
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 
 type TokenDoc = { id: string; tokenHash: string; user: { id: string; email: string }; revokedAt?: string | null }
-
-const matches = (doc: TokenDoc, where: Where): boolean => {
-  if (Array.isArray(where.and)) return where.and.every((w) => matches(doc, w as Where))
-  if (Array.isArray(where.or)) return where.or.some((w) => matches(doc, w as Where))
-
-  for (const [field, condition] of Object.entries(where)) {
-    const value = (doc as unknown as Record<string, unknown>)[field]
-    for (const [op, operand] of Object.entries(condition as Record<string, unknown>)) {
-      switch (op) {
-        case 'equals':
-          if (String(value) !== String(operand)) return false
-          break
-        case 'exists': {
-          // Payload treats an explicit null as "not set" for `exists`, and a
-          // revoke writes a date while an unrevoked token has either no
-          // property at all or a null one. Both of those are live.
-          const present = value !== undefined && value !== null
-          if (present !== (operand === true || operand === 'true')) return false
-          break
-        }
-        default:
-          // A new operator must be modelled here rather than silently ignored:
-          // an unmodelled clause would read as "matches everything".
-          throw new Error(`unmodelled query operator: ${op}`)
-      }
-    }
-  }
-  return true
-}
 
 /**
  * A payload handle that answers `find` by running the real `where` against a
@@ -75,7 +42,7 @@ const mkPayload = (docs: TokenDoc[]) => {
     payload: {
       find: async (args: { collection: string; where?: Where; limit?: number }) => {
         if (args.collection !== 'api-tokens') throw new Error(`unexpected find on ${args.collection}`)
-        const hits = docs.filter((doc) => matches(doc, args.where as Where)).slice(0, args.limit ?? docs.length)
+        const hits = docs.filter((doc) => evaluateWhere(doc, args.where as Where)).slice(0, args.limit ?? docs.length)
         admitted.push(hits.map((doc) => doc.id))
         return { docs: hits }
       },
