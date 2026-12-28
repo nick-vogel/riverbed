@@ -272,6 +272,61 @@ describe('an action on a feed', () => {
   })
 })
 
+// Each change to a feed is held here until the test answers it, so two can overlap.
+// WHAT THESE CANNOT OBSERVE: how the server answers a repeated request. The refusals
+// are stubs. `docs/reviews/riverbed-45/repro/live-breaks.mjs` saw them on a real one.
+describe('two actions that overlap', () => {
+  const saved = () => Response.json({ doc: { id: 'sub-1' } })
+  const refused = () => Response.json({ errors: [{ message: 'no' }] }, { status: 403 })
+  const alerts = () => screen.queryAllByRole('alert').map((el) => el.textContent)
+
+  const openTwoFeeds = async () => {
+    let docs = ['One', 'Two'].map((title, i) => ({
+      id: `sub-${i + 1}`,
+      feed: { id: `feed-${i + 1}`, title, url: `https://feed-${i + 1}.invalid/rss` },
+      folder: null,
+    }))
+    const reads: Record<string, () => unknown> = {
+      '/api/subscriptions': () => ({ docs }),
+      '/api/folders': () => ({ docs: [{ id: 'folder-1', name: 'Tech' }] }),
+      '/app-reader/unread': () => ({ ok: true, folders: [], items: [] }),
+    }
+    const held: ((answer: Response) => void)[] = []
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (!init?.method) return Promise.resolve(Response.json(reads[url.split('?')[0]!]!()))
+      return new Promise<Response>((answer) => held.push(answer))
+    })
+    renderDom(<ManageFeedsPanel />, 1280)
+    await screen.findByText('One')
+    const answer = (nth: number, response: Response) =>
+      act(async () => {
+        held[nth]?.(response)
+        await new Promise((done) => setTimeout(done, 20))
+      })
+    return { held, answer, drop: (id: string) => (docs = docs.filter((d) => d.id !== id)) }
+  }
+  const move = (title: string) =>
+    fireEvent.change(screen.getByRole('combobox', { name: `Move ${title}` }), { target: { value: 'folder-1' } })
+
+  it('says nothing about an older move of the same feed that fails after a newer one saved', async () => {
+    const { answer } = await openTwoFeeds()
+    move('One')
+    move('One')
+    await answer(1, saved())
+    await answer(0, refused())
+    expect(alerts()).toEqual([])
+  })
+
+  it('still says a move failed when another feed was moved after it', async () => {
+    const { answer } = await openTwoFeeds()
+    move('One')
+    move('Two')
+    await answer(1, saved())
+    await answer(0, refused())
+    expect(alerts()).toEqual(['Move did not save. Try again.'])
+  })
+})
+
 // The stub cuts a list the way Payload does: 10 when no limit is named, all of them
 // for 0. WHAT THIS CANNOT OBSERVE: that the real route answers 0 that way. No gate
 // covers it. riverbed#45 checked it by hand with 205 feeds against a real Mongo.

@@ -115,10 +115,13 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     await reload()
   }
 
+  const latestMove = useRef(new Map<string, number>())
   const move = async (subId: string, folderId: string | null) => {
     clearMessages()
+    const nth = (latestMove.current.get(subId) ?? 0) + 1
+    latestMove.current.set(subId, nth)
     const ok = await moveSubscriptionFolder(subId, folderId).catch(() => false)
-    if (!ok) setError('Move did not save. Try again.')
+    if (!ok && latestMove.current.get(subId) === nth) setError('Move did not save. Try again.')
     if (ok) await reload()
   }
 
