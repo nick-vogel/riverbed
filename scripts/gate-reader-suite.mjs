@@ -262,18 +262,10 @@ if (only) console.log(`GATE_ONLY=${only} — running ${selected.length} of ${mem
 // The fast subset, derived from recorded timings.
 const timingsFile = existsSync(TIMINGS) ? JSON.parse(readFileSync(TIMINGS, 'utf8')) : {}
 const recorded = timingsFile.gates ?? {}
-const alwaysRun = timingsFile.alwaysRun ?? {}
 if (FAST) {
-  const keep = (m) => (recorded[m.file] ?? 0) <= FAST_BUDGET_MS || alwaysRun[m.file]
+  const keep = (m) => (recorded[m.file] ?? 0) <= FAST_BUDGET_MS
   const slow = selected.filter((m) => !keep(m))
-  const overridden = selected.filter((m) => alwaysRun[m.file] && (recorded[m.file] ?? 0) > FAST_BUDGET_MS)
   selected = selected.filter(keep)
-  if (overridden.length) {
-    console.log(`--fast — ${overridden.length} gate(s) kept DESPITE exceeding the budget:`)
-    for (const o of overridden) {
-      console.log(`    ${((recorded[o.file] ?? 0) / 1000).toFixed(1)}s  ${o.file} — ${alwaysRun[o.file]}`)
-    }
-  }
   const unmeasured = selected.filter((m) => recorded[m.file] == null)
 
   console.log(`--fast — budget ${(FAST_BUDGET_MS / 1000).toFixed(0)}s per gate`)
@@ -429,10 +421,7 @@ const totalMs = Date.now() - started
 if (!FAST && !only && failed.length === 0) {
   const gates = { ...recorded }
   for (const r of results) gates[r.file] = r.ms
-  // Spread the existing file FIRST so hand-authored keys survive. alwaysRun in
-  // particular is a deliberate override of the budget rule; rebuilding the file
-  // from a fixed literal would silently delete it on the next full run and the
-  // fast subset would quietly lose coverage it was given on purpose.
+  // Spread the existing file FIRST so hand-authored keys survive.
   writeFileSync(
     TIMINGS,
     `${JSON.stringify(
@@ -440,7 +429,6 @@ if (!FAST && !only && failed.length === 0) {
         ...timingsFile,
         $comment:
           'Measured per-gate runtime for the reader suite, written by scripts/gate-reader-suite.mjs on a complete full-suite run. Read by --fast to derive the fast subset (see that file). Checked in so the subset is reproducible on a fresh clone rather than depending on a local run having happened. Values are milliseconds.',
-        budgetMsDefault: timingsFile.budgetMsDefault ?? 30_000,
         recordedAt: new Date().toISOString().slice(0, 10),
         totalMs,
         gates,

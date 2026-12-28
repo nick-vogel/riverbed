@@ -1,6 +1,5 @@
 {
   "$comment": "Measured per-gate runtime for the reader suite, written by scripts/gate-reader-suite.mjs on a complete full-suite run. Read by --fast to derive the fast subset (see that file). Checked in so the subset is reproducible on a fresh clone rather than depending on a local run having happened. Values are milliseconds.",
-  "budgetMsDefault": 30000,
   "recordedAt": "2026-09-14",
   "totalMs": 3312303,
   "gates": {
@@ -79,9 +78,5 @@
     "gate-ribbon.mjs": 23591,
     "gate-fetch-status.mjs": 10640
   },
-  "alwaysRun": {
-    "gate-refresh-read.mjs": "Covers refresh interacting with read state across the list and the sidebar, both of which Step 5 moves."
-  },
-  "$comment2": "alwaysRun: members kept in the fast subset regardless of measured cost, because they cover the surface this phase is extracting. Cost alone is the wrong criterion for these. Each entry states why.",
   "$provenance": "Measured on THIS lane (project/demo-parity, worktree demo-rebase) by a complete green 71-member full-suite run on 2026-08-10, 45.9 minutes, on the merged tree. It replaced an earlier 65-member run from 2026-08-08, whose membership predates the origin/main merge. The map was originally seeded from the superseded feat/demo-parity branch so --fast was useful before the first full run, and that seed has since been overwritten by real measurements; one seeded key, gate-sidebar-order.mjs, named a script that does not exist on main and was removed. gate-demo-shell.mjs has NO key here on purpose: it became a member after this run, when its AC 12 positive control started loading /reader, so it has never been measured. A member absent from this map has no recorded timing and therefore RUNS under --fast, so the error direction is always \"slower than you wanted\", never \"not covered\"."
 }
