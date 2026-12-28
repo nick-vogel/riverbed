@@ -45,7 +45,8 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   const [refreshingFeedId, setRefreshingFeedId] = useState<string | null>(null)
   // AC 16a. Separate from `error`: a Reddit feed's Refresh did not fail, it
   // deliberately did not fetch, and rendering that through the destructive
-  // error paragraph would say the opposite of what it means.
+  // error paragraph would say the opposite of what it means. A refresh refused for
+  // coming too soon (429) is told here for the same reason.
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
 
   const latestRead = useRef(0)
@@ -122,7 +123,8 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     setRefreshingFeedId(feedId)
     const result = await refreshFeedNow(feedId).catch(() => ({ ok: false, refreshDenied: false }))
     setRefreshingFeedId(null)
-    if (!result.ok && !result.refreshDenied) setError('Refresh did not complete.')
+    if (result.refreshDenied) setRefreshNotice('You just refreshed this feed. Try again in a minute.')
+    else if (!result.ok) setError('Refresh did not complete.')
     // AC 16a, the second of the two surfaces Phase 2 excluded. A message on only
     // one of them leaves the other silently dead, which is the whole defect this
     // step closes.
@@ -353,7 +355,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       )}
       {/* `role="status"`, not `role="alert"`, and muted rather than destructive.
           Nothing went wrong: the feed is on a once-daily contract and Refresh
-          honoured it. */}
+          honoured it, or it was refreshed less than a minute ago. */}
       {refreshNotice && (
         <p role="status" data-testid="manage-refresh-notice" className="text-sm text-muted-foreground">
           {refreshNotice}

@@ -211,4 +211,13 @@ describe('an action on a feed', () => {
     await waitFor(() => expect(messages()).toEqual([]))
     expect(server.requests).toHaveLength(2)
   })
+
+  it('says a refresh came too soon without calling it an error', async () => {
+    await openWith(() => Promise.resolve(Response.json({ ok: false, error: 'rate limited' }, { status: 429 })))
+    actions.refresh()
+
+    expect((await screen.findByRole('status')).textContent).toBe('You just refreshed this feed. Try again in a minute.')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(refreshButton().disabled).toBe(false)
+  })
 })
