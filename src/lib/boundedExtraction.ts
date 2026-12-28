@@ -6,10 +6,11 @@ import { defaultFetchDeps, fetchPageHtml } from './feedFetcher'
 //
 // A fetch timeout is not sufficient, and that is the entire reason this module
 // exists. `guardedFetch` applies `AbortSignal.timeout` PER HOP across up to 6
-// hops (`MAX_REDIRECTS = 5`), each preceded by a `politeWait` sleep of up to
-// `PER_HOST_SPACING_MS = 2_000`, and none of that covers JSDOM construction or
-// the Readability parse. A 5s fetch timeout therefore permits roughly 42
-// seconds — while a user sits waiting for their save to return.
+// hops (`MAX_REDIRECTS = 5`), each preceded by a `politeWait` sleep of
+// `PER_HOST_SPACING_MS = 2_000` or more, since callers queued on one host wait
+// for the first free gap. None of that covers JSDOM construction or the
+// Readability parse. A 5s fetch timeout therefore permits 42 seconds and up,
+// while a user sits waiting for their save to return.
 //
 // The save route calls this. Its guarantee is that a save always returns
 // promptly; the article is best-effort, and a later poll self-heals a miss.

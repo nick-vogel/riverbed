@@ -381,7 +381,10 @@ const pinnedDispatcher = (address: string, family: number): Agent =>
     },
   })
 
-const lastFetchPerHost = new Map<string, number>()
+// Every request instant of the last REDDIT_SPACING_MS per group, sent or reserved.
+// All of them and not the newest: a background slot can sit a minute ahead, and
+// an interactive caller has to find the free gap before it.
+const slotsPerHost = new Map<string, number[]>()
 
 // The spacing key. Every host in the Reddit class collapses onto one key, so
 // they share one budget; every other host is its own key exactly as before.
@@ -398,34 +401,60 @@ export const hostGroupOf = (hostname: string): string =>
 const spacingFor = (group: string, scope: FetchScope): number =>
   group === 'group:reddit' && scope === 'background' ? REDDIT_SPACING_MS : PER_HOST_SPACING_MS
 
+const liveSlots = (group: string, now: number): number[] => {
+  const live = (slotsPerHost.get(group) ?? [0]).filter((at) => at > now - REDDIT_SPACING_MS)
+  slotsPerHost.set(group, live)
+  return live
+}
+
+const firstGap = (slots: number[], from: number): number =>
+  [...slots]
+    .sort((a, b) => a - b)
+    .reduce((at, slot) => (Math.abs(slot - at) < PER_HOST_SPACING_MS ? slot + PER_HOST_SPACING_MS : at), from)
+
+const releaseSlot = (group: string, at: number): void => {
+  const slots = slotsPerHost.get(group) ?? []
+  const index = slots.indexOf(at)
+  if (index !== -1) slots.splice(index, 1)
+}
+
+// Record that a request just went out for this group, without waiting. Used for
+// the second and later hops of one `guardedFetch` call, which deliberately do
+// not re-pay the budget but must still count against the next caller.
+const stampGroup = (group: string, deps: FetchDeps): void => {
+  const now = deps.now()
+  liveSlots(group, now).push(now)
+}
+
 // Reserves the caller's outbound slot BEFORE sleeping so concurrent callers
 // that converge on the same host group (for example via an unstored cross-host
 // redirect during a parallel poll cycle or OPML import) queue cleanly instead
 // of waking and firing together. `hostPool.ts` still serializes known hosts
 // upfront; this closes the remaining redirect race in one place.
 //
-// SCOPE CHANGES ONLY THE WAIT, NEVER THE WRITE. An interactive fetch still
-// UPDATES the shared map, because it really did put a request on the wire and
-// so must count against the group; it simply does not WAIT the full 60 seconds
-// itself. The consequence is deliberate: an interactive Reddit request pushes
-// the background budget forward, which is honest about what left the machine
-// rather than a bug.
-// Record that a request just went out for this group, without waiting. Used for
-// the second and later hops of one `guardedFetch` call, which deliberately do
-// not re-pay the budget but must still move the clock the next caller reads
-// without rolling back a slot already reserved by a queued caller.
-const stampGroup = (group: string, deps: FetchDeps): void => {
-  const current = lastFetchPerHost.get(group) ?? 0
-  lastFetchPerHost.set(group, Math.max(current, deps.now()))
-}
-
+// SCOPE CHANGES ONLY THE WAIT, NEVER THE WRITE. An interactive fetch takes the
+// first gap PER_HOST_SPACING_MS from every other slot, and still records its
+// own, because it really does put a request on the wire. The consequence is
+// deliberate: an interactive Reddit request pushes the NEXT background slot
+// back, which is honest about what left the machine. A background slot already
+// reserved does not move.
 const politeWait = async (group: string, scope: FetchScope, deps: FetchDeps): Promise<void> => {
+  // An `abort` listener added after the abort never fires, so a slot taken here
+  // would never be released.
+  if (deps.signal?.aborted) return
   const now = deps.now()
-  const last = lastFetchPerHost.get(group) ?? 0
-  const scheduled = Math.max(now, last + spacingFor(group, scope))
-  lastFetchPerHost.set(group, scheduled)
-  const wait = scheduled - now
-  if (wait > 0) await deps.sleep(wait)
+  const slots = liveSlots(group, now)
+  const spacing = spacingFor(group, scope)
+  const at = spacing === PER_HOST_SPACING_MS ? firstGap(slots, now) : Math.max(now, Math.max(...slots) + spacing)
+  slots.push(at)
+  if (at === now) return
+  const release = () => releaseSlot(group, at)
+  deps.signal?.addEventListener('abort', release, { once: true })
+  try {
+    await deps.sleep(at - now)
+  } finally {
+    deps.signal?.removeEventListener('abort', release)
+  }
 }
 
 // Read the response body up to `cap` bytes. The Buffer form is the ground

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { fetchFeed, hostGroupOf } from './feedFetcher'
+import { fetchFeed, fetchPageHtml, hostGroupOf } from './feedFetcher'
 
 // AC 10, the shared 60-second outbound budget for the Reddit host class.
 //
@@ -213,5 +213,117 @@ describe('concurrent callers reserve disjoint slots before sleeping', () => {
     await p2
 
     expect(wire[2].at - wire[1].at).toBeGreaterThanOrEqual(60_000)
+  })
+})
+
+// Callers that overlap, on one clock that moves only when a test runs it on. The
+// slots live in the module and outlast a test, so each start is far past the last.
+const timeline = (start: number) => {
+  let clock = start
+  const sleepers: Array<{ at: number; wake: () => void }> = []
+  const wire: Array<{ path: string; at: number }> = []
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+  const deps = (overrides: object = {}) =>
+    ({
+      now: () => clock,
+      sleep: (ms: number) => new Promise<void>((wake) => sleepers.push({ at: clock + ms, wake })),
+      lookup: async () => ({ address: '93.184.216.34' }),
+      fetchImpl: async (url: string) => {
+        wire.push({ path: new URL(url).pathname, at: clock - start })
+        return new Response(RSS, { status: 200, headers: { 'content-type': 'text/html' } })
+      },
+      ...overrides,
+    }) as never
+  /** Move to `offset` past the start, waking every sleeper due by then, in order. */
+  const runTo = async (offset: number) => {
+    await settle()
+    for (;;) {
+      sleepers.sort((a, b) => a.at - b.at)
+      if (!sleepers[0] || sleepers[0].at > start + offset) break
+      const next = sleepers.shift()!
+      clock = next.at
+      next.wake()
+      await settle()
+    }
+    clock = start + offset
+  }
+  const sentAt = (path: string) => wire.find((w) => w.path === path)?.at
+  return { deps, runTo, sentAt }
+}
+
+describe('a user action while the poll cycle holds a future Reddit slot', () => {
+  it('waits for the 2s floor at most, and leaves the reserved slot where it is', async () => {
+    const t = timeline(10_000_000)
+    const poll = (path: string) => fetchFeed({ url: `https://www.reddit.com${path}`, scope: 'background' }, t.deps())
+    const calls: Promise<unknown>[] = [poll('/poll-1')]
+    await t.runTo(1_000)
+    calls.push(poll('/poll-2'))
+    await t.runTo(5_000)
+    calls.push(fetchPageHtml('https://www.reddit.com/opened', 'interactive', t.deps()))
+    await t.runTo(6_000)
+    calls.push(fetchPageHtml('https://old.reddit.com/saved', 'interactive', t.deps()))
+    await t.runTo(200_000)
+    await Promise.all(calls)
+
+    expect(t.sentAt('/poll-1')).toBe(0)
+    expect(t.sentAt('/opened')).toBe(5_000)
+    expect(t.sentAt('/saved')).toBe(7_000)
+    expect(t.sentAt('/poll-2')).toBe(60_000)
+  })
+
+  it('steps past a reserved slot it would otherwise land on', async () => {
+    const t = timeline(20_000_000)
+    const poll = (path: string) => fetchFeed({ url: `https://www.reddit.com${path}`, scope: 'background' }, t.deps())
+    const calls: Promise<unknown>[] = [poll('/poll-1')]
+    await t.runTo(1_000)
+    calls.push(poll('/poll-2'))
+    await t.runTo(59_000)
+    calls.push(fetchPageHtml('https://www.reddit.com/opened', 'interactive', t.deps()))
+    await t.runTo(200_000)
+    await Promise.all(calls)
+
+    expect(t.sentAt('/poll-2')).toBe(60_000)
+    expect(t.sentAt('/opened')).toBe(62_000)
+  })
+})
+
+describe('a caller that gives up', () => {
+  it('while it waits, does not hold its slot against the next caller', async () => {
+    const t = timeline(30_000_000)
+    const page = (path: string, signal?: AbortSignal) =>
+      fetchPageHtml(`https://busy.example${path}`, 'interactive', t.deps({ signal }))
+    const calls: Promise<unknown>[] = [page('/first')]
+    await t.runTo(100)
+    const gaveUp = new AbortController()
+    for (let i = 0; i < 5; i += 1) calls.push(page(`/gave-up-${i}`, gaveUp.signal))
+    await t.runTo(200)
+    gaveUp.abort()
+    calls.push(page('/next'))
+    await t.runTo(60_000)
+    await Promise.allSettled(calls)
+
+    expect(t.sentAt('/gave-up-0')).toBeUndefined()
+    expect(t.sentAt('/next')).toBe(2_000)
+  })
+
+  it('before its wait begins, reserves nothing and still reports the abort', async () => {
+    const t = timeline(40_000_000)
+    const url = (path: string) => `https://early.example${path}`
+    const calls: Promise<unknown>[] = [fetchPageHtml(url('/first'), 'interactive', t.deps())]
+    await t.runTo(100)
+    const gaveUp = new AbortController()
+    const lookup = async () => {
+      gaveUp.abort()
+      return { address: '93.184.216.34' }
+    }
+    const aborted = fetchFeed({ url: url('/gave-up'), scope: 'interactive' }, t.deps({ signal: gaveUp.signal, lookup }))
+    await t.runTo(200)
+    calls.push(fetchPageHtml(url('/next'), 'interactive', t.deps()))
+    await t.runTo(60_000)
+    await Promise.all(calls)
+
+    expect(await aborted).toMatchObject({ error: expect.stringContaining('aborted by caller') })
+    expect(t.sentAt('/gave-up')).toBeUndefined()
+    expect(t.sentAt('/next')).toBe(2_000)
   })
 })
