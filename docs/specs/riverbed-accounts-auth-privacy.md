@@ -960,7 +960,9 @@ Decided, 2026-08-19, logged as a Jira comment on RVBD-53 and made durable here.
   accounts without any view into what anyone reads.
 - **Public copy:** verified 2026-08-19 that `riverbedfeed.com/privacy` and the homepage claim no
   encryption and promise none ("we don't sell your data", "no third-party ad trackers", "your
-  saved articles never reach our servers as content"). Nothing to change (AC10).
+  saved articles never reach our servers as content"). Nothing to change (AC10). **Corrected
+  2026-12-27 (#19):** this check covered encryption only. The saved-articles line was false, because
+  the server fetches and stores the article, and the copy now says so.
 - **Revisit triggers:** the app moves off `main-box`, or the instance gains more than one real
   user. Either reopens the question; until then the decision stands.
 

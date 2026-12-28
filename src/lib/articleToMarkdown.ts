@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import type TurndownServiceType from 'turndown'
 
 import { collapseLineBreaks } from './captureTemplate'
+import { cutTo } from './cutText'
 
 // SERVER-ONLY. Do not import this module from a client bundle.
 //
@@ -202,7 +203,7 @@ const buildMarker = (sourceUrl: string): string => {
   // rendered note on its own line: interpolated raw, a URL carrying
   // `\nextraction: ok` states a fact about the capture the template author
   // never wrote. Same helper, same reason, as the {{url}} token itself.
-  const url = collapseLineBreaks(typeof sourceUrl === 'string' ? sourceUrl : '')
+  const url = collapseLineBreaks(sourceUrl)
   // Through cutTo, not a bare slice: `sourceUrl` is the feed item's link, so it
   // is untrusted input, and an IRI containing an astral character split here
   // would seal a lone surrogate mid-marker where nothing downstream can trim it.
@@ -223,8 +224,6 @@ const buildMarker = (sourceUrl: string): string => {
 // `length <= cap` is the invariant that must never break: exceeding it is a
 // Payload validation error, which would 500 the save.
 export const truncateRendered = (rendered: string, cap: number, sourceUrl: string): string => {
-  if (typeof rendered !== 'string') return ''
-  if (!Number.isFinite(cap) || cap <= 0) return ''
   if (rendered.length <= cap) return rendered
 
   const marker = buildMarker(sourceUrl)
@@ -273,7 +272,7 @@ export const truncateRendered = (rendered: string, cap: number, sourceUrl: strin
 // The cuts this function makes internally are the ones a caller cannot repair
 // afterwards: the closer gets appended on top, so a split surrogate pair ends up
 // sealed in the MIDDLE of the output where a trailing trim can no longer see it.
-// Hence cutTo, never a bare slice.
+// Hence cutTo, never a bare slice, for every length-reducing cut in this file.
 const closeOpenFence = (body: string, budget: number): string => {
   let current = cutTo(body, budget)
 
@@ -306,36 +305,6 @@ const closeOpenFence = (body: string, budget: number): string => {
   // Unreachable for the same reason as the re-check above; a backstop, not live
   // logic, so the budget can never be exceeded by falling out of the loop.
   return scanFences(current) === null ? current : ''
-}
-
-// The single cutting primitive. Cuts to `end`, clamping a negative bound to 0
-// (a negative end would otherwise trim from the far side of the string), then
-// backs off any dangling remnant. Every length-reducing cut in this module goes
-// through it — the marker's URL bound and the line-boundary cut included, both
-// of which were bare slices until a review found the first one splitting an
-// astral character in an attacker-supplied URL.
-const cutTo = (text: string, end: number): string =>
-  text.length <= end ? text : trimDanglingCodepoint(text.slice(0, Math.max(0, end)))
-
-// A hard character cut can split a surrogate pair, leaving a lone high surrogate
-// that renders as U+FFFD in the vault, or strand a zero-width joiner so an emoji
-// sequence ends mid-join. Drop the dangling remnant, which is at most a couple of
-// characters and always at the end of whatever was just cut. Call it through
-// cutTo rather than directly, so it lands on every cut and not just the last one.
-//
-// U+FE0F is deliberately NOT stripped. It is a variation selector modifying the
-// character BEFORE it, so if that character survived the cut the selector is
-// legitimate content — trimming it silently rewrites `⚠️` to `⚠`.
-const trimDanglingCodepoint = (text: string): string => {
-  let end = text.length
-  while (end > 0) {
-    const code = text.charCodeAt(end - 1)
-    const isLoneHighSurrogate = code >= 0xd800 && code <= 0xdbff
-    const isDanglingJoiner = code === 0x200d
-    if (!isLoneHighSurrogate && !isDanglingJoiner) break
-    end -= 1
-  }
-  return end === text.length ? text : text.slice(0, end)
 }
 
 // Tracks fenced blocks the way a markdown renderer does, returning the backtick

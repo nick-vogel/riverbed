@@ -1,5 +1,6 @@
 import type { Access, PayloadRequest } from 'payload'
 
+import { relId } from '../lib/relId'
 import { isAdminUser } from './roles'
 
 // Feeds and items are shared documents; a reader may only see the ones behind
@@ -16,7 +17,7 @@ const subscribedFeedIds = async (req: PayloadRequest): Promise<string[]> => {
     overrideAccess: false,
     req,
   })
-  return subs.docs.map((d) => String(typeof d.feed === 'object' && d.feed ? d.feed.id : d.feed))
+  return subs.docs.map((d) => String(relId(d.feed)))
 }
 
 export const canReadFeed: Access = async ({ req }) => {

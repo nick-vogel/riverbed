@@ -590,8 +590,8 @@ try {
 // This runs in its own browser because the default font size is a launch-time
 // Blink setting, not a context option.
 //
-// globals.css: `@custom-variant md (@media (width >= theme(--breakpoint-md)))`
-// with `--breakpoint-md: 48rem`. `rem` in a media query resolves against the
+// globals.css declares `--breakpoint-md: 48rem`, which Tailwind builds the `md:`
+// variant from. `rem` in a media query resolves against the
 // browser's DEFAULT font size, so at Chrome's "Very large" (24px) the md
 // breakpoint is 1152px, not 768px.
 //

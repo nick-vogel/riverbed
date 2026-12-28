@@ -34,14 +34,19 @@ export const faviconPath = (name: string, dir: string = FAVICON_DIR()): string |
   return target
 }
 
+/** The extension each favicon type is stored under. A type not listed here cannot be served. */
+export const FAVICON_EXTENSIONS: Record<string, string> = {
+  'image/png': 'png',
+  'image/x-icon': 'ico',
+  'image/gif': 'gif',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/svg+xml': 'svg',
+}
+
 const TYPES: Record<string, string> = {
-  ico: 'image/x-icon',
-  png: 'image/png',
-  gif: 'image/gif',
-  jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
+  ...Object.fromEntries(Object.entries(FAVICON_EXTENSIONS).map(([type, ext]) => [ext, type])),
 }
 
 /** Content-Type for a favicon filename; a generic binary type when unknown. */

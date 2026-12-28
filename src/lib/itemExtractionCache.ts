@@ -2,6 +2,7 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import { ITEMS_EXTRACTED_HTML_MAX } from './captureLimits'
 import { collapseLineBreaks } from './captureTemplate'
+import { cutTo } from './cutText'
 
 // A pathological source URL cannot be allowed to eat the whole budget.
 const MAX_MARKER_URL = 200
@@ -19,23 +20,6 @@ const MAX_MARKER_URL = 200
 // this function chased, arriving through the one input nobody had escaped.
 const escapeHtmlText = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-// Cut to `end` without splitting a surrogate pair or stranding a zero-width
-// joiner. A lone high surrogate renders as U+FFFD in the vault, and the cut
-// here is sealed mid-document where nothing downstream can trim it.
-const trimDangling = (text: string): string => {
-  let cut = text
-  while (cut.length > 0) {
-    const code = cut.charCodeAt(cut.length - 1)
-    const loneHighSurrogate = code >= 0xd800 && code <= 0xdbff
-    if (!loneHighSurrogate && code !== 0x200d) break
-    cut = cut.slice(0, -1)
-  }
-  return cut
-}
-
-const cutTo = (text: string, end: number): string =>
-  text.length <= end ? text : trimDangling(text.slice(0, Math.max(0, end)))
 
 // Bring extracted HTML within the field that stores it, rather than letting the
 // write fail.
@@ -82,8 +66,6 @@ export const clampExtractedHtml = (
   sourceUrl: string,
   cap: number = ITEMS_EXTRACTED_HTML_MAX,
 ): string => {
-  if (typeof html !== 'string') return ''
-  if (!Number.isFinite(cap) || cap <= 0) return ''
   if (html.length <= cap) return html
 
   // Collapse line breaks BEFORE the bound, the same ordering buildMarker uses,
@@ -93,7 +75,7 @@ export const clampExtractedHtml = (
   // ungated third-party behavior is exactly how the raw-URL hole in the OTHER
   // marker survived a full review. Nothing else about this function changes: the
   // marker stays PREPENDED and the URL stays escaped.
-  const url = collapseLineBreaks(typeof sourceUrl === 'string' ? sourceUrl : '')
+  const url = collapseLineBreaks(sourceUrl)
   // Bound first, then escape: escaping expands the string, and `marker.length`
   // has to be the length of what actually gets prepended for the budget below
   // to hold.
@@ -103,11 +85,9 @@ export const clampExtractedHtml = (
   const budget = cap - marker.length
   if (budget <= 0) return cutTo(html, cap)
 
-  const out = marker + cutTo(html, budget)
-  // Structural, not emergent: exceeding the cap is the validation error this
-  // whole function exists to prevent. `marker.length + budget` is the cap by
-  // construction, so this is a backstop rather than live logic.
-  return out.length <= cap ? out : cutTo(out, cap)
+  // Never over the cap: `marker.length + budget` is the cap, and cutTo only
+  // shortens.
+  return marker + cutTo(html, budget)
 }
 
 // Best-effort write of an extraction result onto the shared item.
@@ -144,7 +124,7 @@ export const cacheExtractionResult = async (
   req: PayloadRequest,
   itemId: string,
   result: { status: 'ok'; html: string } | { status: 'failed' },
-  sourceUrl = '',
+  sourceUrl: string,
 ): Promise<{ cached: boolean; error?: string }> => {
   try {
     await payload.update({

@@ -9,8 +9,8 @@ const ROWS = [
   {
     motif: "river", eyebrow: "Your feeds",
     title: "Bring everything over, keep your shape",
-    body: "Import an OPML export from Feedly, NetNewsWire, or Inoreader and map each source folder to a Riverbed folder on the way in. Read in a clean river with condensed, comfortable, or full density — whatever the moment wants.",
-    points: ["OPML import with folder mapping", "Three reading densities", "Per-feed refresh and mark-all"],
+    body: "Import an OPML export from Feedly, NetNewsWire, or Inoreader and keep your folders from the file. Read in a clean river with condensed, comfortable, or full density — whatever the moment wants.",
+    points: ["OPML import that keeps your folders", "Three reading densities", "Per-feed refresh and mark-all"],
     visual: "feeds",
   },
   {
@@ -23,7 +23,7 @@ const ROWS = [
   {
     motif: "teal", eyebrow: "Your vault",
     title: "Everything you keep is a file you own",
-    body: "Each save is written to plain markdown in a vault on your own disk or synced drive — the article, the source, and your why-note. No database, no export step. Your reading outlives Riverbed because it was never locked inside it.",
+    body: "Each save is written to plain markdown in a vault on your own disk or synced drive — the article, the source, and your why-note. No export step. Your reading outlives Riverbed because it was never locked inside it.",
     points: ["Plain markdown on your disk", "No lock-in, nothing to export", "Syncs with your existing tools"],
     visual: "vault",
   },
@@ -31,10 +31,10 @@ const ROWS = [
 
 const SPOTS = [
   { icon: "rss", title: "Real RSS, no middleman", body: "Feeds are fetched on your behalf and cached on your device." },
-  { icon: "check", title: "No reading profile", body: "We don't track what you read. There's no history on our servers." },
+  { icon: "check", title: "A history you can delete", body: "Riverbed records when an article is marked read, so Recently read works. Delete your account and the record goes with it." },
   { icon: "quote", title: "Editorial reading", body: "A serif reading column tuned for long articles, not skimming." },
   { icon: "arrow", title: "Keyboard-first", body: "Move through the river, open, keep, and next — without the mouse." },
-  { icon: "info", title: "Outbox that waits", body: "Saves queue and sync when you're back online. Nothing is lost." },
+  { icon: "info", title: "Outbox that waits", body: "Each save waits until your companion app collects it, so your computer can be off when you save from your phone." },
   { icon: "play", title: "Opens in waves", body: "We bring people in gradually so the service stays fast and calm." },
 ];
 

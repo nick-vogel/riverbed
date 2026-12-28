@@ -70,20 +70,22 @@ describe('createOrRecoverFromRace', () => {
 
     const result = await call()
 
-    expect(result).toEqual({ doc: { id: 'feed-winner' }, recovered: true })
+    expect(result).toMatchObject({ doc: { id: 'feed-winner' }, recovered: true })
     expect(find.mock.calls[0][0]).toMatchObject({ collection: 'feeds', where: WHERE, limit: 1 })
   })
 
   it('reports an undefined doc when the recovery read finds nothing', async () => {
     // Not a race after all: the create failed for some other reason. Every
-    // caller turns this into its own refusal (a 500 or an `ok: false`), so the
-    // helper must not invent a document or rethrow.
-    create.mockRejectedValue(new Error('validation failed'))
+    // caller turns this into its own refusal (a 500, an `ok: false` or a rethrow
+    // of the original error), so the helper must not invent a document or throw.
+    const failure = new Error('validation failed')
+    create.mockRejectedValue(failure)
     find.mockResolvedValue({ docs: [] })
 
     const result = await call()
 
-    expect(result).toEqual({ doc: undefined, recovered: true })
+    expect(result).toEqual({ doc: undefined, recovered: true, error: failure })
+    expect(result.error).toBe(failure)
   })
 
   it('carries the access boundary through to both the create and the recovery read', async () => {

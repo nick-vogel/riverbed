@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  DEFAULT_BODY_TEMPLATE,
-  DEFAULT_FILENAME_PATTERN,
-  LEGACY_DEFAULT_BODY_TEMPLATE,
-} from './captureDefaults'
+import { DEFAULT_BODY_TEMPLATE, DEFAULT_FILENAME_PATTERN } from './captureDefaults'
 import type { CaptureVars } from './captureTemplate'
 import {
   bodyTemplateWouldFallBack,
@@ -128,27 +124,6 @@ describe('DEFAULT_BODY_TEMPLATE (the header block)', () => {
     for (const token of ['title', 'url', 'source', 'published', 'extraction', 'why', 'content']) {
       expect(DEFAULT_BODY_TEMPLATE).toContain(`{{${token}}}`)
     }
-  })
-
-  it('keeps LEGACY_DEFAULT_BODY_TEMPLATE byte-identical to the template that shipped before', () => {
-    // Step 9's migration recognizes an untouched old row by equality against
-    // this exact string. A stray edit here silently makes every such row look
-    // customized, so they keep the content-less format forever.
-    expect(LEGACY_DEFAULT_BODY_TEMPLATE).toBe(
-      '{{title}}\n{{url}}\n{{source}} - {{published}}\nwhy: {{why}}\n',
-    )
-    expect(LEGACY_DEFAULT_BODY_TEMPLATE).not.toBe(DEFAULT_BODY_TEMPLATE)
-    // The legacy string predates both new tokens; if it ever contains them the
-    // migration's "does this row already have {{content}}" branch is wrong.
-    expect(LEGACY_DEFAULT_BODY_TEMPLATE).not.toContain('{{content}}')
-    expect(LEGACY_DEFAULT_BODY_TEMPLATE).not.toContain('{{extraction}}')
-  })
-
-  it('still renders the legacy template cleanly (an un-migrated row must not break)', () => {
-    // A row the migration has not reached yet still has to render — it just
-    // renders without the article body.
-    const { ok } = renderBody(LEGACY_DEFAULT_BODY_TEMPLATE, VARS)
-    expect(ok).toBe(true)
   })
 })
 
@@ -282,8 +257,6 @@ describe('renderCapture', () => {
     const result = renderCapture({ body: '{{title}}', filenamePattern: '{{title}}-capture.md' }, VARS, savedAt)
     expect(result.markdown).toBe('Example Article')
     expect(result.markdown).not.toBe(renderBody(DEFAULT_BODY_TEMPLATE, VARS).text)
-    expect(result.bodyUsedFallback).toBe(false)
-    expect(result.filenameUsedFallback).toBe(true)
     // The save-time warning still fires: it is about the template as a whole.
     expect(result.usedFallback).toBe(true)
     expect(result.filename).toBe(renderFilename(DEFAULT_FILENAME_PATTERN, savedAt).text)
@@ -293,16 +266,14 @@ describe('renderCapture', () => {
     const result = renderCapture({ body: '{{nope}}', filenamePattern: 'YYYY-capture.md' }, VARS, savedAt)
     expect(result.filename).toBe('2026-capture.md')
     expect(result.filename).not.toBe(renderFilename(DEFAULT_FILENAME_PATTERN, savedAt).text)
-    expect(result.bodyUsedFallback).toBe(true)
-    expect(result.filenameUsedFallback).toBe(false)
     expect(result.usedFallback).toBe(true)
     expect(result.markdown).toBe(renderBody(DEFAULT_BODY_TEMPLATE, VARS).text)
   })
 
   it('reports neither half as fallen back when both render', () => {
     const result = renderCapture({ body: '{{title}}', filenamePattern: 'YYYY-capture.md' }, VARS, savedAt)
-    expect(result.bodyUsedFallback).toBe(false)
-    expect(result.filenameUsedFallback).toBe(false)
+    expect(result.markdown).toBe('Example Article')
+    expect(result.filename).toBe('2026-capture.md')
     expect(result.usedFallback).toBe(false)
   })
 
@@ -315,7 +286,6 @@ describe('renderCapture', () => {
     expect(bodyTemplateWouldFallBack(null)).toBe(false)
     expect(bodyTemplateWouldFallBack(undefined)).toBe(false)
     expect(bodyTemplateWouldFallBack(DEFAULT_BODY_TEMPLATE)).toBe(false)
-    expect(bodyTemplateWouldFallBack(LEGACY_DEFAULT_BODY_TEMPLATE)).toBe(false)
     // Agrees with what renderCaptureBody actually does, for both real var sets
     // and empty ones — the property the once-per-request shortcut relies on.
     for (const tpl of ['{{title}}', '{{nope}}', '{{content}}{{bogus}}', DEFAULT_BODY_TEMPLATE]) {

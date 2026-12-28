@@ -26,51 +26,26 @@ type CountField = Exclude<
 >
 
 /**
- * The seven counts, as an EXHAUSTIVE registry rather than a loose array.
- *
- * `Record<CountField, true>` is what makes this drift-proof in the same way
- * `PollOutcomeWrite` is: add a count to `PollOutcomes.ts`, regenerate the types,
- * and `tsc` fails HERE until the new field is listed, instead of the clearing
- * below silently skipping it forever.
- */
-const COUNT_FIELDS: Record<CountField, true> = {
-  due: true,
-  fetched: true,
-  notModified: true,
-  failed: true,
-  throttled: true,
-  rateLimited: true,
-  newItems: true,
-}
-
-/**
- * Counts to send as EXPLICIT NULL on a non-`ok` write.
+ * The seven counts as EXPLICIT NULLS, sent on every non-`ok` write.
  *
  * `payload.update` by id is a PARTIAL MERGE, so omitting a key does not clear
- * the field — it leaves whatever the previous cycle wrote. The row is a
- * singleton shared across cycles, so from the second cycle onward "no counts on
- * this write" meant "cycle N-1's counts, still sitting there under cycle N's
- * status". An operator reading the row mid-cycle saw `pending` next to a real
- * `newItems` and read it as work the RUNNING cycle had already found; a cycle
- * that then threw published the previous cycle's numbers as its failure report.
- * That is strictly worse than the all-zero row the schema refuses to default to:
- * zeros read as "finished, found nothing", stale counts read as fresh data.
+ * the field: it leaves whatever the previous cycle wrote. The row is shared
+ * across cycles, so without this an operator reading it mid-cycle would see
+ * `pending` next to the previous cycle's counts, and a cycle that threw would
+ * publish those counts as its failure report. `null` clears the field in Mongo.
  *
- * Sending `null` actually clears the field in Mongo, which is what makes the
- * collection's "absent counts are meaningful" contract true as shipped.
- *
- * Only counts the caller did NOT provide are cleared, so a future caller that
- * legitimately reports partial counts alongside a non-`ok` status still wins.
- * No caller does that today (`pollFeedsHandler` sends counts on `ok` only), and
- * this deliberately does not encode that as an assumption.
+ * `Record<CountField, null>` keeps the list complete: add a count to
+ * `PollOutcomes.ts`, regenerate the types, and `tsc` fails HERE until the new
+ * field is listed.
  */
-const clearedCounts = (data: PollOutcomeWrite): Partial<Record<CountField, null>> => {
-  if (data.status === 'ok') return {}
-  const cleared: Partial<Record<CountField, null>> = {}
-  for (const field of Object.keys(COUNT_FIELDS) as CountField[]) {
-    if (data[field] === undefined) cleared[field] = null
-  }
-  return cleared
+const NO_COUNTS: Record<CountField, null> = {
+  due: null,
+  fetched: null,
+  notModified: null,
+  failed: null,
+  throttled: null,
+  rateLimited: null,
+  newItems: null,
 }
 
 /**
@@ -80,28 +55,28 @@ const clearedCounts = (data: PollOutcomeWrite): Partial<Record<CountField, null>
  * ownership guard. That guard is per-user there because the refresh row is
  * one-per-user; here the row is one per INSTALLATION and is shared across
  * CYCLES instead, so the same clobber is available along a different axis. See
- * `ownedByAnotherCycle` below.
+ * the ownership check below.
  *
- * UPSERT, NEVER APPEND. Growth is bounded at one row by construction, which is
- * also why the row needs no index and no `where` clause: `limit: 1` on a
- * one-row collection IS the keyed lookup.
+ * UPSERT, NEVER APPEND. The row needs no `where` clause: `limit: 1` on a one-row
+ * collection IS the keyed lookup. There is no unique key behind that, so two
+ * first-ever cycles that start together would each create a row. Every read and
+ * every later write takes the same one.
  */
 export const writePollOutcome = async (payload: Payload, data: PollOutcomeWrite): Promise<void> => {
   // Every write goes out through THIS, never through the caller's raw `data`, so
   // no caller has to remember that an omitted count is a stale count. See
-  // `clearedCounts`.
-  const write: PollOutcomeWrite = { ...data, ...clearedCounts(data) }
+  // `NO_COUNTS`.
+  const write: PollOutcomeWrite = { ...(data.status === 'ok' ? {} : NO_COUNTS), ...data }
 
-  const findExisting = async () =>
-    (
-      await payload.find({
-        collection: 'poll-outcomes',
-        limit: 1,
-        depth: 0,
-        pagination: false,
-        overrideAccess: true,
-      })
-    ).docs[0]
+  const existing = (
+    await payload.find({
+      collection: 'poll-outcomes',
+      limit: 1,
+      depth: 0,
+      pagination: false,
+      overrideAccess: true,
+    })
+  ).docs[0]
 
   /**
    * OWNERSHIP: a terminal result may only be written by the cycle that
@@ -127,11 +102,7 @@ export const writePollOutcome = async (payload: Payload, data: PollOutcomeWrite)
    *
    * `pending` writes deliberately skip this: that IS the ownership transfer.
    */
-  const ownedByAnotherCycle = (row?: { jobId?: string | null }) =>
-    data.status !== 'pending' && !!data.jobId && !!row?.jobId && row.jobId !== data.jobId
-
-  const existing = await findExisting()
-  if (ownedByAnotherCycle(existing)) return
+  if (data.status !== 'pending' && data.jobId && existing?.jobId && existing.jobId !== data.jobId) return
   if (existing) {
     await payload.update({ collection: 'poll-outcomes', id: existing.id, data: write, overrideAccess: true })
     return
@@ -145,22 +116,7 @@ export const writePollOutcome = async (payload: Payload, data: PollOutcomeWrite)
   // would be rejected by validation. Now is the closest honest answer available.
   const createData = { ...write, startedAt: data.startedAt ?? new Date().toISOString() }
 
-  // Find-then-create is a race, and unlike the per-user row this one is shared
-  // by every writer in the installation. Two cycles that start together on a
-  // fresh install both find nothing and both create, and the loser's
-  // duplicate-key error would surface as a FAILED JOB rather than as the
-  // harmless collision it is. Catch it and fall through to an update: by then
-  // the winner's row exists, so there is one to update.
-  try {
-    await payload.create({ collection: 'poll-outcomes', data: createData, overrideAccess: true })
-  } catch (err) {
-    const raced = await findExisting()
-    if (!raced) throw err
-    // Same ownership rule as above. The row the winner just created can belong
-    // to a different cycle, and a terminal write has no business landing on it.
-    if (ownedByAnotherCycle(raced)) return
-    await payload.update({ collection: 'poll-outcomes', id: raced.id, data: write, overrideAccess: true })
-  }
+  await payload.create({ collection: 'poll-outcomes', data: createData, overrideAccess: true })
 }
 
 /**

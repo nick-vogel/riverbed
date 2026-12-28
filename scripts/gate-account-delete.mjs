@@ -30,6 +30,8 @@ import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { MongoClient } from 'mongodb'
 import { emptyCrossRunState, onExitCleanupFixtures } from './_fixture-cleanup.mjs'
+import { userOwnedCollections } from './lib/collection-taxonomy.mjs'
+import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { precondition } from './lib/precondition.mjs'
@@ -133,19 +135,13 @@ const ciExact = (s) => new RegExp(`^${escapeRe(s)}$`, 'i')
 // stores key some references as strings; match both representations.
 const anyId = (id) => ({ $in: [id, String(id)] })
 
-// The eight owner-scoped Payload collections, by their REAL Mongo names: the
-// mongoose adapter pluralizes `waitlist` -> `waitlists` (the other slugs are
-// already plural). `dots-seen` was here until RVBD-81 removed the collection.
-const OWNED_MONGO = [
-  'api-tokens',
-  'capture-templates',
-  'folders',
-  'item-states',
-  'opml-imports',
-  'refresh-outcomes',
-  'saves',
-  'subscriptions',
-]
+// Every owner-scoped Payload collection, by its REAL Mongo name, read from the
+// taxonomy both cleanup tools use. A new owned collection fails the
+// before-counts below until `populateOwnedStores` seeds it. A legacy collection
+// is left out: the app no longer writes it, so there is nothing to seed.
+const OWNED_MONGO = userOwnedCollections()
+  .filter((c) => !c.legacy)
+  .map((c) => c.name)
 
 const ownedCounts = async (db, payloadUserId) => {
   const out = {}
@@ -248,6 +244,11 @@ const populateOwnedStores = async (assert, ctx, email) => {
     opml: '<opml version="1.0"><head></head><body></body></opml>',
   })
   await seed('POST /app-feeds/kick-refresh records a refresh outcome', '/app-feeds/kick-refresh', { feed: feedId })
+  // The host is `.invalid`, so the add ends `failed` and creates no feed: the
+  // shared counts cannot move, and the row still holds the submitted URL. Waited
+  // to its end so the job cannot still be running when the account goes.
+  const add = await addFeedAndWait(playwrightCall(ctx.request, BASE), `https://gate-account-delete-add-${stamp}.invalid/feed`)
+  assert(add.status === 'failed', `seed via real path: POST /app-feeds/add records an add that ends failed (${add.status})`)
   await seed('POST /app-waitlist seeds a waitlist row for the same email', '/app-waitlist', { email })
 }
 
@@ -499,10 +500,10 @@ async function runConfirm() {
   }
 }
 
-// After deletion, zero remaining docs for the user in each of the nine
-// owner-scoped collections; the waitlist row matched by the deleted email is
-// gone (real collection: `waitlists`); and the shared Feeds/Items/Domains
-// counts are unchanged, proving the cascade never reached shared data.
+// After deletion, zero remaining docs for the user in every owner-scoped
+// collection; the waitlist row matched by the deleted email is gone (real
+// collection: `waitlists`); and the shared Feeds/Items/Domains counts are
+// unchanged, proving the cascade never reached shared data.
 async function runCascade() {
   const assert = assertFor('AC12')
   const EMAIL = `Gate-Account-Delete-${stamp}-Cascade@Riverbed.test`
@@ -812,9 +813,9 @@ async function runIsolation() {
   try {
     // Populate one user through the real paths of Step 6: OTP sign-in (BA
     // user + session + authOtpCounters), a passkey enrolled through /account,
-    // then populateOwnedStores' nine seeds (subscription, save, mark-read, API
-    // token, folder, capture template, OPML import, kick refresh, waitlist
-    // row), with the kicked refresh waited to a terminal outcome so a late
+    // then populateOwnedStores' ten seeds (subscription, save, mark-read, API
+    // token, folder, capture template, OPML import, kick refresh, feed add,
+    // waitlist row), with the kicked refresh waited to a terminal outcome so a late
     // job cannot write into a deleted account.
     const setupUser = async (label, ctx, page, email) => {
       const a = (cond, m) => assert(cond, `user ${label}: ${m}`)

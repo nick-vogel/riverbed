@@ -346,8 +346,8 @@ assert(await titleVisible(), 'expand: feed titles are visible again')
 
 // ---- the `md` breakpoint is in rem, so the sidebar must switch on rem ----
 //
-// `globals.css` declares `@custom-variant md (@media (width >= theme(--breakpoint-md)))`
-// with `--breakpoint-md: 48rem`, and `rem` in a media query resolves against the
+// `globals.css` declares `--breakpoint-md: 48rem`, which Tailwind builds the `md:`
+// variant from, and `rem` in a media query resolves against the
 // browser's DEFAULT font size, not the page's. So the CSS `md` boundary MOVES
 // with the reader's font setting: at Chrome's "Very large" (24px) it is 1152px.
 //

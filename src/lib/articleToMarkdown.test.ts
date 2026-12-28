@@ -375,17 +375,6 @@ describe('truncateRendered — cap-aware truncation (AC 5)', () => {
     }
   })
 
-  it('is total: bad input returns empty rather than throwing', () => {
-    for (const bad of [null, undefined, 42, {}]) {
-      expect(() => truncateRendered(bad as unknown as string, 100, URL)).not.toThrow()
-      expect(truncateRendered(bad as unknown as string, 100, URL)).toBe('')
-    }
-    for (const badCap of [0, -1, NaN, Infinity]) {
-      expect(truncateRendered('some text', badCap as number, URL)).toBe('')
-    }
-    expect(() => truncateRendered('x'.repeat(500), 100, null as unknown as string)).not.toThrow()
-  })
-
   it('uses no em-dash in the marker (product copy rule)', () => {
     const out = truncateRendered('x'.repeat(5000), 500, URL)
     expect(out).not.toContain('—')

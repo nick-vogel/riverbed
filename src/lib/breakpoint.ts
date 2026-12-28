@@ -3,8 +3,7 @@
  * from a number duplicated into JavaScript.
  *
  * Why this exists at all. `globals.css` declares
- * `@custom-variant md (@media (width >= theme(--breakpoint-md)))` with
- * `--breakpoint-md: 48rem`, and `rem` in a media query resolves against the
+ * `--breakpoint-md: 48rem`, Tailwind builds the `md:` variant from it, and `rem` in a media query resolves against the
  * browser's DEFAULT font size, not the page's. So the CSS breakpoint MOVES with
  * the reader's font setting: at Chrome's "Very large" (24px) the `md` boundary
  * is 1152px, not 768px.
