@@ -30,20 +30,12 @@
 // Env: BASE_URL.
 import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
+import { assert, countFailure, failures } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 import { precondition } from './lib/precondition.mjs'
 
 const BASE = (await requireLane({ server: true })).base
 const ROUTE_SOURCE = 'src/app/_frontend/demo.tsx'
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 // The declaration, as written. Single-quoted and on its own line, which is how
 // the route file declares it; a reformat that breaks this match fails the gate
@@ -75,7 +67,7 @@ try {
     'AC 22: the rendered banner text contains no em-dash or en-dash',
   )
 } catch (err) {
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
 } finally {
   await browser.close()

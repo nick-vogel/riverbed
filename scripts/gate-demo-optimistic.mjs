@@ -20,24 +20,15 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (e) => {
-  failures += 1
+  countFailure()
   console.error(`FAIL: uncaught page error: ${e}`)
 })
 
@@ -165,7 +156,7 @@ try {
   await Promise.all([firstOfPair, secondOfPair])
   assert(await reachesCount(0), 'AC 28: both of the pair clear the registry')
 } catch (error) {
-  failures += 1
+  countFailure()
   console.error('gate threw:', error?.message || error)
 } finally {
   await browser.close()

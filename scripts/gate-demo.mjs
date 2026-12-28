@@ -10,6 +10,7 @@
 // Also asserts zero mutating requests to the app backend across the whole walk.
 import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { requireLane } from './lib/lane.mjs'
 
@@ -21,16 +22,6 @@ const BASE = (await requireLane({ server: true })).base
 // Kept in sync with demo.tsx's ROW_HEIGHT (the reader's comfortable list-row
 // height). The scroll driver scrolls one row past to test river auto-mark.
 const ROW_H = 104
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // Golden oracle: literal, hardcoded — NOT derived from calling renderBody with
 // vars extracted by any code the demo also runs. Matches DEFAULT_BODY_TEMPLATE
@@ -179,7 +170,7 @@ const reportThrow = (err) => {
   // assertions that actually failed.
   if (reported) return
   reported = true
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
   console.error(`gate-demo: ${failures} failure(s)`)
   // Never let a wedged browser turn a failure into a hang.

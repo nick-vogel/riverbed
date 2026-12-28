@@ -38,10 +38,10 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const PHONE = { width: 375, height: 812 }
 
@@ -57,15 +57,6 @@ const DRAWER = '[data-sidebar="sidebar"][data-mobile="true"]'
 const DESKTOP_RAIL = '[data-sidebar="sidebar"]:not([data-mobile])'
 const TOOLBAR = '[data-testid="reader-toolbar"]'
 const ARTICLE_SHEET = '[data-testid="article-sheet"]'
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 // ⚠ `hasTouch` IS NOT DECORATION, and a phone-parity gate without it is testing
 // a narrow desktop window. It is what makes `(pointer: coarse)` true, and the
@@ -354,7 +345,7 @@ try {
 } catch (err) {
   // A throw is a failure, not a crash: it keeps the summary line and the exit
   // code meaningful when a mutation run blocks a later interaction.
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
 } finally {
   await browser.close()

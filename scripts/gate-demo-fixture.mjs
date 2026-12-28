@@ -24,20 +24,12 @@
 // not.
 import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { assert, countFailure, failures } from './lib/gate-setup.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 
 // Run in THIS checkout, whatever directory the caller is standing in. Must come
 // before any relative path or spawned child. See lib/repo-root.mjs.
 runFromRepoRoot()
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
 
 const path = 'src/fixtures/demoData.ts'
 const src = readFileSync(path, 'utf8')
@@ -134,7 +126,7 @@ try {
   execSync('pnpm vitest run demoData --reporter=dot', { stdio: 'inherit', cwd: process.cwd() })
   console.log('ok: demoData.test.ts — articleBodyMarkdown matches a fresh Node-side conversion')
 } catch {
-  failures += 1
+  countFailure()
   console.error('FAIL: articleBodyMarkdown is stale — re-run `node scripts/gen-demo-markdown.mjs`')
 }
 

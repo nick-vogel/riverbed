@@ -42,10 +42,10 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const PHONE = { width: 375, height: 812 }
 
@@ -54,15 +54,6 @@ const SITE_TOGGLE = '[data-testid="nav-mobile-toggle"]'
 const FRAME_DRAWER = '[data-sidebar="sidebar"][data-mobile="true"]'
 const ARTICLE_SHEET = '[data-testid="article-sheet"]'
 const LIST = '[role="grid"]'
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: PHONE })
@@ -205,7 +196,7 @@ try {
   // assertion that already failed above. Recording it here keeps the summary
   // line and the exit code meaningful, so a mutation run reports what it found
   // instead of dying at the first blocked click.
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
 } finally {
   await browser.close()
