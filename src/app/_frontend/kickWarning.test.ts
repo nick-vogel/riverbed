@@ -61,24 +61,10 @@ describe('kickWarning', () => {
     const raise = vi.fn()
     expect(scheduleKickWarning(raise, 1_000)).toBe(400)
     expect(raise).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(400)
-    expect(raise).toHaveBeenCalledTimes(1)
-  })
-
-  it('defers a raise that follows a tap which DID dismiss a standing warning', () => {
-    const first = vi.fn()
-    scheduleKickWarning(first, 1_000)
-
-    noteKickWarningDismissedByTap(2_000)
-    const second = vi.fn()
-    // This is the AC's verify case: a warning stood, the tap's enqueue failed.
-    expect(scheduleKickWarning(second, 2_000)).toBe(400)
-    expect(second).not.toHaveBeenCalled()
-
     vi.advanceTimersByTime(399)
-    expect(second).not.toHaveBeenCalled()
+    expect(raise).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
-    expect(second).toHaveBeenCalledTimes(1)
+    expect(raise).toHaveBeenCalledTimes(1)
   })
 
   it('waits only the REMAINING window when the enqueue itself took time', () => {

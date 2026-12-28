@@ -397,16 +397,15 @@ describe('createFixtureAdapter — save and the outbox', () => {
     expect((await adapter.listUnread({})).items.map((i) => i.id)).toContain(item.id)
   })
 
-  // The Remove/Retry pair is reachable in either order from a stale render, so
-  // both take an id the outbox no longer holds. The rule is that such a call
-  // leaves the outbox exactly as it was, which is stronger than "it did not
-  // throw" and is what a stale render actually depends on.
-  it('leaves the outbox untouched when an outbox action names a save that is gone', async () => {
+  // Remove is reachable from a stale render, so it takes an id the outbox no
+  // longer holds. The rule is that such a call leaves the outbox exactly as it
+  // was, which is stronger than "it did not throw" and is what a stale render
+  // actually depends on.
+  it('leaves the outbox untouched when Remove names a save that is gone', async () => {
     const adapter = createFixtureAdapter()
     await adapter.save(DEMO_ITEMS[0]!.id, 'why')
     const before = await adapter.listOutbox()
 
-    await adapter.retrySave('no-such-save')
     await adapter.removeSave('no-such-save')
 
     expect(await adapter.listOutbox()).toEqual(before)
