@@ -396,8 +396,8 @@ await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId } })
 // short pass rather than a broken gate. `gate-feed-health` documents this exact
 // trap, and the first version of this helper walked straight into it with a
 // wrong selector.
-const rowMenuRefresh = async (feedId, title) => {
-  await openReader()
+const rowMenuRefresh = async (feedId, title, { reload = true } = {}) => {
+  if (reload) await openReader()
   const toggles = page.locator('[data-testid="folder-toggle"]')
   for (let i = 0; i < (await toggles.count()); i++) {
     const t = toggles.nth(i)
@@ -441,6 +441,7 @@ const rowMenuRefresh = async (feedId, title) => {
 }
 
 assert(await rowMenuRefresh(redditAId, 'Refresh reddit-a'), 'precondition: the Reddit feed row menu opened and Refresh now was clicked')
+const rowRaisedAt = Date.now()
 await sleep(1500)
 assert(
   (await noticeRegion.count()) === 1,
@@ -451,11 +452,22 @@ assert(
   'row menu/Reddit: and it is a real toast on screen',
 )
 
-assert(await rowMenuRefresh(plainId, 'Refresh plain'), 'precondition: the non-Reddit feed row menu opened and Refresh now was clicked')
-await sleep(1500)
+// ⚠ NO RELOAD, and inside the notice's own window. The Reddit notice above is still
+// standing here, which is the only state in which this path's clear has anything
+// to do.
+assert(
+  await rowMenuRefresh(plainId, 'Refresh plain', { reload: false }),
+  'precondition: the non-Reddit feed row menu opened and Refresh now was clicked',
+)
+await sleep(400)
+const sinceRowRaise = Date.now() - rowRaisedAt
+assert(
+  sinceRowRaise < NOTICE_DURATION_MS - 1000,
+  `row menu/non-Reddit: sampled INSIDE the notice's own ${NOTICE_DURATION_MS}ms window (${sinceRowRaise}ms since it was raised)`,
+)
 assert(
   (await noticeRegion.count()) === 0,
-  'row menu/non-Reddit: no notice — that feed really is being fetched, so claiming otherwise would be false',
+  'row menu/non-Reddit: the standing notice is cleared, because that feed really is being fetched',
 )
 
 // SURFACE 2 — THE PER-FEED REFRESH IN MANAGE FEEDS.

@@ -114,7 +114,12 @@ const browser = await chromium.launch({ headless: true })
         setTimeout(() => resolve('TIMEOUT'), 3000)
       }),
   )
-  assert(lcpTag !== 'VIDEO', `LCP element is not the <video> (was: ${lcpTag})`)
+  // The probe answers null or 'TIMEOUT' when it read no element, and neither is
+  // an answer to the question.
+  assert(
+    lcpTag !== null && lcpTag !== 'TIMEOUT' && lcpTag !== 'VIDEO',
+    `an LCP element was read and it is not the <video> (was: ${lcpTag})`,
+  )
 
   await ctx.close()
 }
@@ -184,6 +189,9 @@ for (const theme of THEMES) {
     `${theme}: poster background-image is the ${theme} variant (got ${bg})`,
   )
 
+  const active = `riverbed-walkthrough-${theme}.mp4`
+  for (let i = 0; i < 40 && !requested.has(active); i++) await page.waitForTimeout(200)
+  assert(requested.has(active), `${theme}: the ${theme} variant was fetched (fetched: ${[...requested].join(', ') || 'none'})`)
   const other = theme === 'light' ? 'dark' : 'light'
   assert(
     !requested.has(`riverbed-walkthrough-${other}.mp4`),

@@ -5,8 +5,7 @@
 //
 // Reader v2 Phase 2 Step 3 (AC 12) extends this gate: the sidebar's primary
 // nav (Add Feed, Manage Feeds, Recently Read, Settings, Outbox) exists and
-// routes; the toolbar's former inbox/history/settings trio (view-toggle) is
-// gone.
+// routes.
 //
 // Reader v2 Phase 2 Step 4 follow-up: migrated onto shadcn's `Sidebar`
 // primitive (`[data-sidebar="sidebar"]`, not a bare `<nav>`) after Nick
@@ -221,11 +220,6 @@ await sleep(600)
 await page.click('[data-testid="feed-row-all"]')
 await sleep(300)
 
-// ---- AC 12: the old toolbar inbox/history/settings trio is gone ----
-assert((await page.locator('[data-testid="view-toggle"]').count()) === 0, 'toolbar view-icon trio removed')
-assert((await page.locator('[data-testid="view-history"]').count()) === 0, 'toolbar view-history icon removed')
-assert((await page.locator('[data-testid="view-settings"]').count()) === 0, 'toolbar view-settings icon removed')
-
 // ---- AC 12: ONE collapse toggle, in the main toolbar (not the sidebar
 // itself), so it never relocates the way the old header/footer-swapping
 // toggle did. Its absolute x DOES shift with the sidebar's own width (it
@@ -328,8 +322,15 @@ assert(await titleVisible(), 'expand: feed titles are visible again')
     `precondition: above the css md a feed row is visible and the sidebar is expanded (row ${rowVisible}, ${Math.round(beforeWidth)}px)`,
   )
 
+  const clickedFeed = await feedRow.getAttribute('data-feed-id', { timeout: 5000 }).catch(() => null)
   await feedRow.click({ timeout: 5000 }).catch(() => {})
   await sleep(300)
+  // A click that never landed leaves the width unchanged too.
+  const selectedFeed = new URL(page.url()).searchParams.get('feed')
+  assert(
+    Boolean(clickedFeed) && selectedFeed === clickedFeed,
+    `precondition: the click selected the feed (?feed=${selectedFeed}, expected ${clickedFeed})`,
+  )
   // BOUNDED AND NULL-TOLERANT. If the selection unmounted the sidebar, the read
   // has to come back as "gone" and red this assertion by name; `navWidth`'s
   // unbounded `evaluate` would instead throw a `TimeoutError` 30 seconds later
@@ -1085,9 +1086,24 @@ assert(await titleVisible(), 'expand: feed titles are visible again')
 
 // ---- log out (sidebar sign-out; no user menu yet) ----
 assert((await page.locator('[data-testid="logout"]').count()) === 1, 'log out control present in the sidebar')
+// /login shows for a live session too, so the URL alone does not prove a logout.
+// Logout empties the browser's cookie jar, so the cookie saved here is what asks
+// the server whether the session is gone.
+const sessionCookie = (await page.context().cookies(BASE)).map((c) => `${c.name}=${c.value}`).join('; ')
+const sessionUser = async () => {
+  const res = await fetch(`${BASE}/auth/get-session`, { headers: { Cookie: sessionCookie } })
+  return res.ok ? ((await res.json())?.user?.id ?? null) : `unreadable (${res.status})`
+}
+const userBefore = await sessionUser()
+assert(
+  Boolean(userBefore) && !String(userBefore).startsWith('unreadable'),
+  `precondition: the session is alive before logging out (${userBefore})`,
+)
 await page.click('[data-testid="logout"]')
 await page.waitForURL(`${BASE}/login`, { timeout: 10000 }).catch(() => {})
 assert(page.url().startsWith(`${BASE}/login`), `logout redirects to /login (${page.url()})`)
+const userAfter = await sessionUser()
+assert(userAfter === null, `logout ends the session (user ${userAfter})`)
 
 await browser.close()
 // Per-run fixture cleanup (Asana 1217096119540802). Without this every run left

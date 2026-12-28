@@ -58,9 +58,13 @@ await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 const nn = page.locator('[data-testid="passkey-prompt"] button:text-is("Not now")'); if (await nn.count()) { await nn.click(); await sleep(250) }
 
 // ---------- AC 18: no read-time on list rows or grid cards ----------
+const listShown = await page.waitForSelector('[data-testid="unread-item"]', { timeout: 5000 }).then(() => true, () => false)
+assert(listShown, '(18) the list rendered, so the check below reads rows')
 await sleep(400)
 assert((await page.locator('[data-testid="read-time"]').count()) === 0, '(18) no read-time on the list rows')
 await page.click('[data-testid="layout-grid"]')
+const gridShown = await page.waitForSelector('[data-testid="grid-card"]', { timeout: 5000 }).then(() => true, () => false)
+assert(gridShown, '(18) the grid rendered, so the check below reads cards')
 await sleep(400)
 assert((await page.locator('[data-testid="read-time"]').count()) === 0, '(18) no read-time on grid cards')
 await page.click('[data-testid="layout-list"]')

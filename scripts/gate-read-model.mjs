@@ -1,8 +1,8 @@
 // Reader v2 Phase 1 Step 1 gate: the read-model collapse (AC 1, backend of AC 8).
 // Proves:
-//   (a) the retired `dismiss` action is rejected at the HTTP surface (400);
-//   (b) the mark endpoint's returned `state` carries neither `pinned` nor
-//       `dismissedAt` — read = done, one field;
+//   (a) an action outside the route's own list is rejected at the HTTP surface
+//       (400), even one the function behind it accepts;
+//   (b) marking an item read sets its `readAt`;
 //   (c) an item marked read is in GET /app-reader/recently-read, and marking it
 //       unread again takes it out;
 //   (d) a bulk mark-all lands its items in GET /app-reader/recently-read.
@@ -111,16 +111,14 @@ const page = await ctx.newPage()
 await otpLogin(page, `gate-read-model-${stamp}@riverbed.test`)
 await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId } })
 
-// (a) the retired dismiss action is rejected at the HTTP surface.
-const dismissRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'dismiss' } })
-assert(dismissRes.status() === 400, `dismiss action rejected with 400 (${dismissRes.status()})`)
+// (a) `save` is a real action, and it must stay reachable only through /app-save.
+const saveRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'save' } })
+assert(saveRes.status() === 400, `the save action is rejected on this route with 400 (${saveRes.status()})`)
 
-// (b) marking read returns a state shape with readAt only — no pinned, no dismissedAt.
+// (b) marking read sets readAt.
 const readRes = await ctx.request.post(`${BASE}/app-items/mark`, { data: { itemId: itemShape, action: 'read' } })
 const readJson = await readRes.json()
 assert(readRes.status() === 200 && readJson.ok && Boolean(readJson.state?.readAt), 'mark read succeeds and sets readAt')
-const stateKeys = Object.keys(readJson.state ?? {})
-assert(!stateKeys.includes('pinned') && !stateKeys.includes('dismissedAt'), `returned state carries no pinned/dismissedAt (keys: ${stateKeys.join(',')})`)
 
 // (c) an unread item keeps its state row with a null readAt, so the query must filter it.
 const recentlyReadIds = async () =>

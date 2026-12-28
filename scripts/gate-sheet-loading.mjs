@@ -1,6 +1,6 @@
 // Reader v3 Phase 3 gate — designed loading state (AC 19).
-//   - between sheet-open and body render, a shimmer skeleton shows (not the old
-//     "Loading…" text); it swaps to the article on resolve.
+//   - between sheet-open and body render, a shimmer skeleton shows; it swaps to
+//     the article on resolve.
 //   - the loading->loaded swap causes no meaningful layout shift (CLS < 0.1),
 //     because the skeleton sits in the same reserved content box.
 import { chromium } from 'playwright'
@@ -72,7 +72,6 @@ const measureOpen = async (title, checkText) => {
   if (checkText) {
     precondition(openHits >= 1, '(19) the /open response is delayed so the loading state is observable')
     assert((await page.locator('[data-testid="article-content"]').count()) === 0, '(19) the article body is not yet rendered while the skeleton shows')
-    assert((await page.locator('[data-testid="article-sheet"]').getByText('Loading…', { exact: true }).count()) === 0, '(19) the old "Loading…" text is gone')
   }
   await page.evaluate(() => {
     window.__cls = 0

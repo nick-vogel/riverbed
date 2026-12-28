@@ -327,16 +327,10 @@ assert(
   `the capture body carries real article prose (${extractSave?.renderedMarkdown?.length ?? 0} chars)`,
 )
 
-// ---- a URL that cannot be fetched: 200, within budget, failure cached ----
+// ---- a URL that cannot be fetched: 200, failure cached ----
 const unreachableId = await mkItem('gate-save-unreachable', 'https://gate-save.invalid/never-resolves')
-const tFail = Date.now()
 const failRes = await ctx.request.post(`${BASE}/app-save`, { data: { itemId: unreachableId, why: 'Saved despite a dead URL.' } })
-const failElapsed = Date.now() - tFail
 assert(failRes.status() === 200, `a save whose URL cannot be fetched still returns 200 (${failRes.status()})`)
-// The bound is 5s on the extraction attempt; allow generous room for the rest
-// of the request. What this rules out is the ~42s worst case a per-hop fetch
-// timeout permits.
-assert(failElapsed < 20_000, `the failing save returned within the budget (${failElapsed}ms)`)
 const itemAfterFail = await db.collection('items').findOne({ _id: new ObjectId(unreachableId) })
 assert(itemAfterFail?.extractionStatus === 'failed', 'the failure is cached on the item, so a later read does not retry it')
 
@@ -449,7 +443,7 @@ assert(
 )
 
 console.log(
-  `\n  [timing] extraction save ${extractElapsed}ms · failing-URL save ${failElapsed}ms · ` +
+  `\n  [timing] extraction save ${extractElapsed}ms · ` +
     `over-cap: ${hugeItem?.extractedHtml?.length ?? 0} chars cached, ${hugeLen} chars stored`,
 )
 

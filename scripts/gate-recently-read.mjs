@@ -221,10 +221,12 @@ const pagerCount = async () =>
   (await page.locator('[data-testid="next-article-bottom"]').count())
 assert((await pagerCount()) > 0, '(6) the prev/next pager IS present when opened from Recently Read (pageable history)')
 const sheetItemId = () => page.locator('[data-testid="article-sheet"]').getAttribute('data-item-id').catch(() => null)
-const before = await sheetItemId()
+// The exact next id, not "a different one": `sheetItemId` answers null once the
+// sheet has closed, and null is different too.
 await page.keyboard.press('ArrowRight')
 await sleep(500)
-assert((await sheetItemId()) !== before, '(6) ArrowRight pages to the next article WITHIN Recently Read')
+const pagedTo = await sheetItemId()
+assert(pagedTo === rr2.items[1].id, `(6) ArrowRight pages to the next article WITHIN Recently Read (${pagedTo}, expected ${rr2.items[1].id})`)
 await page.keyboard.press('Escape')
 await sleep(300)
 
@@ -234,10 +236,11 @@ await sleep(500)
 await page.locator('[data-testid="unread-item"]').first().click()
 await sleep(700)
 assert((await page.locator('[data-testid="next-article"]').count()) >= 1, '(6) pager IS present when opened from an unread scope')
-const beforeU = await sheetItemId()
 await page.keyboard.press('ArrowRight')
 await sleep(600)
-assert((await sheetItemId()) !== beforeU, '(6) ArrowRight pages to the next article from an unread scope')
+// Newest first, so the sheet opened on the last item created.
+const pagedToU = await sheetItemId()
+assert(pagedToU === rrUnreadIds[1], `(6) ArrowRight pages to the next article from an unread scope (${pagedToU}, expected ${rrUnreadIds[1]})`)
 await page.keyboard.press('Escape'); await sleep(300)
 
 // ---------- reader-v4 item 3: a Recently-Read-opened sheet's toggle reads
