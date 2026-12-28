@@ -146,3 +146,14 @@ for (const file of videoFiles) {
 
 ## Verdict
 Not ready to merge: one MEDIUM break (finding 1) blocks it. Finding 2 is LOW and a follow-up.
+
+## Remediation (2026-12-28)
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `5554b3a` riverbed#34 pre-PR review 3 finding 1: the phone gate passed when the server refused every mark | red→green: `node --import ./docs/reviews/riverbed-34/repro/refuse-marks.mjs scripts/gate-mobile.mjs` exited 0 before and 1 after. `node scripts/gate-mobile.mjs` exits 0 after | 0 | proved by execution |
+| 2 (LOW) | not worked | n/a | n/a | deferred: below MEDIUM, outside this pass |
+
+After the fix: typecheck and lint clean, unit suite 1706 of 1706 passed.
+
+## Approach decisions
+- A gate check on an optimistic write reads the stored state back from the server and does not trust the label. Precedent: `totalUnread` in `scripts/gate-keyboard.mjs`.
