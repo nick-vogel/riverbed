@@ -151,6 +151,23 @@ describe('mutate — AC 1, the coalescing rule', () => {
     expect(await first).toEqual({ ok: false })
   })
 
+  it('7. keeps the same write on two items independent', async () => {
+    const gate = deferred<{ ok: boolean }>()
+    const applyB = vi.fn()
+    const sendB = vi.fn(async () => ({ ok: true }))
+    const { mutate } = createMutator()
+
+    const a = mutate(stub({ key: markKey('a'), intent: 'read:manual', send: () => gate.promise }))
+    const b = mutate(stub({ key: markKey('b'), intent: 'read:manual', apply: applyB, send: sendB }))
+    await flush()
+
+    expect(applyB).toHaveBeenCalledTimes(1)
+    expect(sendB).toHaveBeenCalledTimes(1)
+
+    gate.resolve({ ok: true })
+    await Promise.all([a, b])
+  })
+
   it('8. does NOT drop a manual read queued behind a River auto-read', async () => {
     // Same action, different source, so different intents. Dropping the manual
     // call would leave a row on screen that should have been removed —
