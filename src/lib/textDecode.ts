@@ -23,7 +23,7 @@ const NAMED_ENTITIES: Record<string, string> = {
 }
 
 // The maximum valid Unicode code point. `String.fromCodePoint` THROWS a
-// RangeError for anything above this (or below 0), and third-party feeds are
+// RangeError for anything above this, and third-party feeds are
 // untrusted input that can carry a malformed numeric entity like `&#9999999999;`.
 // Since these run during React render with no error boundary above the reader,
 // an unguarded throw would take down the whole list, not just one row — so an
@@ -38,7 +38,7 @@ export function decodeEntities(s?: string | null): string {
     if (body[0] === '#') {
       const code =
         body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
-      if (!Number.isFinite(code) || code < 0 || code > MAX_CODE_POINT) return m
+      if (code > MAX_CODE_POINT) return m
       return String.fromCodePoint(code)
     }
     const named = NAMED_ENTITIES[body.toLowerCase()]

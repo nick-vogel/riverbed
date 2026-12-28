@@ -1,6 +1,6 @@
 import { extractFromHtml } from './extraction'
 import type { FetchDeps } from './feedFetcher'
-import { defaultFetchDeps, fetchArticleHtml } from './feedFetcher'
+import { defaultFetchDeps, fetchPageHtml } from './feedFetcher'
 
 // Extraction under a wall-clock bound on the WHOLE attempt.
 //
@@ -29,7 +29,7 @@ export const EXTRACTION_BUDGET_MS = 5_000
 //
 // `extractArticle` is deliberately NOT wrapped. It takes no deps
 // (extraction.ts:51-55), which is exactly what makes it untestable under a
-// bound, so this composes the same two pieces it composes — `fetchArticleHtml`
+// bound, so this composes the same two pieces it composes — `fetchPageHtml`
 // (which does accept deps) and `extractFromHtml`. Leaving `extractArticle`
 // untouched also keeps the open route on precisely the code it runs today, so
 // this phase cannot regress it.
@@ -46,7 +46,7 @@ const attempt = async (url: string, deps: FetchDeps | undefined, signal: AbortSi
     const base = deps ?? defaultFetchDeps
     const composed = base.signal ? AbortSignal.any([base.signal, signal]) : signal
     // `interactive`: this path is POST /app-save, Riverbed's core save action.
-    const fetched = await fetchArticleHtml(url, 'interactive', { ...base, signal: composed })
+    const fetched = await fetchPageHtml(url, 'interactive', { ...base, signal: composed })
     if ('error' in fetched) return { status: 'failed', reason: fetched.error }
 
     // The one place the parse can be stopped. `extractFromHtml` is synchronous

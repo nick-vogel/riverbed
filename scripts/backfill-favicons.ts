@@ -14,22 +14,13 @@ import config from '@payload-config'
 import { getPayload } from 'payload'
 
 import { resolveFeedFavicon } from '../src/lib/faviconResolver'
+import { subscribedFeedIds } from '../src/lib/subscribedFeedIds'
 
 const BATCH = 10
 
 const payload = await getPayload({ config })
 
-const subs = await payload.find({
-  collection: 'subscriptions',
-  limit: 0,
-  pagination: false,
-  depth: 0,
-  select: { feed: true },
-  overrideAccess: true,
-})
-const subscribedIds = [
-  ...new Set(subs.docs.map((d) => String(typeof d.feed === 'object' && d.feed ? d.feed.id : d.feed))),
-]
+const subscribedIds = await subscribedFeedIds(payload)
 payload.logger.info(`backfill: ${subscribedIds.length} subscribed feeds`)
 
 // `tried` excludes feeds we've already attempted this run, so a feed that stays

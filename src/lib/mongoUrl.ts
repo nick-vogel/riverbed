@@ -3,7 +3,8 @@
 //
 // WHY GUESSING IS UNSAFE (RVBD-70). `auth.ts`, `feedClaim.ts`, `refreshLimit.ts`
 // and `waitlistLimit.ts` each used to build their own `MongoClient` from
-// `process.env.MONGODB_URL || 'mongodb://localhost:27019/riverbed'`. A lane
+// `process.env.MONGODB_URL || 'mongodb://localhost:27019/riverbed'` (`ttlWindow.ts`
+// is the one place that builds it now). A lane
 // worktree with no `.env` is the NORMAL state of a fresh worktree, and that
 // fallback is also the exact address of the MAIN checkout's dev database
 // (`docker-compose.dev.yml` binds Mongo on host port 27019). So starting a

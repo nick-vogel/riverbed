@@ -34,7 +34,6 @@ const SUBREDDIT_PART = /^[A-Za-z0-9_]+$/
 // Returns null when any part is not a plain subreddit name.
 const normalizeSubreddit = (raw: string): string | null => {
   const parts = raw.split('+')
-  if (parts.length === 0) return null
   for (const part of parts) {
     if (!SUBREDDIT_PART.test(part)) return null
   }

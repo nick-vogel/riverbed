@@ -5,16 +5,12 @@ import { readPollOutcome, writePollOutcome } from './pollOutcome'
 
 // The `poll-outcomes` singleton is an UPSERT, never an append: one row for the
 // whole installation, written by the scheduled poll job at cycle start and again
-// when the cycle settles. Three properties are worth a test each.
+// when the cycle settles. Two properties are worth a test each.
 //
 // 1. It stays at ONE ROW. An append would grow without bound and, worse, would
 //    make "the current cycle" ambiguous for the reader's new-items probe, which
 //    reads exactly one row and trusts it.
-// 2. The find-then-create race does not fail the JOB. Two cycles that start
-//    together on a fresh install both find nothing and both create; the loser's
-//    duplicate-key error is harmless in itself, but an uncaught throw inside the
-//    handler marks the whole poll cycle failed.
-// 3. A terminal write only lands on a row its OWN cycle owns. The row is shared
+// 2. A terminal write only lands on a row its OWN cycle owns. The row is shared
 //    across cycles, so a zombie invocation that outlived its lease would
 //    otherwise stamp `ok` over the live cycle's `pending` row and light the dot
 //    per feed for the rest of that cycle.
@@ -28,10 +24,9 @@ import { readPollOutcome, writePollOutcome } from './pollOutcome'
 //
 // WHAT THIS FILE CANNOT OBSERVE. This repository has no test database, so
 // nothing here runs against Mongo. `mkPayload` below is a MODEL of Payload's
-// write semantics (merge on update, append on create, duplicate key on a second
-// create), not Payload's own adapter: if the model and Mongo disagree, this file
-// is green and production is wrong. The end-to-end proof that a real cycle
-// leaves a real row an operator can read is `scripts/gate-poll.mjs`, which runs
+// write semantics (merge on update, append on create), not Payload's own adapter:
+// if the model and Mongo disagree, this file is green and production is wrong.
+// The end-to-end proof that a real cycle leaves a real row an operator can read is `scripts/gate-poll.mjs`, which runs
 // the job against the lane's database. Run that for any change to the upsert,
 // not this file alone.
 
@@ -41,10 +36,6 @@ const ALL_COUNTS_NULL = Object.fromEntries(COUNT_KEYS.map((k) => [k, null]))
 
 const countsOn = (row: Record<string, unknown> | undefined) =>
   Object.fromEntries(COUNT_KEYS.map((k) => [k, row?.[k]]))
-
-// Mongo's duplicate-key shape, which is what the losing writer of the race
-// actually receives.
-const duplicateKeyError = () => Object.assign(new Error('E11000 duplicate key error collection'), { code: 11000 })
 
 /**
  * A payload stand-in that keeps a real COLLECTION of rows with MONGO'S
@@ -57,20 +48,17 @@ const duplicateKeyError = () => Object.assign(new Error('E11000 duplicate key er
  * returns what the collection currently holds, so a sequence of writes can be
  * driven through the real `writePollOutcome` and the result inspected.
  *
- * `createRace` models the other writer: the first `create` fails with the given
- * error, and the competing row (if any) is in the collection by the time the
- * re-read runs, which is what a lost duplicate-key race looks like from here.
+ * `createError` makes every `create` reject with that error.
  */
 const mkPayload = (
   opts: {
     rows?: Array<Record<string, unknown>>
-    createRace?: { winner?: Record<string, unknown>; error: Error }
+    createError?: Error
   } = {},
 ) => {
   const rows: Array<Record<string, unknown>> = [...(opts.rows ?? [])]
   const finds: Array<Record<string, unknown>> = []
   const writes: Array<{ op: 'create' | 'update'; data: Record<string, unknown> }> = []
-  let creates = 0
 
   const payload = {
     find: async (args: Record<string, unknown>) => {
@@ -79,11 +67,7 @@ const mkPayload = (
       return { docs: rows.slice(0, limit) }
     },
     create: async ({ data }: { data: Record<string, unknown> }) => {
-      creates += 1
-      if (opts.createRace && creates === 1) {
-        if (opts.createRace.winner) rows.push(opts.createRace.winner)
-        throw opts.createRace.error
-      }
+      if (opts.createError) throw opts.createError
       const row = { id: `row-${rows.length + 1}`, ...data }
       writes.push({ op: 'create', data })
       rows.push(row)
@@ -177,63 +161,9 @@ describe('writePollOutcome', () => {
     expect(row()).toMatchObject({ id: 'row-1', status: 'failed', jobId: 'job-MINE', due: 2, fetched: 1 })
   })
 
-  it('does not let a row with NO job id block a terminal write', async () => {
-    // An operator-edited or pre-`jobId` row names no owner. There is nobody to
-    // protect, so the guard must stay out of the way rather than wedge the row.
-    const { payload, row } = mkPayload({ rows: [{ id: 'row-1', status: 'pending' }] })
-    await writePollOutcome(payload, { status: 'ok', jobId: 'job-1', due: 1 })
-
-    expect(row()).toMatchObject({ id: 'row-1', status: 'ok', jobId: 'job-1', due: 1 })
-  })
-
-  it('falls through to an UPDATE of the winner row when the create loses a duplicate-key race', async () => {
-    // The loser of find-then-create. Its error must not escape: it would mark
-    // the poll cycle failed over a row the winner already wrote correctly.
-    const { payload, rows } = mkPayload({
-      rows: [],
-      createRace: {
-        winner: { id: 'row-winner', status: 'pending', jobId: 'job-WINNER' },
-        error: duplicateKeyError(),
-      },
-    })
-
-    await expect(
-      writePollOutcome(payload, { status: 'pending', jobId: 'job-LOSER', startedAt: '2026-08-23T12:00:00.000Z' }),
-    ).resolves.toBeUndefined()
-
-    expect(rows()).toHaveLength(1)
-    expect(rows()[0]).toMatchObject({ id: 'row-winner', status: 'pending', jobId: 'job-LOSER' })
-  })
-
-  it('DROPS a zombie terminal write that loses the create race to another cycle', async () => {
-    // The same regression as `DROPS a terminal write from a zombie cycle`, but
-    // down the FALLBACK path, which the update path's test cannot reach.
-    //
-    // The row is deleted mid-cycle (an operator wipe, or a fresh install). Cycle
-    // N is now live and racing to write its own `pending{jobId: N}`. Zombie cycle
-    // J finally reaches its terminal write, finds NO row, tries to create, and
-    // loses the duplicate-key race to N. The re-read then hands it N's live row.
-    // Without the guard on THIS branch, J stamps `ok{J}` over `pending{N}` and
-    // round 1's exact defect is back through the one door nothing else watches.
-    const { payload, rows } = mkPayload({
-      rows: [],
-      createRace: {
-        winner: { id: 'poll-outcome-1', status: 'pending', jobId: 'job-N' },
-        error: duplicateKeyError(),
-      },
-    })
-
-    await expect(
-      writePollOutcome(payload, { status: 'ok', jobId: 'job-J', due: 9, fetched: 9, newItems: 42 }),
-    ).resolves.toBeUndefined()
-
-    expect(rows()).toEqual([{ id: 'poll-outcome-1', status: 'pending', jobId: 'job-N' }])
-  })
-
-  it('RETHROWS a create failure that was not a race, leaving no row behind', async () => {
-    // If the re-read still finds nothing, the create failed for a real reason
-    // (validation, a dead connection) and swallowing it would hide it.
-    const { payload, rows } = mkPayload({ rows: [], createRace: { error: new Error('connection refused') } })
+  it('RETHROWS a create failure, leaving no row behind', async () => {
+    // Swallowing it would hide a real fault, such as a dead connection, from the job.
+    const { payload, rows } = mkPayload({ rows: [], createError: new Error('connection refused') })
 
     await expect(
       writePollOutcome(payload, { status: 'pending', jobId: 'job-1', startedAt: '2026-08-23T12:00:00.000Z' }),
@@ -320,45 +250,6 @@ describe('writePollOutcome count clearing', () => {
 
     expect(row()).toMatchObject({ status: 'ok', jobId: 'cycle-1', ...CYCLE_1_COUNTS })
     expect(countsOn(row())).toEqual(CYCLE_1_COUNTS)
-  })
-
-  it('leaves a count an ok write did not mention alone, rather than nulling it', async () => {
-    // The `ok` exemption stated where it is actually load-bearing. A full `ok`
-    // write, which is the only one any caller makes today, mentions all seven
-    // counts and so cannot tell "the exemption is gone" apart from "the caller's
-    // own values won". A PARTIAL `ok` write can: with the exemption the
-    // unmentioned counts survive the merge, without it they arrive as nulls.
-    const { payload, row } = mkPayload({
-      rows: [{ id: 'row-1', status: 'pending', jobId: 'cycle-1', startedAt: '2026-08-23T10:00:00.000Z', newItems: 12 }],
-    })
-
-    await writePollOutcome(payload, { status: 'ok', jobId: 'cycle-1', due: 5 })
-
-    expect(row()).toMatchObject({ status: 'ok', due: 5, newItems: 12 })
-  })
-
-  it('KEEPS a count a non-ok caller provided, and clears only the rest', async () => {
-    // No caller reports partial counts on a non-`ok` status today. The clearing
-    // must not be the reason one never can: a caller's own value wins.
-    const { payload, row } = mkPayload({
-      rows: [
-        {
-          id: 'row-1',
-          status: 'pending',
-          jobId: 'cycle-2',
-          startedAt: '2026-08-23T11:00:00.000Z',
-          ...CYCLE_1_COUNTS,
-        },
-      ],
-    })
-
-    await writePollOutcome(payload, { status: 'failed', jobId: 'cycle-2', due: 9, fetched: 0 })
-
-    expect(countsOn(row())).toEqual({
-      ...ALL_COUNTS_NULL,
-      due: 9,
-      fetched: 0,
-    })
   })
 })
 

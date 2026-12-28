@@ -28,6 +28,7 @@ const fetchBinary = vi.fn()
 const fetchPageHtml = vi.fn()
 
 vi.mock('./feedFetcher', () => ({
+  FAVICON_TIMEOUT_MS: 3_000,
   fetchBinary: (...args: unknown[]) => fetchBinary(...args),
   fetchPageHtml: (...args: unknown[]) => fetchPageHtml(...args),
 }))

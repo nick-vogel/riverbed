@@ -9,8 +9,11 @@ import { getDomain } from 'tldts'
 // which is why removing the alias also removed every cast.
 import type { Domain, Feed } from '@/payload-types'
 
-import { fetchBinary, fetchPageHtml, type FetchScope } from './feedFetcher'
+import { FAVICON_TIMEOUT_MS, fetchBinary, fetchPageHtml, type FetchScope } from './feedFetcher'
+import { FAVICON_EXTENSIONS } from './faviconServing'
 import { isRedditUrl } from './redditHostClass'
+import { relId } from './relId'
+import { subscribedFeedIds } from './subscribedFeedIds'
 
 // Favicon resolution + domain-keyed dedup (AC 24). One Domains upload doc per
 // registrable domain (eTLD+1) holds the site's favicon; every feed on that
@@ -23,7 +26,7 @@ const BACKFILL_K = 20 // at most this many domain-less feeds resolved per poll c
 
 // Validate the bytes ARE a real image (magic-byte sniff), so a corrupted or
 // HTML-error-page "favicon" can never be stored as if it were valid.
-export const sniffImageMime = (buf: Buffer): string | null => {
+const sniffImageMime = (buf: Buffer): string | null => {
   if (buf.length < 4) return null
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
   if (buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) return 'image/x-icon'
@@ -36,16 +39,7 @@ export const sniffImageMime = (buf: Buffer): string | null => {
   return null
 }
 
-const EXT: Record<string, string> = {
-  'image/png': 'png',
-  'image/x-icon': 'ico',
-  'image/gif': 'gif',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/svg+xml': 'svg',
-}
-
-export const registrableDomain = (url: string): string | null => {
+const registrableDomain = (url: string): string | null => {
   try {
     return getDomain(new URL(url).hostname) ?? null
   } catch {
@@ -101,8 +95,8 @@ const resolveIcon = async (siteUrl: string, scope: FetchScope): Promise<Resolved
     if (mime) return { iconUrl: direct.finalUrl, buffer: direct.buffer, mime, etag: direct.etag, lastModified: direct.lastModified }
   }
 
-  const page = await fetchPageHtml(siteUrl, scope)
-  if (page.html) {
+  const page = await fetchPageHtml(siteUrl, scope, undefined, FAVICON_TIMEOUT_MS)
+  if ('html' in page) {
     const href = parseIconHref(page.html, page.finalUrl)
     if (href) {
       const scraped = await fetchBinary(href, { scope })
@@ -155,8 +149,7 @@ export const resolveFeedFavicon = async (
     let domainDoc: Domain | undefined = existing.docs[0]
 
     if (domainDoc) {
-      const linkedId = typeof feed.domain === 'object' && feed.domain ? feed.domain.id : feed.domain
-      if (String(linkedId ?? '') !== String(domainDoc.id)) {
+      if (String(relId(feed.domain) ?? '') !== String(domainDoc.id)) {
         await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
       }
       await revalidateDomain(payload, domainDoc, scope)
@@ -176,7 +169,7 @@ export const resolveFeedFavicon = async (
           etag: resolved.etag ?? null,
           lastModified: resolved.lastModified ?? null,
         },
-        file: { data: resolved.buffer, mimetype: resolved.mime, name: `${domainKey}.${EXT[resolved.mime] ?? 'ico'}`, size: resolved.buffer.length },
+        file: { data: resolved.buffer, mimetype: resolved.mime, name: `${domainKey}.${FAVICON_EXTENSIONS[resolved.mime] ?? 'ico'}`, size: resolved.buffer.length },
         overrideAccess: true,
       })
     } catch {
@@ -210,14 +203,8 @@ export const revalidateDomain = async (
     // worth nothing next to one of the day's fetches against a host that is
     // already throttling us.
     //
-    // Checked HERE as well as at the two selection queries, because this
-    // function has two callers: `revalidateDueDomains`, which rides the poll
-    // cycle, and `resolveFeedFavicon`, which runs inline on the INTERACTIVE add
-    // path. The scope parameter below is `background` for both, so without this
-    // guard an add whose favicon origin is Reddit and past its TTL would block
-    // the HTTP handler on the group's 60-second budget. That is the exact
-    // defect the scope threading exists to prevent, arriving by the one route
-    // the scope could not describe.
+    // Checked HERE as well as at the selection queries, because
+    // `resolveFeedFavicon` reaches this function without going through them.
     if (isRedditUrl(domainDoc.sourceUrl)) return
     const fetchedAt = domainDoc.fetchedAt ? new Date(domainDoc.fetchedAt).getTime() : 0
     if (Date.now() - fetchedAt < TTL_MS) return // not due
@@ -240,7 +227,7 @@ export const revalidateDomain = async (
           collection: 'domains',
           id: domainDoc.id,
           data: { sourceUrl: r.finalUrl, fetchedAt: stamp, etag: r.etag ?? null, lastModified: r.lastModified ?? null },
-          file: { data: r.buffer, mimetype: mime, name: `${domainDoc.domain}.${EXT[mime] ?? 'ico'}`, size: r.buffer.length },
+          file: { data: r.buffer, mimetype: mime, name: `${domainDoc.domain}.${FAVICON_EXTENSIONS[mime] ?? 'ico'}`, size: r.buffer.length },
           // ⚠ **Load-bearing: this is the ONLY thing keeping a favicon URL
           // stable across a refetch.** The default is `false`, and with the
           // default Payload writes the new bytes to `<domain>-1.ico`, deletes
@@ -304,7 +291,7 @@ export const revalidateDueDomains = async (payload: Payload): Promise<void> => {
       overrideAccess: true,
     })
     const eligible = due.docs
-      .filter((d) => !isRedditUrl(String(d.sourceUrl ?? '')))
+      .filter((d) => !isRedditUrl(d.sourceUrl ?? ''))
       .slice(0, REVALIDATE_K)
     for (const d of eligible) {
       await revalidateDomain(payload, d, 'background')
@@ -325,19 +312,9 @@ export const revalidateDueDomains = async (payload: Payload): Promise<void> => {
 // favicon stays domain-less and is retried on a later cycle (bounded, cheap).
 export const resolveMissingFavicons = async (payload: Payload): Promise<number> => {
   try {
-    const subs = await payload.find({
-      collection: 'subscriptions',
-      limit: 0,
-      pagination: false,
-      depth: 0,
-      select: { feed: true },
-      overrideAccess: true,
-    })
-    const subscribedFeedIds = [
-      ...new Set(subs.docs.map((d) => String(typeof d.feed === 'object' && d.feed ? d.feed.id : d.feed))),
-    ]
-    if (subscribedFeedIds.length === 0) return 0
-    const missingWhere: Where = { and: [{ id: { in: subscribedFeedIds } }, { domain: { exists: false } }] }
+    const feedIds = await subscribedFeedIds(payload)
+    if (feedIds.length === 0) return 0
+    const missingWhere: Where = { and: [{ id: { in: feedIds } }, { domain: { exists: false } }] }
 
     // AC 10, selection-time again, and this is the worse of the two traps. A
     // Reddit feed never resolves a favicon, so it stays domain-less forever and
@@ -358,7 +335,7 @@ export const resolveMissingFavicons = async (payload: Payload): Promise<number> 
       overrideAccess: true,
     })
     const eligible = missing.docs
-      .filter((f) => !isRedditUrl(String((f as { url?: unknown }).url ?? '')))
+      .filter((f) => !isRedditUrl(f.url))
       .slice(0, BACKFILL_K)
     // The longest sequential phase of the whole cycle (BACKFILL_K = 20, up to three
     // network calls each), and the one most likely to run long right after a bulk
