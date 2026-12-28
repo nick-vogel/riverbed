@@ -22,7 +22,7 @@ import { verifyOutboxToken } from './outboxAuth'
 // query semantics, not Payload's own query builder: if the model and Mongo
 // disagree, this file is green and production is wrong. The end-to-end proof
 // that a real revoke really 401s the real outbox is `scripts/gate-tokens.mjs`
-// (`pnpm gate:tokens`), which PATCHes `revokedAt` through the REST API and then
+// (`pnpm gate gate-tokens`), which PATCHes `revokedAt` through the REST API and then
 // asserts the next `/app-outbox` request returns 401. Run that gate for any
 // change to the lookup, not this file alone.
 

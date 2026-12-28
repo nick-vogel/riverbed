@@ -247,8 +247,8 @@ describe('the favicon path reports its real scope', () => {
 
 // Item 20 of `docs/payload-v4-feedback.md`, guarded. `revalidateDomain` replaces
 // a favicon's bytes on the doc that already owns them, and Payload's default
-// (`overwriteExistingFiles: false`) writes the replacement to `<domain>-1.ico`
-// and repoints the doc. Every favicon URL already in a sidebar then 404s.
+// (`overwriteExistingFiles: false`) writes the replacement to `<domain>-1.ico`,
+// repoints the doc and deletes `<domain>.ico`. Every favicon URL already in a sidebar then 404s.
 // Deleting the flag still passes `tsc`, and this is the only signal in CI.
 //
 // WHAT THIS CANNOT OBSERVE. The stand-in renames nothing, so the rule is read as

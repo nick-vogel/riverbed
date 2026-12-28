@@ -47,7 +47,7 @@ export const mkCyclePayload = (feeds: Doc[]) => {
   return { payload, docs, updates, creates }
 }
 
-/** The same stand-in over the one stored feed `f1`, for a direct `fetchAndPersistFeed` call. */
+/** The same stand-in over one stored feed, `f1` unless `stored` names another, for a direct `fetchAndPersistFeed` call. */
 export const mkFeedPayload = (stored: Doc) => {
   const { payload, docs, updates } = mkCyclePayload([{ id: 'f1', ...stored }])
   return { payload, doc: docs[0], updates }
