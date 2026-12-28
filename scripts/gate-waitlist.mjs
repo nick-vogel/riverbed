@@ -50,7 +50,7 @@ if (!adminToken) {
 // every collection that carries state from one run into the next, per the
 // taxonomy's `crossRun` entries, which is where the collection and the size of
 // the allowance are recorded. (riverbed#152.)
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
 const submit = (email, headers = {}) =>
   fetch(`${BASE}/app-waitlist`, {

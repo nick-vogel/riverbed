@@ -1093,7 +1093,7 @@ async function runPrivilege() {
 // ONCE per run, before any case: the cross-run state belongs to no case, and
 // emptying it between cases would pull the favicon cache, the job queue and the
 // poll-outcome singleton out from under an assertion that is mid-flight.
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
 let notImplementedRequested = false
 for (const name of toRun) {
