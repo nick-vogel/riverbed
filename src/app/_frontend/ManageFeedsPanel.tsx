@@ -142,7 +142,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     // Read from the CURRENT `subs`, before `reload()` replaces them, so the
     // lookup cannot miss on a feed the reload happens to reorder or drop.
     const url = subs.find((s) => String(s.feed?.id) === feedId)?.feed?.url
-    if (url && isRedditUrl(url)) setRefreshNotice(REFRESH_REDDIT_NOTICE)
+    if (result.ok && url && isRedditUrl(url)) setRefreshNotice(REFRESH_REDDIT_NOTICE)
     await reload()
   }
 

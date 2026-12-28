@@ -155,11 +155,11 @@ describe('an action on a feed', () => {
   const works: Answer = () => Promise.resolve(Response.json({ ok: true, doc: { id: 'sub-1' } }))
 
   /** Open the panel on one feed, with this answer for every action. */
-  const openWith = async (first: Answer) => {
+  const openWith = async (first: Answer, url = 'https://verge.invalid/feed') => {
     const server = { answer: first, requests: [] as string[] }
     const reads: Record<string, unknown> = {
       '/api/subscriptions': {
-        docs: [{ id: 'sub-1', feed: { id: 'feed-1', title: 'The Verge', url: 'https://verge.invalid/feed' }, folder: null }],
+        docs: [{ id: 'sub-1', feed: { id: 'feed-1', title: 'The Verge', url }, folder: null }],
       },
       '/api/folders': { docs: [{ id: 'folder-1', name: 'Tech' }] },
       '/app-reader/unread': { ok: true, folders: [], items: [] },
@@ -219,6 +219,14 @@ describe('an action on a feed', () => {
   })
 
   const messages = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status')].map((el) => el.textContent)
+
+  it('says only that the refresh failed when the feed is on Reddit', async () => {
+    await openWith(badGateway, 'https://www.reddit.com/r/technology/.rss')
+    actions.refresh()
+
+    await screen.findByRole('alert')
+    expect(messages()).toEqual(['Refresh did not complete.'])
+  })
 
   it.each(['rename', 'move', 'refresh', 'unsubscribe'] as const)('clears an old error when %s works', async (action) => {
     const server = await openWith(drop)
