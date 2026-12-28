@@ -8,7 +8,7 @@
 // hand-copied block for dark would have reproduced exactly that failure in a
 // new place, so the duplication is now gated instead of merely repeated.
 //
-// `scripts/gate-video-palette.mjs` parses `[data-theme='light']` and
+// `video/palette.test.ts` parses `[data-theme='light']` and
 // `[data-theme='dark']` out of `src/globals.css` and fails when any value here
 // disagrees, in EITHER direction (a key added here that no token backs, or a
 // token that changed without this file following). src/globals.css is the
@@ -36,8 +36,8 @@ export interface VideoPalette {
 export type VideoTheme = 'light' | 'dark'
 
 /**
- * The gate reads this map to know which token backs which key. Keeping it here
- * rather than in the gate means the mapping and the values cannot drift apart.
+ * The test reads this map to know which token backs which key. Keeping it here
+ * rather than in the test means the mapping and the values cannot drift apart.
  */
 export const TOKEN_FOR_KEY: Record<keyof VideoPalette, string> = {
   bg: '--background',
