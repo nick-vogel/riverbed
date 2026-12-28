@@ -226,6 +226,10 @@ await page.route('**/app-reader/unread**', async (route) => {
 
 await refreshBtn.click()
 await sleep(350) // the read is in flight, held by the route above
+assert(
+  (await page.locator('[data-sonner-toast].riverbed-read-toast[data-type="loading"]').count()) === 1,
+  'case C: the held read is showing its loading toast',
+)
 // Switch scope mid-flight. The sidebar feed row is never hidden here (the feed
 // has unread items), and a scope change calls loadUnread, which bumps the
 // sequence and supersedes the read still in the air.
