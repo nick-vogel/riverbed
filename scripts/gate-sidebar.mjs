@@ -1087,10 +1087,18 @@ assert(await titleVisible(), 'expand: feed titles are visible again')
 // ---- log out (sidebar sign-out; no user menu yet) ----
 assert((await page.locator('[data-testid="logout"]').count()) === 1, 'log out control present in the sidebar')
 // /login shows for a live session too, so the URL alone does not prove a logout.
-const sessionUser = async () =>
-  (await page.context().request.get(`${BASE}/auth/get-session`).then((r) => r.json()))?.user?.id ?? null
+// Logout empties the browser's cookie jar, so the cookie saved here is what asks
+// the server whether the session is gone.
+const sessionCookie = (await page.context().cookies(BASE)).map((c) => `${c.name}=${c.value}`).join('; ')
+const sessionUser = async () => {
+  const res = await fetch(`${BASE}/auth/get-session`, { headers: { Cookie: sessionCookie } })
+  return res.ok ? ((await res.json())?.user?.id ?? null) : `unreadable (${res.status})`
+}
 const userBefore = await sessionUser()
-assert(Boolean(userBefore), 'precondition: the session is alive before logging out')
+assert(
+  Boolean(userBefore) && !String(userBefore).startsWith('unreadable'),
+  `precondition: the session is alive before logging out (${userBefore})`,
+)
 await page.click('[data-testid="logout"]')
 await page.waitForURL(`${BASE}/login`, { timeout: 10000 }).catch(() => {})
 assert(page.url().startsWith(`${BASE}/login`), `logout redirects to /login (${page.url()})`)
