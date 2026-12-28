@@ -1143,6 +1143,16 @@ calls `getSafeFileName` whenever local storage is enabled, even with overwrite r
 the existing local file independently triggers the suffix. Re-read the current document's
 URL after replacement; no stable-filename workaround verified for this beta.
 
+**2026-12-28: confirmed by calling that function directly, and one correction.** With
+`shouldOverwriteExistingFiles: true` and a document that owns `a.ico`, `buildUploadOutput`
+returns `a-1.ico` when `disableLocalStorage` is false and `a.ico` when it is true. The
+database check alone is enough: `buildUploadOutput` passes the document ID to exclude only
+for managed cloud storage, so a local document still collides with itself. The gate is right
+to fail. With cloud storage the URL looks set to change too: `buildUploadOutput` gives each new
+version its own `_objectKey` folder, and `plugin-cloud-storage/dist/hooks/afterRead.js` puts that
+folder in the URL. That half is read from the source, not run. No page draws a favicon today
+(nick-vogel/riverbed#8), so no reader sees a broken image.
+
 **Suggestion for Payload:** on update, reuse the existing filename when the incoming file has the same
 name as the doc's current one, so a replacement is stable from a consumer's point of view. Failing
 that, document the rename, because "the URL changes when you replace the bytes" is not something a
