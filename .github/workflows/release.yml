@@ -143,6 +143,11 @@ jobs:
           ref: ${{ steps.resolve.outputs.sha }}
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # Removing the builder and its build state at the end of the job took 23s
+          # on the v1.9.0 release. The runner is thrown away right after, so there is
+          # nothing to tidy.
+          cleanup: false
 
       - name: Log in to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -156,7 +161,12 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          # zstd, not the default gzip. The image ships a real node_modules, and
+          # exporting the layers as gzip took 34s of the v1.9.0 release. Docker Engine
+          # pulls zstd layers from 23.0 on, so the host must be at least that version.
+          # Dropping the two compression keys goes back to gzip. `push=true` here
+          # stands in for the action's `push: true` input.
+          outputs: type=image,push=true,compression=zstd,compression-level=3
           tags: |
             ${{ env.IMAGE }}:${{ steps.resolve.outputs.tag }}
             ${{ env.IMAGE }}:sha-${{ steps.resolve.outputs.short }}
