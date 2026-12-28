@@ -236,3 +236,14 @@ Tests added: 0 unit tests, 1 gate assertion (`gate-kick-failure.mjs:157`, not a 
 
 ## Verdict
 **Not ready to open a PR yet.** The gate is Findings 1 and 2, because the issue requires that no remaining gate's check is weaker. Findings 3 to 5 are LOW and small. Finding 3 is also an acceptance criterion of the issue, so fix it in the same pass or narrow the criterion. Then run the changed gates on a live lane. There are no CRITICAL or HIGH findings, and no app behaviour changes.
+
+## Remediation — 2026-12-28
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `40f74e0` riverbed#30 pre-PR review 1 finding 1: no gate checked that an unread item stays out of Recently Read | `node scripts/gate-read-model.mjs` on a live lane: passes as committed. With the `readAt` clause removed from the route, only the new absence assertion fails. Passes again with the clause restored | 1 section label with its constraint, 2 header lines | proved by execution |
+| 2 (MEDIUM) | `e72b699` riverbed#30 pre-PR review 1 finding 2: the module boundary gate did not notice a reader module leaving the shared folder | red to green: `sh docs/reviews/riverbed-30/repro/boundary-drops-a-module.sh` (NOT CAUGHT, exit 1, then CAUGHT, exit 0). Dropping each of the 12 required rows in turn also fails AC 1(e) | 1 header line, 1 existing line corrected | proved by execution |
+| 3, 4, 5 (LOW) | not worked | | | deferred: outside this pass. The `gate-retirement.mjs:200` entry of Finding 5 is done, in `e72b699` |
+
+After both fixes: unit suite (122 files, 1738 tests), typecheck, lint, `gate-module-boundary.mjs` and `gate-emdash-oracle.mjs` pass. No other browser gate was run, so item B under Needs Further Investigation stays open.
+
+Both fixes follow the Approach decisions above. No new decision was made.
