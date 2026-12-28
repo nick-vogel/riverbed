@@ -1,27 +1,26 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { sourceFiles } from '../../scripts/lib/source-scan.mjs'
 
 const SRC = join(import.meta.dirname, '..')
 
 // Recursive on purpose. A non-recursive scan of `src/app` passes a copy written
 // in `src/app/_frontend/` or in `src/functions/`, and a copy in `src/functions/`
 // is exactly what this scan found.
-const sourceFiles = (dir: string): { file: string; source: string }[] =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) return sourceFiles(path)
-    if (!/\.tsx?$/.test(entry.name) || entry.name.includes('.test.')) return []
-    return [{ file: path.slice(SRC.length + 1), source: readFileSync(path, 'utf8') }]
-  })
+const appSources = (dir: string) =>
+  sourceFiles(dir)
+    .filter((path) => !path.includes('.test.'))
+    .map((path) => ({ file: path.slice(SRC.length + 1), source: readFileSync(path, 'utf8') }))
 
 // `authenticateRoute` is the one place allowed to hold either preamble.
 const HOME = 'lib/appRouteAuth.ts'
 
 describe('the auth preamble lives in exactly one place', () => {
   it('nothing under src/ calls payload.auth except authenticateRoute', () => {
-    const offenders = sourceFiles(SRC)
+    const offenders = appSources(SRC)
       .filter(({ file, source }) => file !== HOME && source.includes('payload.auth('))
       .map(({ file }) => file)
     expect(offenders).toEqual([])
@@ -31,14 +30,14 @@ describe('the auth preamble lives in exactly one place', () => {
     // Scoped to src/app rather than all of src/: `lib/opml.ts` and
     // `lib/jobTasks.ts` build a req for a JOB's owner, which is a different
     // thing from authenticating a caller and is not what this rule governs.
-    const offenders = sourceFiles(join(SRC, 'app'))
+    const offenders = appSources(join(SRC, 'app'))
       .filter(({ source }) => source.includes('createPayloadRequest'))
       .map(({ file }) => file)
     expect(offenders).toEqual([])
   })
 
   it('nothing under src/ calls verifyOutboxToken except authenticateOutboxToken', () => {
-    const offenders = sourceFiles(SRC)
+    const offenders = appSources(SRC)
       .filter(({ file, source }) => file !== 'lib/outboxAuth.ts' && file !== HOME && source.includes('verifyOutboxToken'))
       .map(({ file }) => file)
     expect(offenders).toEqual([])
