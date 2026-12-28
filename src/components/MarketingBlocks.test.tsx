@@ -43,6 +43,7 @@ const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hy
   const field = form.getByRole<HTMLInputElement>('textbox', { name: 'Email address' })
   const button = form.getByRole<HTMLButtonElement>('button', { name: 'Join' })
   const couldPress = { beforeHydration: !button.disabled, afterHydration: false }
+  const servedAutocomplete = button.getAttribute('autocomplete')
 
   if (typed === 'before hydration') field.value = EMAIL
   await act(async () => {
@@ -58,7 +59,7 @@ const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hy
     if (typed === 'never') fireEvent.submit(field.form!)
     else fireEvent.click(button)
   })
-  return { sent, form, field, couldPress }
+  return { sent, form, field, couldPress, servedAutocomplete }
 }
 
 describe('the waitlist form', () => {
@@ -74,8 +75,10 @@ describe('the waitlist form', () => {
   })
 
   it('cannot be submitted until hydration, when the browser would reload the page and lose the email', async () => {
-    const { couldPress } = await submitWaitlist({ typed: 'before hydration' })
+    const { couldPress, servedAutocomplete } = await submitWaitlist({ typed: 'before hydration' })
     expect(couldPress).toEqual({ beforeHydration: false, afterHydration: true })
+    // Only presence: jsdom does not restore form state. `docs/reviews/riverbed-45/repro/firefox-back.mjs` shows the effect.
+    expect(servedAutocomplete).toBe('off')
   })
 
   it('asks for the email and sends nothing when the field is empty', async () => {

@@ -318,6 +318,8 @@ function WaitlistForm({ buttonLabel }: { buttonLabel: string }) {
         type="submit"
         data-testid="waitlist-submit"
         disabled={!ready || status === 'submitting'}
+        // Stops Firefox restoring an enabled button on Back. A spread, because React's button type has no autoComplete.
+        {...{ autoComplete: 'off' }}
         className="inline-flex w-full items-center justify-center rounded-lg bg-primary px-7 py-3.5 text-base font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60 sm:w-auto"
       >
         {status === 'submitting' ? 'Joining…' : buttonLabel}
