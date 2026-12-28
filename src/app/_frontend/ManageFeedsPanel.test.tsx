@@ -151,6 +151,7 @@ describe('an action on a feed', () => {
   type Answer = () => Promise<Response>
   const drop: Answer = () => Promise.reject(new TypeError('Failed to fetch'))
   const badGateway: Answer = () => Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 }))
+  const works: Answer = () => Promise.resolve(Response.json({ ok: true, doc: { id: 'sub-1' } }))
 
   /** Open the panel on one feed, with this answer for every action. */
   const openWith = async (first: Answer) => {
@@ -196,5 +197,18 @@ describe('an action on a feed', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(message)
     await waitFor(() => expect(refreshButton().disabled).toBe(false))
     expect(refreshButton().textContent).toBe('Refresh')
+  })
+
+  const messages = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status')].map((el) => el.textContent)
+
+  it.each(['rename', 'move', 'refresh', 'unsubscribe'] as const)('clears an old error when %s works', async (action) => {
+    const server = await openWith(drop)
+    actions.move()
+    await waitFor(() => expect(messages()).toEqual(['Move did not save. Try again.']))
+
+    server.answer = works
+    actions[action]()
+    await waitFor(() => expect(messages()).toEqual([]))
+    expect(server.requests).toHaveLength(2)
   })
 })

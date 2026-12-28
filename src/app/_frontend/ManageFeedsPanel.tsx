@@ -93,10 +93,17 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     onChanged?.()
   }
 
+  // Each action starts by clearing what the last one said.
+  const clearMessages = () => {
+    setError(null)
+    setRefreshNotice(null)
+  }
+
   // A dropped request rejects, and to the person that is the same failure as a
   // refused one. It is caught here and not in `feedManageActions`: the reader's
   // folder Undo needs the rejection to tell the two apart.
   const rename = async (subId: string, title: string) => {
+    clearMessages()
     const ok = await renameSubscription(subId, title).catch(() => false)
     if (!ok) setError('Rename did not save. Try again.')
     setRenamingId(null)
@@ -104,14 +111,15 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   }
 
   const move = async (subId: string, folderId: string | null) => {
+    clearMessages()
     const ok = await moveSubscriptionFolder(subId, folderId).catch(() => false)
     if (!ok) setError('Move did not save. Try again.')
     if (ok) await reload()
   }
 
   const doRefresh = async (feedId: string) => {
+    clearMessages()
     setRefreshingFeedId(feedId)
-    setRefreshNotice(null)
     const result = await refreshFeedNow(feedId).catch(() => ({ ok: false, refreshDenied: false }))
     setRefreshingFeedId(null)
     if (!result.ok && !result.refreshDenied) setError('Refresh did not complete.')
@@ -133,6 +141,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   }
 
   const unsubscribe = async (id: string) => {
+    clearMessages()
     const ok = await unsubscribeFeed(id).catch(() => false)
     if (ok) await reload()
     else setError('Unsubscribe did not complete. Try again.')
