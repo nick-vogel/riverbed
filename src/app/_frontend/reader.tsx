@@ -187,15 +187,15 @@ import {
 import { decodeEntities } from '../../lib/textDecode'
 import { DEFAULT_BODY_TEMPLATE, DEFAULT_FILENAME_PATTERN } from '@/lib/captureDefaults'
 import { asVoidHandler } from '@/lib/asVoidHandler'
-import type { ReadScope, ScopeSearch } from '@/lib/readScope'
+import { parseScopeSearch, type ReadScope, type ScopeSearch } from '@/lib/readScope'
 
 import { getImplicitPreference, themeLocalStorageKey } from '@/providers/Theme/shared'
 
 export const Route = createFileRoute('/_frontend/reader')({
   // v3 (AC 1-4): the selected feed/folder scope lives in the URL so it survives
   // a refresh. `validateSearch` coerces the two optional params to strings (a
-  // malformed value degrades to undefined, never throws); `loaderDeps` feeds
-  // them to the loader so the SSR seed is the scoped list, not All.
+  // malformed value degrades to undefined, never throws), and the loader reads
+  // the same two so the SSR seed is the scoped list, not All.
   //
   // ⚠ `retirementTrace` IS CARRIED HERE ON PURPOSE. The router rewrites the
   // address bar to exactly the keys this object names, so a parameter that is
@@ -204,12 +204,21 @@ export const Route = createFileRoute('/_frontend/reader')({
   // The flag also latches in `sessionStorage` (see `retirementTrace.ts`), so the
   // two together survive both a rewrite and the sign-in round trip.
   validateSearch: (search: Record<string, unknown>): ScopeSearch & { retirementTrace?: '1' } => ({
-    feed: typeof search.feed === 'string' && search.feed ? search.feed : undefined,
-    folder: typeof search.folder === 'string' && search.folder ? search.folder : undefined,
+    ...parseScopeSearch(search),
     retirementTrace: search.retirementTrace === '1' || search.retirementTrace === 1 ? '1' : undefined,
   }),
-  loaderDeps: ({ search: { feed, folder } }) => ({ feed, folder }),
-  loader: async ({ deps }) => await getReaderBootstrapFn({ data: { feed: deps.feed ?? null, folder: deps.folder ?? null } }),
+  // ⚠ NO `loaderDeps`, AND THAT IS THE POINT. The seed is the FIRST PAINT only:
+  // `ReaderPage` copies it into state once and `loadUnread` fetches every later
+  // scope. With the scope as a dep, each feed switch ran the loader again for an
+  // answer nobody read, and one bad answer replaced the whole reader with the
+  // router's error screen. `shouldReload: false` keeps the seed while the page is
+  // up, and `gcTime: 0` drops it after, so a seed never outlives its own scope.
+  gcTime: 0,
+  shouldReload: false,
+  loader: async ({ location }) => {
+    const { feed, folder } = parseScopeSearch(location.search)
+    return await getReaderBootstrapFn({ data: { feed: feed ?? null, folder: folder ?? null } })
+  },
   head: () => ({
     links: [
       { rel: 'manifest', href: '/manifest.webmanifest' },
@@ -2647,7 +2656,7 @@ function ReaderPage() {
   }, [selectedFeed, selectedFolder])
 
   // v3 (AC 1-2): keep the URL in sync with the reading scope so a refresh
-  // restores it (the loader re-seeds from these params). `replace` so scope
+  // restores it (the loader seeds from these params on a page load). `replace` so scope
   // switches don't spam browser history. On mount this navigates to the same
   // search the loader already parsed, a no-op.
   useEffect(() => {
