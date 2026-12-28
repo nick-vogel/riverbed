@@ -8,12 +8,9 @@ import {
 } from './canonical'
 
 describe('resolveCanonicalOrigin', () => {
+  // Never localhost, which is why this is not getServerSideURL.
   it('falls back to the production apex when nothing is configured', () => {
     expect(resolveCanonicalOrigin({})).toBe('https://riverbedfeed.com')
-  })
-
-  it('never falls back to localhost, which is the whole reason it is not getServerSideURL', () => {
-    expect(resolveCanonicalOrigin({})).not.toContain('localhost')
   })
 
   it('prefers NEXT_PUBLIC_SERVER_URL, then SERVER_URL', () => {
