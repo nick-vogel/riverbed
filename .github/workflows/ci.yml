@@ -298,7 +298,7 @@ jobs:
           # Probe /login, NOT /. The homepage is database-driven since the UI
           # overhaul (src/app/_frontend/index.tsx loads the `home` marketing
           # page and throws notFound() when it is missing), and CI's Mongo is
-          # ephemeral and never seeded, so `/` is a guaranteed 404 here and this
+          # ephemeral and not seeded yet, so `/` is a guaranteed 404 here and this
           # step could never pass. /login has no loader and no content
           # dependency, so it answers the question this step actually asks: is
           # the server up and serving? Homepage RENDERING stays covered by

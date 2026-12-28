@@ -245,10 +245,8 @@ assert(conditionalAfter2.lastStatus === 304, `conditional feed: run 2 hit the co
 
 // AC 31 (polling half) — both A and B unsubscribe from a feed;
 // the next cycle's due-feed query must skip it (zero subscribers).
-// A dedicated fixture, not one of the three reference feeds: those are
-// reused across the other phase-3 gates, which leave their own readers
-// subscribed forever, so their subscriber count is never genuinely zero
-// on a shared local dev database (only CI starts fresh).
+// A dedicated fixture, not one of the three reference feeds: later runs
+// still need A subscribed to those.
 const skipFixture = await api('POST', '/feeds', {
   token: adminToken,
   body: {

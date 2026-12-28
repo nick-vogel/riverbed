@@ -50,7 +50,7 @@ const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
 }
-// A real feed. See the header for why a local fixture is not an option.
+// A live feed, on purpose. The header says why, and that a loopback fixture is now possible.
 const LIVE_FEED = process.env.COLD_ARRIVAL_FEED || 'https://xkcd.com/atom.xml'
 
 let failures = 0
