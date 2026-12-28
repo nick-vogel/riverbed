@@ -403,17 +403,8 @@ export function createFixtureAdapter(): FixtureAdapter {
       return Promise.resolve(item ? { status: 'ok', html: item.articleBody } : { status: 'failed' })
     },
 
-    retrySave(saveId: string): Promise<void> {
-      // A demo save never errors, so a retry has nothing to clear. It stays
-      // implemented rather than omitted because `retrySave` is a required member
-      // and the Retry control is reachable whenever a row renders.
-      const save = outbox.find((s) => s.id === saveId)
-      if (save) {
-        save.status = 'pending'
-        save.errorReason = null
-      }
-      return Promise.resolve()
-    },
+    // A demo save never errors, and the outbox shows Retry only on one that did.
+    retrySave: () => Promise.resolve(),
 
     removeSave(saveId: string): Promise<void> {
       const index = outbox.findIndex((s) => s.id === saveId)
