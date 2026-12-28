@@ -14,6 +14,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { REPO_ROOT, runFromRepoRoot } from './repo-root.mjs'
+import { codeOf } from './source-scan.mjs'
 
 const SCRIPTS_DIR = join(REPO_ROOT, 'scripts')
 
@@ -71,6 +72,15 @@ export const gateFiles = () =>
 const READER_SOURCE = 'src/app/_frontend/reader.tsx'
 const NAVIGATES = /(goto|waitForURL)\([^)]*\/reader/
 const NAMES_READER_SOURCE = new RegExp(READER_SOURCE.replace(/[./]/g, (c) => `\\${c}`))
+// The browser sign-in of `gate-setup.mjs`, which ends on `/reader` without the gate
+// writing that address. A comment does not count, so naming it in prose is safe.
+const SIGNS_IN_TO_READER = /\bsignInToReader\b/
+
+/** Why a gate with this source belongs to the reader suite. Two `false`s mean it does not. */
+export const readerReasons = (source) => ({
+  navigates: NAVIGATES.test(source) || SIGNS_IN_TO_READER.test(codeOf(source)),
+  readsSource: NAMES_READER_SOURCE.test(source),
+})
 
 /**
  * The reader suite's members, derived from each gate's source. The rule and its
@@ -82,10 +92,7 @@ const NAMES_READER_SOURCE = new RegExp(READER_SOURCE.replace(/[./]/g, (c) => `\\
 export const readerMembers = () =>
   gateFiles()
     .filter((file) => !Object.hasOwn(SUITES, file))
-    .map((file) => {
-      const src = readFileSync(join(SCRIPTS_DIR, file), 'utf8')
-      return { file, navigates: NAVIGATES.test(src), readsSource: NAMES_READER_SOURCE.test(src) }
-    })
+    .map((file) => ({ file, ...readerReasons(readFileSync(join(SCRIPTS_DIR, file), 'utf8')) }))
     .filter((m) => m.navigates || m.readsSource)
 
 /** The demo suite's members. The reasons are in the header of `gate-demo-suite.mjs`. */

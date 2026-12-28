@@ -30,10 +30,11 @@
 // never defaulted here. Set the three together or set none of them.
 import { chromium } from 'playwright'
 import { onExitCleanupFixtures } from './_fixture-cleanup.mjs'
+import { assert, clearLoginLimits, countFailure, failures, gateSetup } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
-const MONGO = mongoUrl()
+const { signInToReader } = gateSetup({ base: BASE, mailpit: MAILPIT })
 
 // The six nav rows AC 12 declares absent on `/demo`. ONE list, read twice: once
 // for the absence on `/demo` and once for the presence on `/reader`. Two lists
@@ -41,45 +42,9 @@ const MONGO = mongoUrl()
 // control exists for.
 const HOST_NAV_TESTIDS = ['add-feed-button', 'manage-feeds-link', 'nav-settings', 'nav-account', 'reload-app', 'logout']
 
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-// The OTP sign-in the `/reader` half needs. Copied in shape from the other
-// reader gates rather than shared, matching this suite's existing convention.
-const otpLogin = async (page, email) => {
-  await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' })
-  await page.fill('input[type="email"]', email)
-  await page.click('button:text-is("Email me a code")')
-  await page.waitForSelector('input[inputmode="numeric"]')
-  let otp = null
-  for (let i = 0; i < 10 && !otp; i++) {
-    const j = await fetch(`${MAILPIT}/api/v1/search?query=to:${encodeURIComponent(email)}&limit=5`).then((r) => r.json())
-    otp = (j.messages || []).find((x) => /sign-in code/i.test(x.Subject))?.Subject.match(/code: (\d+)/)?.[1]
-    if (!otp) await sleep(400)
-  }
-  await page.fill('input[inputmode="numeric"]', otp)
-  await page.click('button:text-is("Sign in")')
-  await page.waitForURL(`${BASE}/reader`, { timeout: 10000 })
-}
-
 // The OTP request is rate limited, and a lane that has been running gates all
 // day is over the limit before this one starts.
-{
-  const { MongoClient } = await import('mongodb')
-  const pre = new MongoClient(MONGO)
-  await pre.connect()
-  await pre.db().collection('rateLimit').deleteMany({})
-  await pre.db().collection('authOtpCounters').deleteMany({})
-  await pre.close()
-}
+await clearLoginLimits(mongoUrl())
 
 const stamp = Date.now()
 // ⚠ REGISTERED HERE AND CALLED AT THE END. Both halves are the contract: the
@@ -214,7 +179,7 @@ try {
   // page, which is what a visitor gets.
   const readerCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const readerPage = await readerCtx.newPage()
-  await otpLogin(readerPage, `gate-demo-shell-${stamp}@riverbed.test`)
+  await signInToReader(readerPage, `gate-demo-shell-${stamp}@riverbed.test`)
   await readerPage.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
   await readerPage.waitForSelector('[data-testid="reader-sidebar"]', { timeout: 15000 })
   for (const testid of HOST_NAV_TESTIDS) {
@@ -225,7 +190,7 @@ try {
   }
   await readerCtx.close()
 } catch (error) {
-  failures += 1
+  countFailure()
   console.error('gate threw:', error?.message || error)
 } finally {
   await browser.close()
