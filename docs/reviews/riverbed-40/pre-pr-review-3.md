@@ -32,7 +32,7 @@ All server runs used this lane's own server, Mailpit and database, with analytic
 
 ## Confirmed Issues
 
-### 1. `gate-probe.mjs` turns the required CI check red when every request is equally slower: MEDIUM
+### 1. `gate-probe.mjs` turns the required CI check red when every request is equally slower — MEDIUM
 
 - **Location:** `scripts/gate-probe.mjs:567-570`, brought into CI by `scripts/lib/gate-suites.mjs:42` and the `request` job in `.github/workflows/ci.yml`
 - **Attribution:** pre-existing, exposed. The assertion is on the base (`git show 24f0dd5f:scripts/gate-probe.mjs` holds `probeMs < summaryMs / 2`, from `ef9dede` "Riverbed, the first public commit"), where nothing ran it. `0002466` "Add suites for the gates that nothing ran" put it in the request suite, and `66d3e47` "Run the request gates and the bundle scan in CI" made that suite part of `checks`.
@@ -80,7 +80,7 @@ This diff was run on a scratch copy of the gate against the same server. It pass
 - **Do not touch:** `gate-probe-index.mjs`, which is on the manual list for a different flake.
 - **Proof:** start this lane's Mailpit and server, then run `DELAY_MS=60 PAYLOAD_SECRET=lane-only CRON_SECRET=lane node docs/reviews/riverbed-40/repro/probe-margin-latency.mjs`. It exits 1 now and must exit 0 after the fix. `DELAY_MS=0` is the control and exits 0 both ways.
 
-### 2. A gate that `ci.yml` only mentions counts as a gate that CI runs: LOW
+### 2. A gate that `ci.yml` only mentions counts as a gate that CI runs — LOW
 
 - **Location:** `scripts/lib/gate-suites.mjs:106-110`
 - **Attribution:** introduced, by `0002466` "Add suites for the gates that nothing ran".
