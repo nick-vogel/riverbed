@@ -14,18 +14,21 @@ export function runChild({ command, args, cwd, env, name, hint = '' }) {
     console.error(`${name}: could not run ${command} (${error.code ?? error.message}).${hint ? ` ${hint}` : ''}`)
     process.exit(1)
   }
+  let child
+  // Ctrl-C has to reach the child, or a gate mid-seed never runs its `finally`.
+  // Listen before the spawn: the child runs before `spawn` returns, and a signal in
+  // that gap would end this process and leave the child running. A listener only
+  // runs after this function has returned, so `child` is set by then.
+  const forward = (signal) => child.kill(signal)
+  for (const signal of FORWARDED) process.on(signal, forward)
   // Node emits ENOENT (and a few others) as an 'error' event, but throws any
   // other spawn error at once: ENOTDIR, for one, when a file sits on PATH.
-  let child
   try {
     child = spawn(command, args, { cwd, env, stdio: 'inherit' })
   } catch (error) {
     cannotStart(error)
   }
   child.on('error', cannotStart)
-  // Ctrl-C has to reach the child, or a gate mid-seed never runs its `finally`.
-  const forward = (signal) => child.kill(signal)
-  for (const signal of FORWARDED) process.on(signal, forward)
   child.on('exit', (code, signal) => {
     if (signal) {
       // Remove the forwarder first: while it listens, the re-raise below is
