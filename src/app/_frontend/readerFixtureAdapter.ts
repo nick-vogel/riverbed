@@ -434,10 +434,6 @@ export function createFixtureAdapter(): FixtureAdapter {
       return Promise.resolve()
     },
 
-    // ⚠ NO `kickRefresh`, AND ITS ABSENCE IS THE POINT. `capabilities.refresh`
-    // is false, and the member is optional precisely so the fixture can omit it
-    // rather than ship a stub that resolves and lies about having refreshed.
-
     getPrefs(): Promise<ReaderPrefs> {
       return Promise.resolve({
         theme: readThemePref(),
