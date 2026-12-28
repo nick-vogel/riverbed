@@ -53,6 +53,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderDom } from '../../test/renderDom'
 import { READ_RETIRE_DWELL_MS, ROW_HEIGHTS } from './reader/shared'
+import { MARK_ROUTE } from './readerRoutePaths'
 
 const ROW = ROW_HEIGHTS.list.comfortable
 const VIEWPORT = 800
@@ -377,7 +378,7 @@ describe('leaving the list and coming back', () => {
     const markIds: string[] = []
     const origFetch = globalThis.fetch
     vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
-      if (String(input).startsWith('/app-items/mark')) {
+      if (String(input).startsWith(MARK_ROUTE)) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { itemId?: string }
         if (body.itemId) markIds.push(body.itemId)
       }
