@@ -38,6 +38,7 @@
 - A gate reads a toast's type and text in one page read. Precedent: `scripts/gate-refresh-read.mjs:268` and `scripts/gate-feeds-add.mjs:176`.
 - `gate-favicons` stays red until Payload keeps the name or the app stops depending on it. Its comments must say so.
 - A stand-in names only a gate that checks the rule, or gives the manual step. Precedent: `src/test/pollCyclePayload.ts`.
+- `evaluateWhere` reads every clause before it answers, so an operator it does not model always throws.
 
 ## Confirmed Issues
 
@@ -222,3 +223,26 @@ PR #47 is already open, so read this as "before merging".
 
 ## Verdict
 **Ready, with follow-ups.** 0 CRITICAL, 0 HIGH, 0 MEDIUM, 5 LOW. No finding blocks the merge on severity. Finding 4 is the one to settle first: the issue's last item is met only when each entry is fixed or has a reason in the PR. Findings 1, 3 and 5 are small and sit in files this branch already edits. Finding 2 can stay the follow-up the PR names.
+
+## Remediation: 2026-12-28
+
+Scope for this round: all five findings. LOW fixes were approved for this branch.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (LOW) | `37e3342` the waitlist gate passed when its landing wait ran out | red to green: with scripts blocked by `repro/waitlist-no-hydration.mjs` the gate exited 0 and now exits 1, on exactly the three new lines. It passes on the unbroken app | 0 | proved by execution |
+| 2 (LOW) | `222a164` a toast closing between two reads crashed the read-answers gate | red to green: `repro/toast-dismissed-mid-read.mjs` exited 1 and now exits 0. The live gate passes, 1 run | 0 (one moved) | proved by execution |
+| 3 (LOW) | `4c6350a` comments said overwriteExistingFiles keeps a favicon's URL | the brief's grep printed three lines and now prints none. The test's two titles changed as well, because they made the same claim | 0 (four corrected) | read against `buildUploadOutput.js` |
+| 4 (LOW) | `f4e19ba` listed low findings were still open without a reason that holds | red to green: three new cases in `src/test/evaluateWhere.test.ts`. 59 of 59 tests pass in the four files that use the helper. The brief's `src/lib` grep prints nothing. `ci.yml` parses to the same content | 0 (seven corrected) | proved by execution. `scripts/access-matrix.mjs` closed, see below |
+| 5 (LOW) | `417f18a` comment and doc corrections | text only. The script added to `docs/payload-v4-feedback.md` was run as written and prints the two names it states | 0 (five corrected) | not applicable |
+
+After the last fix: 1,772 unit tests, typecheck and lint pass. So do `waitlist-anchor`, `pwa-shell`, `cold-arrival` and `sheet-swipe` live, one run each, and the static gates `optimistic-sources`, `emdash-oracle`, `module-boundary` and `capture-consumers`. `read-answers` ran once, after its own fix, and no later commit touches it. `gate-favicons` was not run: only a comment in it changed, and it stays red on the URL check.
+
+No verify agent ran. Every finding is LOW, and each behaviour fix was proved by execution.
+
+### Closed, not changed
+- The three `mode` values in `scripts/access-matrix.mjs` (`:155`, `:156`, `:660`): Payload ignores the extra value, so nothing changes, and they go with the next change to that file. The brief's `mode:` grep over `scripts` still prints these three lines.
+- The comments in `CaptureTemplates.ts`, `reader.tsx` and `pollFeeds.ts` stay out, as finding 4 says.
+
+### Known regressions, deferred
+None.
