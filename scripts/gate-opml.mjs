@@ -7,41 +7,12 @@
 import { MongoClient } from 'mongodb'
 import { onExitCleanupFixtures } from './_fixture-cleanup.mjs'
 import { atomFeed, serveFeedFixtures } from './lib/feed-fixture.mjs'
+import { assert, clearLoginLimits, failures, gateSetup, sleep } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
+const { cookieLogin } = gateSetup({ base: BASE, mailpit: MAILPIT })
 const MONGO = mongoUrl()
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-// Passwordless session for a fresh user.
-const login = async (email) => {
-  await fetch(`${BASE}/auth/email-otp/send-verification-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, type: 'sign-in' }),
-  })
-  let otp = null
-  for (let i = 0; i < 10 && !otp; i++) {
-    const j = await fetch(`${MAILPIT}/api/v1/search?query=to:${encodeURIComponent(email)}&limit=5`).then((r) => r.json())
-    otp = (j.messages || []).find((x) => /sign-in code/i.test(x.Subject))?.Subject.match(/code: (\d+)/)?.[1]
-    if (!otp) await sleep(400)
-  }
-  const res = await fetch(`${BASE}/auth/sign-in/email-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, otp }),
-  })
-  return res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
-}
 
 // A feed URL carrying a query string, written the way every conformant OPML
 // file writes it: `&` escaped as `&amp;`. Before parseOpml decoded entities this
@@ -78,13 +49,7 @@ const OPML = `<?xml version="1.0"?>
 
 // Local runs accumulate IP rate-limit state from earlier gates; start clean
 // (CI is always fresh).
-{
-  const pre = new MongoClient(MONGO)
-  await pre.connect()
-  await pre.db().collection('rateLimit').deleteMany({})
-  await pre.db().collection('authOtpCounters').deleteMany({})
-  await pre.close()
-}
+await clearLoginLimits(MONGO)
 
 // Per-run cleanup (Asana 1217096119540802). This gate leaked a user, its Better
 // Auth rows, an opml-imports doc and the `.invalid` feed on every run.
@@ -93,7 +58,7 @@ const cleanupRun = onExitCleanupFixtures({
   users: new RegExp(`^gate-opml-${stamp}@`),
 })
 
-const cookie = await login(`gate-opml-${stamp}@riverbed.test`)
+const cookie = await cookieLogin(`gate-opml-${stamp}@riverbed.test`)
 const post = (path, body) =>
   fetch(`${BASE}${path}`, {
     method: 'POST',

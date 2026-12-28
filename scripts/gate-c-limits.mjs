@@ -12,18 +12,11 @@ const deliveredCount = async (email) => {
 }
 // Stable identities across both modes (state file keeps them aligned).
 import { readFileSync, writeFileSync } from 'node:fs'
+import { assert, clearLoginLimits, failures, sleep } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 const STATE = '/tmp/riverbed-gate-c.json'
 
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-
+// Its own, not the shared sign-in: this gate only asks for codes and counts the mails, and never signs in.
 const sendOtp = async (email) =>
   fetch(`${BASE}/auth/email-otp/send-verification-otp`, {
     method: 'POST',
@@ -42,12 +35,7 @@ if (MODE === 'trip') {
   // Local runs accumulate window state from earlier scripts; start clean so
   // the assertions are deterministic (restart-persistence is tested BETWEEN
   // trip and verify-persist, not against pre-test history).
-  const { MongoClient } = await import('mongodb')
-  const mc = new MongoClient(mongoUrl())
-  await mc.connect()
-  await mc.db().collection('rateLimit').deleteMany({})
-  await mc.db().collection('authOtpCounters').deleteMany({})
-  await mc.close()
+  await clearLoginLimits(mongoUrl())
 
   const otpEmail = `gate-c-otp-${Date.now()}@riverbed.test`
   writeFileSync(STATE, JSON.stringify({ otpEmail }))
@@ -56,7 +44,7 @@ if (MODE === 'trip') {
   // (anti-enumeration; the throw is swallowed server-side), so the assertion
   // is on DELIVERED mail: 6 requests must yield exactly 5 emails.
   for (let i = 1; i <= 6; i++) await sendOtp(otpEmail)
-  await new Promise((r) => setTimeout(r, 800))
+  await sleep(800)
   const delivered = await deliveredCount(otpEmail)
   assert(delivered === 5, `6 OTP requests deliver exactly 5 emails (got ${delivered})`)
 
@@ -77,7 +65,7 @@ if (MODE === 'trip') {
   const before = await deliveredCount(otpEmail)
   assert(before === 5, `the tripped account still holds the 5 emails from the trip run (${before})`)
   await sendOtp(otpEmail)
-  await new Promise((r) => setTimeout(r, 800))
+  await sleep(800)
   const after = await deliveredCount(otpEmail)
   assert(after === before, `after restart: tripped account gets NO new mail (${before} -> ${after})`)
   const linkAgain = await sendLink(`gate-c-persist-${Date.now()}@riverbed.test`)
