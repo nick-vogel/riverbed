@@ -185,13 +185,21 @@ await noHOverflow('article sheet open')
 
 const markLabel = () => page.getAttribute('[data-testid="article-sheet"] [data-testid="mark-read-top"]', 'aria-label')
 const labelBeforeMark = await markLabel()
+const storedUnread = async () => (await ctx.request.get(`${BASE}/app-reader/unread`).then((r) => r.json())).items.some((i) => i.id === firstId)
+const unreadBeforeMark = await storedUnread()
 await page.click('[data-testid="article-sheet"] [data-testid="mark-read-top"]')
 await sleep(300)
 const labelAfterMark = await markLabel()
 assert(
   labelBeforeMark === 'Mark read' && labelAfterMark === 'Mark unread',
-  `flow 3: marking the open article read works at 375px (label ${labelBeforeMark} -> ${labelAfterMark})`,
+  `flow 3: the mark control flips at 375px (label ${labelBeforeMark} -> ${labelAfterMark})`,
 )
+let unreadAfterMark = await storedUnread()
+for (let i = 0; i < 20 && unreadAfterMark; i++) {
+  await sleep(250)
+  unreadAfterMark = await storedUnread()
+}
+assert(unreadBeforeMark && !unreadAfterMark, `flow 3: the server stores the mark at 375px (unread ${unreadBeforeMark} -> ${unreadAfterMark})`)
 await noHOverflow('after mark read in sheet')
 
 // Re-open a fresh item (the prior one may have been marked/removed).
