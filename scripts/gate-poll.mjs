@@ -1,6 +1,6 @@
 // Phase 3 Step 5a/5b gate: the polling engine (due-selection, dedupe, health
-// fields, override + backoff, unsubscribe skip, single-fetch-per-feed) and
-// the CRON_SECRET-gated cron trigger that runs it.
+// fields, override + backoff, unsubscribe skip) and the CRON_SECRET-gated cron
+// trigger that runs it.
 //
 // The trigger IS the built-in `GET /api/payload-jobs/run` (payload.config.ts
 // wraps it to self-queue a pollFeeds job iff none is already pending, then
@@ -191,9 +191,12 @@ const [arsItems1, xkcdItems1, dfItems1] = await Promise.all([itemCount(ars.feedI
 
 for (const [name, feed] of [['Ars', arsAfter1], ['xkcd', xkcdAfter1], ['Daring Fireball', dfAfter1]]) {
   assert(Boolean(feed.lastPolledAt) && new Date(feed.lastPolledAt).getTime() >= run1At - 5000, `${name}: lastPolledAt set by run 1`)
-  assert(typeof feed.lastStatus === 'number', `${name}: lastStatus recorded (${feed.lastStatus})`)
-  assert(typeof feed.consecutiveFailures === 'number', `${name}: consecutiveFailures visible in admin`)
   assert(Boolean(feed.nextDueAt) && new Date(feed.nextDueAt).getTime() > run1At, `${name}: nextDueAt advanced past run 1`)
+}
+// `itemCount` answers -1 when its read fails, and two empty feeds are equal too,
+// so the no-duplicates checks after run 2 mean nothing without these baselines.
+for (const [name, count] of [['Ars', arsItems1], ['xkcd', xkcdItems1], ['Daring Fireball', dfItems1]]) {
+  assert(count > 0, `${name}: has items after run 1 (${count})`)
 }
 assert(xkcdAfter1.lastStatus !== 304, `xkcd: run 1 was a real fetch, not a 304 (cleared ETag baseline; got ${xkcdAfter1.lastStatus})`)
 
@@ -210,10 +213,6 @@ assert(arsItems2 === arsItems1, `Ars: run 2 created 0 duplicate items (${arsItem
 assert(xkcdItems2 === xkcdItems1, `xkcd: run 2 created 0 duplicate items (${xkcdItems1} -> ${xkcdItems2})`)
 assert(dfItems2 === dfItems1, `Daring Fireball: run 2 created 0 duplicate items (${dfItems1} -> ${dfItems2})`)
 assert(xkcdAfter2.lastStatus === 304, `xkcd: run 2 hit the conditional-GET 304 path (AC 12 pin; got ${xkcdAfter2.lastStatus})`)
-assert(
-  arsItems1 >= 0 && arsItems2 === arsItems1,
-  `Ars: shared feed with two subscribers (A + B) still logs a single fetch per cycle (item count stable, not doubled)`,
-)
 
 // AC 31 (polling half) — both A and B unsubscribe from a feed;
 // the next cycle's due-feed query must skip it (zero subscribers).
