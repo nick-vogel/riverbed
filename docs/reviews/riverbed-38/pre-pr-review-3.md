@@ -166,3 +166,27 @@ The reader marks the article being left, at `src/app/_frontend/reader.tsx:3942` 
 ## Verdict
 
 **Three proven breaks: 1 MEDIUM, 2 LOW.** Finding 1 blocks the merge. Findings 2 and 3 are follow-ups, though each fix is a few lines in the same two functions as finding 1.
+
+## Remediation: 2026-12-28
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `4325663` Return a story un-read in Recently read to the unread list on /demo | red→green: `pnpm exec vitest run src/app/_frontend/demoReading.test.tsx` and repro "finding 1" | 0 | proved by execution |
+| 2 (LOW) | `1d0b006` Step over a story that is already un-read on /demo | red→green: the same suite, stepping back and stepping forward, and repro "finding 2" | 0 | proved by execution |
+| 3 (LOW) | `179dbc8` Mark the article you page on from as read in River on /demo | red→green: the same suite, for the right arrow and for a swipe past the last article, and repro "finding 3" | 1 trailing (the `void` reason), 1 line in a test, and 2 existing comments corrected | proved by execution |
+
+After the last fix, `pnpm typecheck`, `pnpm lint` and `pnpm test` (125 files, 1,739 tests) pass, and so do the three repros. One trailing comment was reworded after that run, and only lint was run again. All 16 gates that `gate-demo-suite.mjs --list` names passed live on this lane, one at a time.
+
+No gate asserts what paging marks read. The three findings were therefore also run in Chromium against this lane's server with a throwaway script, which is not committed: all of them hold, finding 3 through both the right arrow and the Next button. The swipe is held by the unit test only. Every result is from Node 26.3.0, below the `engines` range.
+
+For finding 3, three of the new tests are controls that pass before the fix: paging back in River, paging on in Triage, and the right arrow on the last article. Each was seen to fail with its guard removed. No verify agent ran, because every finding is MEDIUM or LOW and was proved by execution.
+
+### Known regressions, deferred
+
+None.
+
+## Approach decisions
+
+- **Un-reading from Recently read (finding 1):** the caller re-reads both lists, as the swipe Undo in `demo.tsx` and the reader's own function do. `mark` still re-reads the counts only.
+- **Where to move after an un-read (finding 2):** the place in the list is taken before the write, and whether a story is still read is asked of the live state after it.
+- **Paging in River (finding 3):** port the reader's rule, with the `'auto'` source, so the row stays in the list and the pager keeps its place.
