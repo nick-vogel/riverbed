@@ -627,7 +627,7 @@ describe('a script that needs the server declares it', () => {
   //
   // Selected on the USE alone. Also asking for a `requireLane` call would drop the
   // script that forgot it, which is the one this looks for.
-  const USES_BASE = /\bBASE\b|\bbaseUrl\(/
+  const USES_BASE = /\bBASE(_URL)?\b|\bbaseUrl\(|\.base\b|\{[^}]*\bbase\b[^}]*\}\s*=\s*await requireLane/
   const DECLARES = /requireLane\(\{\s*server:\s*true/
 
   const users = scriptFiles.filter((f) => USES_BASE.test(codeOf(f.source)))
