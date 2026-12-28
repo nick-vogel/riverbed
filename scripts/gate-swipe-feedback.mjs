@@ -857,13 +857,21 @@ await page.evaluate(() => {
 })
 await sleep(900)
 const lastRow2 = page.locator('[data-testid="unread-item"]').last()
+const lastRow2Id = await lastRow2.getAttribute('data-item-id')
 await lastRow2.click()
 await page.waitForSelector('[data-testid="article-sheet"]', { timeout: 10000 })
 await sleep(400)
+const openSheetId = () =>
+  page.locator('[data-testid="article-sheet"]').getAttribute('data-item-id', { timeout: 2000 }).catch(() => null)
+const atEnd = await page.locator('[data-testid="article-sheet"] [data-testid="next-article"]').first().isDisabled({ timeout: 2000 }).catch(() => false)
+assert(
+  (await openSheetId()) === lastRow2Id && atEnd,
+  `precondition: the sheet opened on the LAST row, with Next disabled (disabled ${atEnd}), else ArrowRight only pages`,
+)
 await page.keyboard.press('ArrowRight')
 await sleep(700)
 assert(
-  await page.locator('[data-testid="article-sheet"]').isVisible().catch(() => false),
+  (await openSheetId()) === lastRow2Id,
   'item C: ArrowRight at the END does NOT close the sheet — only the swipe does, matching the disabled Next pill',
 )
 

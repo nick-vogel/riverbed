@@ -176,6 +176,7 @@ const scrolledTarget = await page.evaluate(() => {
 })
 precondition(Boolean(scrolledTarget), '(e) found a fully-visible row to open while scrolled')
 const scrollBeforeB = await scrollTop()
+precondition(scrollBeforeB > 0, `(e) the list really scrolled, so there is an offset to restore (${scrollBeforeB})`)
 await openRow(scrolledTarget)
 await page.click('[data-testid="close-article"]')
 await page.waitForSelector('[data-testid="article-sheet"]', { state: 'detached' })
