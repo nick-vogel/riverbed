@@ -69,6 +69,31 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('loading the account', () => {
+  it.each(broken)('says so, stays, and loads on Try again when the account request is %s', async (_how, answer) => {
+    const works = answers['/api/users/me']!
+    answers['/api/users/me'] = answer
+    renderDom(<AccountPanel />, 1280)
+
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.getByText('Could not load your account.')).toBeTruthy()
+    expect(page.href).toBe(HERE)
+
+    answers['/api/users/me'] = works
+    fireEvent.click(retry)
+    expect(await screen.findByText('reader@riverbed.test')).toBeTruthy()
+    expect(screen.queryByText('Could not load your account.')).toBeNull()
+  })
+
+  it('goes to the login page when nobody is signed in', async () => {
+    answers['/api/users/me'] = async () => Response.json({ user: null })
+    renderDom(<AccountPanel />, 1280)
+
+    await waitFor(() => expect(page.href).toBe('/login'))
+    expect(screen.queryByText('Could not load your account.')).toBeNull()
+  })
+})
+
 describe('changing a passkey', () => {
   const LIST_FAILED = 'Could not load your latest passkeys.'
   const names = () => within(screen.getByTestId('passkey-list')).queryAllByText(/^(Laptop|Phone|Tablet)$/).map((el) => el.textContent)

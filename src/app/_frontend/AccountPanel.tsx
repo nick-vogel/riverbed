@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { User } from '@/payload-types'
 import type { UserPrefField } from './reader/mutationKeys'
-import { sendUserPref } from './readerServerAdapter'
+import { fetchCurrentUser, sendUserPref } from './readerServerAdapter'
 import { applyThemePref } from '@/providers/Theme/shared'
 
 // Account panel: the passkey list/add/remove management UI, the OPML export
@@ -140,6 +140,7 @@ export function AccountPanel({
 }) {
   const [me, setMe] = useState<Me | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[]>([])
   const [passkeyListFailed, setPasskeyListFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -167,31 +168,36 @@ export function AccountPanel({
     if (!failed) setPasskeys(res.data ?? [])
   }
 
+  const loadAccount = async () => {
+    setLoadFailed(false)
+    try {
+      // `fetchCurrentUser` rejects on every failed read. Only an answer that
+      // carries no user means signed out.
+      const user = (await fetchCurrentUser()).user as Me | null | undefined
+      if (!user) {
+        window.location.href = '/login'
+        return
+      }
+      setMe(user)
+      // Reflect the stored preferences on load from THIS response. A null
+      // value (a user created before the field existed) falls back to the
+      // collection's own default rather than rendering nothing pressed.
+      setPrefs({
+        layout: user.layout ?? PREF_DEFAULTS.layout,
+        density: user.density ?? PREF_DEFAULTS.density,
+        theme: user.theme ?? PREF_DEFAULTS.theme,
+        defaultMode: user.defaultMode ?? PREF_DEFAULTS.defaultMode,
+      })
+      await refreshPasskeys()
+    } catch {
+      setLoadFailed(true)
+    } finally {
+      setLoaded(true)
+    }
+  }
+
   useEffect(() => {
-    fetch('/api/users/me', { credentials: 'include' })
-      .then((r) => r.json())
-      .then(async (j) => {
-        if (!j?.user) {
-          window.location.href = '/login'
-          return
-        }
-        setMe(j.user)
-        // Reflect the stored preferences on load from THIS response. A null
-        // value (a user created before the field existed) falls back to the
-        // collection's own default rather than rendering nothing pressed.
-        setPrefs({
-          layout: j.user.layout ?? PREF_DEFAULTS.layout,
-          density: j.user.density ?? PREF_DEFAULTS.density,
-          theme: j.user.theme ?? PREF_DEFAULTS.theme,
-          defaultMode: j.user.defaultMode ?? PREF_DEFAULTS.defaultMode,
-        })
-        await refreshPasskeys()
-      })
-      .catch(() => {
-        // A dropped probe leaves `me` null and the card renders without sections.
-        // `finally` still flips `loaded`.
-      })
-      .finally(() => setLoaded(true))
+    void loadAccount() // not awaited: an effect cannot wait, and this handles its own failure
   }, [])
 
   // EVERY AUTH-CLIENT CALL BELOW IS CAUGHT (#167). The client answers an HTTP
@@ -328,7 +334,7 @@ export function AccountPanel({
   // `riverbed-subscriptions-….opml`. Fetching lets us branch on the STATUS
   // before touching the body.
   //
-  // Note this is NOT the `!j?.user` check used above for /api/users/me. That
+  // Note this is NOT the no-user check used above for /api/users/me. That
   // endpoint returns 200 with a null user; this route returns a real 401, and
   // its success body is XML — calling `.json()` on it would throw.
   const exportOpml = async () => {
@@ -376,7 +382,18 @@ export function AccountPanel({
 
   // The sections, shared by both render modes. `me` gates them because the
   // redirect above is async — a logged-out render must not flash the UI.
-  const sections = me && (
+  const sections = !me ? (
+    loadFailed ? (
+      <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
+        <span>Could not load your account.</span>
+        <Button type="button" variant="outline" size="sm" onClick={asVoidHandler(loadAccount)}>
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <p className="text-sm text-muted-foreground">Loading…</p>
+    )
+  ) : (
     <>
       <p data-testid="signed-in" className="text-sm text-muted-foreground">
         Signed in as <span className="text-foreground">{me.email}</span> ({me.role})
@@ -574,7 +591,7 @@ export function AccountPanel({
         <CardHeader>
           <CardTitle className="text-xl">Account</CardTitle>
         </CardHeader>
-        {me && <CardContent className="flex flex-col gap-4">{sections}</CardContent>}
+        <CardContent className="flex flex-col gap-4">{sections}</CardContent>
       </Card>
       <p className="mt-8 text-sm">
         <a href="/reader" className="text-primary hover:underline">
