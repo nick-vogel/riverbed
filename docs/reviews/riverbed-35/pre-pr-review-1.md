@@ -33,6 +33,7 @@
 - **A missing row is read with a bounded, null-tolerant read, then asserted by name.** The precedent is `openSheetId` in `scripts/gate-swipe-feedback.mjs` and `clickedFeed` in `scripts/gate-sidebar.mjs`, both added by this branch.
 - **A dedupe check needs a fetch that returns items.** The precedent is the existing xkcd line in `scripts/gate-poll.mjs` that clears `etag` and `lastModified`.
 - **A logout is judged by the server, using the cookie saved before the click.** An emptied browser cookie jar is not evidence about the server.
+- **Opening the reader in `gate-optimistic-save.mjs` is bounded and reported by name too.** The sidebar drops a feed with nothing unread, so the feed click fails before any row is read. It follows the same precedent as the missing-row read.
 - **No fix here changes `src/`.** The issue says no app behaviour changes.
 
 ## Confirmed Issues
@@ -324,3 +325,23 @@ PR #37 is already open and is not a draft, so read this as "before merging".
 ## Verdict
 
 **Not ready to merge.** The gate is findings 1 to 4: they are the issue's own acceptance criteria, and each fix stays inside the gate scripts. Findings 5 to 8 are small and sit in the same files, so they can go in the same pass or into follow-ups. No app behaviour changed, and no HIGH or CRITICAL issue was found.
+
+## Remediation — 2026-12-28
+
+Scope: findings 1 to 4. Findings 5 to 8 are LOW and deferred. Every gate below ran live against this lane's server, with analytics pointed at a discard port. Breaks were temporary and are reverted. No file under `src/` changed.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `551b95c` | `gate-poll` with an unstable `guidHash`: Ars passed before (20 -> 20), fails after (20 -> 40). No break: passes | 1 rewritten: why two feeds lose their validators and xkcd keeps its own | proved by execution |
+| 2 (MEDIUM) | `14cff43` | Cookie cleared with the sign-out request never reaching the server: the old read passed, the new one fails. `signOut()` as a no-op: `gate-sidebar` fails on the logout line. No break: passes | 1: why the saved cookie is used | proved by execution |
+| 3 (MEDIUM) | `d42afcb` | One break each for swipe, read-time, video and homepage: the old check passed, the new one fails. The two deletions need none. No break: all six gates pass | 0 | proved by execution |
+| 4 (MEDIUM) | `4e4ed3b` | All items marked read before Case H: crash before, `Case H: a target row is present` fails by name after, and Case G still runs. No break: the full gate passes | 0 | proved by execution |
+| 5 to 8 (LOW) | not worked | | | deferred |
+
+Also run: `pnpm typecheck`, `npx eslint scripts`, and `pnpm exec vitest run scripts` (17 files, 400 tests), all clean.
+
+Finding 4 went one site past its brief. With every item read, `openReader` threw at the feed click, so the recommended helper alone did not make the Case H line fail. The proof for the final code used a copy with Cases A2 to F3c cut for time.
+
+### Known regressions, deferred
+
+None found.
