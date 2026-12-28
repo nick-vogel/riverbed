@@ -243,7 +243,7 @@ describe('an action on a feed', () => {
     const server = await openWith(() => Promise.resolve(Response.json({ ok: false, error: 'rate limited' }, { status: 429 })))
     actions.refresh()
 
-    expect((await screen.findByRole('status')).textContent).toBe('You just refreshed this feed. Try again in a minute.')
+    expect((await screen.findByRole('status')).textContent).toBe('This feed was checked a moment ago. Try again in a few minutes.')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(refreshButton().disabled).toBe(false)
 

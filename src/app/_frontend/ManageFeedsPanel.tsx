@@ -130,7 +130,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     setRefreshingFeedId(feedId)
     const result = await refreshFeedNow(feedId).catch(() => ({ ok: false, refreshDenied: false }))
     setRefreshingFeedId(null)
-    if (result.refreshDenied) setRefreshNotice('You just refreshed this feed. Try again in a minute.')
+    if (result.refreshDenied) setRefreshNotice('This feed was checked a moment ago. Try again in a few minutes.')
     else if (!result.ok) setError('Refresh did not complete.')
     // AC 16a, the second of the two surfaces Phase 2 excluded. A message on only
     // one of them leaves the other silently dead, which is the whole defect this
@@ -378,7 +378,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       )}
       {/* `role="status"`, not `role="alert"`, and muted rather than destructive.
           Nothing went wrong: the feed is on a once-daily contract and Refresh
-          honoured it, or it was refreshed less than a minute ago. */}
+          honoured it, or it was checked a moment ago. */}
       {refreshNotice && (
         <p role="status" data-testid="manage-refresh-notice" className="text-sm text-muted-foreground">
           {refreshNotice}
