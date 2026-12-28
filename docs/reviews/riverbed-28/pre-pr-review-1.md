@@ -456,3 +456,6 @@ Text the verifier suggested, not applied and not re-verified:
 - `src/test/evaluateWhere.ts` (LOW): an unknown operator is skipped when an earlier clause already decides the answer, for example `or: [match, { user: { near } }]`. The short-circuit was there before.
 - `src/test/evaluateWhere.ts:18` (LOW): `or: []` matches nothing here, but the installed `@payloadcms/db-mongodb` adds no condition for an empty group (read in `parseParams.js:49`, not run). The brief asked to keep this, and `evaluateWhere.test.ts` now pins it.
 - `src/lib/pollFeedsSubredditTitle.test.ts:28`, `src/lib/pollOutcome.test.ts:29`, `src/lib/jobTasksPollOutcome.test.ts:64`: the verifier reports the same wrong-gate claim here. They are outside finding 4's surface.
+
+### Finding 4, second part
+`0980f3b` corrects the three manual steps listed under "Known regressions, deferred". Checked by reading `feedClaim.ts`, `ttlWindow.ts`, `scopeRefresh.ts` and `redditSchedule.ts`, not performed. It uses the suggested text with one change: the steps clear the `feedFetchClaims` row instead of waiting a minute, because Mongo removes expired rows on its own timer, which can add up to another minute. Typecheck, lint, 1,703 unit tests and the static gates pass.
