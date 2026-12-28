@@ -91,7 +91,13 @@ describe('triggerJobNow', () => {
     expect(seen).toEqual(['objectid-1'])
   })
 
-  it('returns without waiting for the run, and survives a job that fails immediately', async () => {
+  it('returns without waiting for the run', async () => {
+    runByID.mockImplementation(() => new Promise(() => {}))
+
+    await expect(triggerJobNow(payload, 'pollFeeds', {} as never)).resolves.toBe('job-1')
+  })
+
+  it('survives a job that fails immediately', async () => {
     runByID.mockImplementation(async () => {
       order.push('runByID')
       throw new Error('job blew up')
