@@ -2,10 +2,9 @@
 // under a genuine race, not just sequential), rate limit, direct-API
 // bypass rejection, admin visibility (AC 6).
 import { emptyCrossRunState } from './_fixture-cleanup.mjs'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const MONGO = mongoUrl()
 const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',

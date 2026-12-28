@@ -64,7 +64,6 @@ const codeBlock = (text) => ({
   children: [txt(text)],
 })
 const bold = (text) => txt(text, 1)
-const italic = (text) => txt(text, 2)
 const link = (url, text) => ({
   type: 'link',
   format: '',

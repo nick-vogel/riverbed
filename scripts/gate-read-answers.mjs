@@ -154,14 +154,13 @@ const settledToastText = async (timeoutMs = 15_000) => {
     // toast — and from 2026-08-02 the kick raises WARNING toasts on the same
     // surface (AC 34). Unscoped, a case asserting "Nothing new" could settle on
     // "Could not reach some feeds" and fail for a reason that is not the read's.
-    const t = page.locator('[data-sonner-toast].riverbed-read-toast').first()
-    if ((await t.count()) > 0) {
-      const type = await t.getAttribute('data-type')
-      if (type !== 'loading') return (await t.textContent())?.trim() ?? ''
-    } else if (Date.now() > deadline - timeoutMs + 1200) {
-      // The toast is GONE and enough time has passed that it existed and left.
-      return null
-    }
+    const t = await page.evaluate(() => {
+      const el = document.querySelector('[data-sonner-toast].riverbed-read-toast')
+      return el && { type: el.getAttribute('data-type'), text: el.textContent?.trim() ?? '' }
+    })
+    if (t && t.type !== 'loading') return t.text
+    // The toast is GONE and enough time has passed that it existed and left.
+    if (!t && Date.now() > deadline - timeoutMs + 1200) return null
     await sleep(50)
   }
   return null
@@ -226,6 +225,10 @@ await page.route('**/app-reader/unread**', async (route) => {
 
 await refreshBtn.click()
 await sleep(350) // the read is in flight, held by the route above
+assert(
+  (await page.locator('[data-sonner-toast].riverbed-read-toast[data-type="loading"]').count()) === 1,
+  'case C: the held read is showing its loading toast',
+)
 // Switch scope mid-flight. The sidebar feed row is never hidden here (the feed
 // has unread items), and a scope change calls loadUnread, which bumps the
 // sequence and supersedes the read still in the air.

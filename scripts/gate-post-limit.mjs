@@ -33,7 +33,7 @@
 // and every add fails with "forbidden target: 127.0.0.1".
 import { createServer } from 'node:http'
 
-import { MongoClient, ObjectId } from 'mongodb'
+import { MongoClient } from 'mongodb'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 

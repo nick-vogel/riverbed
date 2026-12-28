@@ -229,7 +229,7 @@ describe('the ungrouped-folder sentinel has exactly one definition', () => {
   // its own source scan.
   //
   // The `[^:]` guard keeps `https://` in a URL from being read as a line comment.
-  const codeOf = (abs: URL) =>
+  const codeOf = (abs: string) =>
     readFileSync(abs, 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/(^|[^:])\/\/.*$/gm, '$1')
@@ -240,7 +240,7 @@ describe('the ungrouped-folder sentinel has exactly one definition', () => {
   // is supposed to have none; and exempting `.test.ts` while not `.test.tsx` was
   // arbitrary in both directions — a component test using the literal failed
   // spuriously, and a helper named `*.test.ts` could hold a real consumer unseen.
-  const abs = (rel: string) => new URL(`../${rel.replace(/^src\//, '')}`, import.meta.url).pathname
+  const abs = (rel: string) => fileURLToPath(new URL(`../${rel.replace(/^src\//, '')}`, import.meta.url))
   const DEFINITION_PATH = abs(DEFINITION)
   // Tests may restate the literal: they are where the wire value is pinned, and a
   // test that imported the constant would pin nothing. Listed BY NAME so the
@@ -257,7 +257,7 @@ describe('the ungrouped-folder sentinel has exactly one definition', () => {
   const matchesSentinel = (code: string): boolean =>
     code.includes(`'${SENTINEL}'`) || code.includes(`"${SENTINEL}"`) || code.includes(`\`${SENTINEL}\``)
 
-  const holds = (file: string) => matchesSentinel(codeOf(new URL(`file://${file}`)))
+  const holds = (file: string) => matchesSentinel(codeOf(file))
 
   it('finds the source tree at all, so the scan below is not vacuous', () => {
     // Without this, a broken walk returns [] and "no module redeclares it" passes

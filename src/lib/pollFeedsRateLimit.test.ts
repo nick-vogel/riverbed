@@ -346,6 +346,7 @@ describe('runPollCycle summary accounting', () => {
     expect(summary.fetched).toBe(1)
     expect(summary.failed).toBe(1)
     expect(summary.throttled).toBe(1)
+    expect(summary.notModified).toBe(0)
     expect(summary.rateLimited).toBe(1)
 
     const done = info.mock.calls.map(([line]) => String(line)).find((l) => l.startsWith('poll: cycle done'))

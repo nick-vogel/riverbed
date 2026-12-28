@@ -9,8 +9,8 @@
 // HTML with no JavaScript engine anywhere in the picture, and looks for the item
 // titles in the bytes the server sent. Nothing can have requested them, because
 // nothing ran. The first browser pass after it catches a regression the raw fetch
-// cannot see (an SSR-seeded list that a mount effect blanks), and the last one
-// proves the paint does not depend on the list endpoint.
+// cannot see (an SSR-seeded list that is gone once the page settles), and the last
+// one proves the paint does not depend on the list endpoint.
 //
 // WHY THE FEED STARTS EMPTY. The feed is created with no items and the
 // subscription with no `seededFrom` floor, so the ONLY way an item can exist by

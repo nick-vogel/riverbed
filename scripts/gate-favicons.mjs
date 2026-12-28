@@ -227,8 +227,9 @@ const drawn = await page.evaluate(
 )
 assert(drawn[0].glyph && drawn[0].images === 0, `(a) the feed WITH a favicon renders the neutral glyph and no image (${JSON.stringify(drawn[0])})`)
 assert(drawn[1].glyph && drawn[1].images === 0, `(d) the feed without one renders the same glyph and no image (${JSON.stringify(drawn[1])})`)
-// Decoded by the browser, in isolation. This is what the sidebar's own <img> used to prove, that the stored
-// bytes are a picture a browser can draw and not merely bytes with an image magic.
+// Decoded by the browser, in isolation. This is what the sidebar's own <img> used
+// to prove, that the stored bytes are a picture a browser can draw and not merely
+// bytes with an image magic.
 const decodedWidth = await page.evaluate(async (src) => {
   const img = new Image()
   img.src = src
@@ -256,10 +257,9 @@ const afterUrl = updated.json?.url
 const after = await fetchImageBytes(afterUrl)
 assert(isImage(after), '(e) the replaced favicon bytes are still a valid image')
 // The URL is re-read from the doc above, so a rename is FOLLOWED here rather
-// than observed. This is the assertion that observes it: without
-// `overwriteExistingFiles: true` on the byte-carrying update in
-// `revalidateDomain`, Payload writes the replacement to `<domain>-1.ico` and
-// every URL already rendered into a sidebar 404s. Item 20 in
+// than observed. This is the assertion that observes it. EXPECTED RED on
+// `payload@4.0.0-beta.15` with local storage: Payload renames the file even though
+// `revalidateDomain` passes `overwriteExistingFiles: true`. Item 20 in
 // `docs/payload-v4-feedback.md`.
 assert(afterUrl === beforeUrl, `(e) the favicon URL is unchanged across the replacement (${beforeUrl} → ${afterUrl})`)
 assert(sha(before) !== sha(after), '(e) refresh past the TTL replaced the stored blob with the new icon (bytes changed)')

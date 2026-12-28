@@ -233,10 +233,6 @@ describe('addFeedForUser subreddit canonicalization', () => {
   })
 })
 
-// AC 9's first fill. A subreddit added at 14:00 whose slot is 13:40 would
-// otherwise wait almost a full day before its first poll, so the new feed sits
-// visibly empty. Due-immediately hands it to the next cron tick instead; the
-// slot schedule takes over from the poll after that.
 describe('addFeedForUser first fill', () => {
   // NO SOONER THAN an hour, not exactly an hour. The stamp is the 60-minute base
   // plus this feed's own jitter, and `https://example.com/rss` is the `+30m`

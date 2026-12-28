@@ -16,7 +16,7 @@ const W3 = 'M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5
 
 // A square tile: brand-blue ground, white water, ember bed. `frac` is the mark's share of the
 // canvas (smaller = more safe margin, for maskable). `radius` rounds the corners (favicon only).
-function tile(size, { frac = 0.62, radius = 0 } = {}) {
+function tile(size, { frac, radius = 0 }) {
   const s = (size * frac) / 44
   const off = (size - 44 * s) / 2
   const rect = radius ? `<rect width="${size}" height="${size}" rx="${radius}" fill="#0E4D6E"/>` : `<rect width="${size}" height="${size}" fill="#0E4D6E"/>`

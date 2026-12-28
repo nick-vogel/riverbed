@@ -60,7 +60,7 @@ describe('slot occurrences', () => {
 
 describe('redditNextDueAt — no live rate limit', () => {
   it('stamps the plain next slot', () => {
-    const now = at('2026-08-06T09:00:00.000Z')
+    const now = mostRecentSlotOccurrence('feed-abc', at('2026-08-06T12:00:00.000Z'))
     expect(redditNextDueAt('feed-abc', now, false).getTime()).toBe(
       nextSlotOccurrence('feed-abc', now).getTime(),
     )

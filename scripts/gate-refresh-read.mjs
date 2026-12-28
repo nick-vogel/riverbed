@@ -11,11 +11,9 @@
 //
 // The no-fetch claim is asserted from BOTH sides, because each side alone is
 // weak. The client side counts requests to `/app-feeds/`, which catches the
-// fan-out coming back. The server side snapshots every fixture feed's
-// `lastPolledAt`, `etag`, `lastModified` and `updatedAt` and requires them
-// byte-unchanged, which catches a fetch issued somewhere the browser cannot
-// see — a route doing it server-side would satisfy the client-side check
-// completely.
+// fan-out coming back. The server side requires the background kick to have run
+// and every fixture feed's `lastPolledAt` to be unchanged, which only the
+// scheduled poll may write.
 //
 // The budget is measured IN THE PAGE, from the click to the frame after the DOM
 // commit that carries the new list, via two nested rAFs. Measuring in the gate
@@ -227,7 +225,7 @@ assert(listed > 0, `the reference fixture is on screen (${listed} rows of ${ITEM
 
 const feedFieldsBefore = await db
   .collection('feeds')
-  .find({ _id: { $in: feedIds.map((f) => new ObjectId(f)) } }, { projection: { lastPolledAt: 1, etag: 1, lastModified: 1, updatedAt: 1 } })
+  .find({ _id: { $in: feedIds.map((f) => new ObjectId(f)) } }, { projection: { lastPolledAt: 1 } })
   .sort({ _id: 1 })
   .toArray()
 
@@ -379,7 +377,8 @@ assert(
 )
 
 // And the read still did its job: the item count did not change under a refresh
-// that fetches nothing, so "no fetch" is not being met by doing nothing at all.
+// whose read path fetches nothing, so "no fetch" is not being met by doing nothing
+// at all.
 const listedAfter = await page.locator('[data-testid="unread-item"]').count()
 assert(listedAfter === listed, `the list is intact after ${RUNS} refreshes (${listedAfter} rows, was ${listed})`)
 

@@ -1,6 +1,6 @@
-import type { Payload } from 'payload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { mkCyclePayload } from '../test/pollCyclePayload'
 // Imported to be ASSERTED ON, not called: the manual test checks that the claim
 // the production code reached was this file's mock rather than the real,
 // Mongo-backed one. See KICK_FEEDS' note for what that guards.
@@ -18,13 +18,11 @@ import { claimFeedForFetch } from './feedClaim'
 // with a job id and read back what the production code actually handed to
 // `payload.create`.
 //
-// THE ASSERTION TIER IS A CALL-ARGUMENT ASSERTION, not a read-back. The existing
-// pollFeeds harness (`mkPayload` in `pollFeedsThrottle.test.ts`) stubs `create` as
-// `async () => ({ id: 'x' })`: it discards its arguments and stores nothing, so
-// "read the persisted doc back" is not executable there, and standing up a
-// Mongo-backed integration harness this repo does not have would be a far larger
-// change than the defect warrants. The harness below is modelled on `mkPayload`
-// but RECORDS every create.
+// WHAT THIS CANNOT OBSERVE. This is a CALL-ARGUMENT assertion, not a read-back.
+// `mkCyclePayload` in `src/test/pollCyclePayload.ts` records every create and
+// stores none, so "read the persisted doc back" is not executable here.
+// No gate reads the stored field. By hand: refresh a feed that has new items, and
+// see `createdByJob` on the new `items` rows equal the job's id.
 
 vi.mock('./feedClaim', () => ({
   claimFeedForFetch: vi.fn(async () => true),
@@ -50,27 +48,12 @@ vi.mock('./faviconResolver', () => ({
 
 const ITEMS_PER_FEED = 2
 
+/** The shared poll fake, plus the `findByID` the manual path loads each feed with. */
 const mkRecordingPayload = (feeds: Array<Record<string, unknown>>) => {
-  const creates: Array<{ collection: string; data: Record<string, unknown> }> = []
-  const payload = {
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async ({ collection }: { collection: string }) => {
-      // `runPollCycle` reads `{ feed }`; `feedsInScope` reads `{ feed, folder }`.
-      // One shape serves both, with every subscription unfoldered so an unscoped
-      // kick covers the lot.
-      if (collection === 'subscriptions') return { docs: feeds.map((f) => ({ feed: f.id, folder: null })) }
-      if (collection === 'feeds') return { docs: feeds }
-      return { docs: [] }
-    },
-    findByID: async ({ id }: { id: unknown }) => feeds.find((f) => String(f.id) === String(id)),
-    update: async ({ id }: { id: unknown }) => ({ id }),
-    create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
-      creates.push({ collection, data })
-      return { id: 'created-1' }
-    },
-  }
+  const { payload, docs, creates } = mkCyclePayload(feeds)
+  Object.assign(payload, { findByID: async ({ id }: { id: unknown }) => docs.find((d) => d.id === id) })
   const itemCreates = () => creates.filter((c) => c.collection === 'items').map((c) => c.data)
-  return { payload: payload as unknown as Payload, creates, itemCreates }
+  return { payload, creates, itemCreates }
 }
 
 // Non-Reddit hosts throughout: `runScopeRefresh` excludes the Reddit host class

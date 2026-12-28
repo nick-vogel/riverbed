@@ -33,8 +33,8 @@
 // and `scripts/gate-demo-frame.mjs` asserts. Asserting it here would fail on a
 // correct build of step 1.
 //
-// Navigates only to `/demo`, so it is NOT an AC 2 suite member. Run it by hand
-// with BASE_URL set.
+// Navigates only to `/demo`, so it is NOT an AC 2 suite member.
+// `gate-demo-suite.mjs` runs it.
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'

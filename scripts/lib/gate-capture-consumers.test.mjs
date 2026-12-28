@@ -30,6 +30,7 @@ describe.concurrent('gate-capture-consumers finds the server-only converter in e
   it.for([
     ['a shared module that re-exports it', 'src/lib/captureTemplate.ts', "export { default as T } from 'turndown'", 'turndown in src/lib/captureTemplate.ts'],
     ['a file beside the video entry that imports it', 'video/palette.ts', "import '../src/lib/articleToMarkdown'", '../src/lib/articleToMarkdown in video/palette.ts'],
+    ['the composition root the video bundle starts from', 'video/Root.tsx', "import '../src/lib/articleToMarkdown'", '../src/lib/articleToMarkdown in video/Root.tsx'],
   ])('fails on %s', { timeout: 60_000 }, async ([, file, line, found], { expect, onTestFinished }) => {
     const { code, output } = await gateWith(onTestFinished, file, line)
     expect(output).toContain(found)

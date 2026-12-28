@@ -1143,6 +1143,51 @@ calls `getSafeFileName` whenever local storage is enabled, even with overwrite r
 the existing local file independently triggers the suffix. Re-read the current document's
 URL after replacement; no stable-filename workaround verified for this beta.
 
+**2026-12-28: confirmed by calling that function directly, with one correction.** The paragraph
+above says `getSafeFilename.js` excludes the document ID from the database check. It does that only
+when its caller passes an ID, and `buildUploadOutput` passes one only for managed cloud storage. So a
+local document still collides with itself, and the database check alone is enough to rename the file.
+From the repo root, as an `.mjs` file:
+
+```js
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const path = 'node_modules/payload/dist/uploads/generateFileData/output/buildUploadOutput.js'
+const { buildUploadOutput } = await import(pathToFileURL(join(process.cwd(), path)).href)
+
+// Document d1 owns a.ico. A query that excluded d1 would find nothing.
+const findOne = async ({ where }) => {
+  const query = JSON.stringify(where)
+  return query.includes('"a.ico"') && !query.includes('not_equals') ? { id: 'd1' } : null
+}
+for (const disableLocalStorage of [false, true]) {
+  const upload = { disableLocalStorage, staticDir: mkdtempSync(join(tmpdir(), 'a-ico-')) }
+  const collections = { domains: { config: { fields: [], upload } } }
+  const { fileData } = await buildUploadOutput({
+    collection: { slug: 'domains', upload },
+    currentFileData: { filename: 'a.ico' },
+    documentID: 'd1',
+    file: { data: Buffer.from('new'), mimetype: 'image/x-icon', name: 'a.ico', size: 3 },
+    focalPoint: {},
+    req: { payload: { collections, config: { upload: {} }, db: { findOne } } },
+    shouldOverwriteExistingFiles: true,
+    storage: {},
+  })
+  console.log({ disableLocalStorage, filename: fileData.filename })
+}
+```
+
+It prints `a-1.ico` when `disableLocalStorage` is false and `a.ico` when it is true. The folder is
+empty in both runs, so no file on disk causes the suffix. The gate is right to fail. With cloud
+storage the URL looks set to change too: `buildUploadOutput` gives each new version its own
+`_objectKey` folder, and `plugin-cloud-storage/dist/hooks/afterRead.js` puts that folder in the URL
+when files are served directly (`generateFileURL`, as here, or `disablePayloadAccessControl`). That
+half is read from the source, not run. No page draws a favicon today (nick-vogel/riverbed#8), so no
+reader sees a broken image.
+
 **Suggestion for Payload:** on update, reuse the existing filename when the incoming file has the same
 name as the doc's current one, so a replacement is stable from a consumer's point of view. Failing
 that, document the rename, because "the URL changes when you replace the bytes" is not something a
