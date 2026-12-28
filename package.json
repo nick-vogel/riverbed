@@ -12,8 +12,6 @@
     "generate:importmap": "node scripts/with-env.mjs generate:importmap",
     "generate:types": "node scripts/with-env.mjs generate:types",
     "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
-    "ii": "pnpm --ignore-workspace install",
-    "reinstall": "rm -rf node_modules && rm pnpm-lock.yaml && pnpm --ignore-workspace install",
     "test": "node scripts/with-env.mjs test",
     "env:check": "node scripts/check-local-env.mjs",
     "typecheck": "tsc --noEmit",
