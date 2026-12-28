@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 
 import { findOrCreateFolder } from '../../lib/addFeedActions'
+import { DROPPED_REQUEST_MESSAGE } from '../../lib/droppedRequest'
 import { addScheduleNoticeFor } from '../../lib/feedScheduleCopy'
 import { DEFAULT_POST_LIMIT, effectivePostLimit, POST_LIMIT_OPTIONS, showsPostLimitControl } from '../../lib/feedSeedLimit'
 import { Button } from '@/components/ui/button'
@@ -168,7 +169,10 @@ function AddFeedForm({
     // Resolve the destination folder first so the id exists before we assign.
     let folderId: string | null = null
     if (folderChoice === NEW_FOLDER) {
-      const created = await findOrCreateFolder(newFolderName, folders)
+      const created: Awaited<ReturnType<typeof findOrCreateFolder>> = await findOrCreateFolder(
+        newFolderName,
+        folders,
+      ).catch(() => ({ ok: false, error: DROPPED_REQUEST_MESSAGE }))
       // Cancelled while the folder was being made. The folder stays, the feed is not added.
       if (!live.current) return
       if (!created.ok || !created.id) {

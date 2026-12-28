@@ -179,4 +179,17 @@ describe('adding a feed to a new folder', () => {
     await waitFor(() => expect(added).toEqual([{ url: 'https://wanted.example', folder: 'News' }]))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
+
+  it('says so when the folder request is dropped, and can be tried again', async () => {
+    const { server, added } = setUp()
+    server.beforeCreate = () => Promise.reject(new TypeError('Failed to fetch'))
+    subscribe('https://wanted.example')
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not reach the server. Try again.')
+    expect(added).toEqual([])
+
+    server.beforeCreate = () => Promise.resolve()
+    fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }))
+    await waitFor(() => expect(added).toEqual([{ url: 'https://wanted.example', folder: 'News' }]))
+  })
 })
