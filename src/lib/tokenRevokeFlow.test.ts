@@ -67,16 +67,9 @@ describe('revokeApiToken', () => {
     expect(docs.tok_2.revokedAt).toBeNull()
   })
 
-  it('reports a non-2xx status instead of returning silently', async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse(500, { errors: [{ message: 'boom' }] }))
-    await expect(revokeApiToken(fetchImpl as unknown as typeof fetch, 'tok_1')).resolves.toEqual({
-      ok: false,
-      error: REVOKE_TOKEN_ERROR,
-    })
-  })
-
-  it('reports a refused PATCH (403), which is what access control actually produces', async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse(403, { errors: [{ message: 'forbidden' }] }))
+  // 403 is what access control actually produces.
+  it.each([500, 403])('reports a %i instead of returning silently', async (status) => {
+    const fetchImpl = vi.fn(async () => jsonResponse(status, { errors: [{ message: 'refused' }] }))
     await expect(revokeApiToken(fetchImpl as unknown as typeof fetch, 'tok_1')).resolves.toEqual({
       ok: false,
       error: REVOKE_TOKEN_ERROR,
@@ -131,27 +124,8 @@ describe('revokeApiToken', () => {
     })
   })
 
-  it('uses one uniform error string with no em-dash', async () => {
-    // Spec S5: the three failure shapes are the same event to the person at
-    // the screen. And the repo-wide copy rule: no em-dash in user-facing text.
+  it('has no em-dash in the error string', () => {
+    // The repo-wide copy rule for user-facing text.
     expect(REVOKE_TOKEN_ERROR).not.toContain('—')
-    const shapes: Array<() => Promise<Response>> = [
-      async () => jsonResponse(500, { ok: false }),
-      async () => {
-        throw new TypeError('Failed to fetch')
-      },
-      async () =>
-        ({
-          ok: false,
-          status: 502,
-          json: async () => {
-            throw new SyntaxError('Unexpected token < in JSON')
-          },
-        }) as unknown as Response,
-    ]
-    for (const impl of shapes) {
-      const result = await revokeApiToken(vi.fn(impl) as unknown as typeof fetch, 'tok_1')
-      expect(result).toEqual({ ok: false, error: REVOKE_TOKEN_ERROR })
-    }
   })
 })

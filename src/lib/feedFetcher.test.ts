@@ -461,6 +461,8 @@ describe('parseRetryAfter', () => {
   const now = new Date('2026-08-06T12:00:00.000Z')
 
   it('reads the delta-seconds form', () => {
+    // Date.parse('120') is the year 120 in V8, so testing the date form first
+    // would read this as an instant ~1900 years ago and discard it.
     expect(parseRetryAfter('120', now)).toEqual(new Date('2026-08-06T12:02:00.000Z'))
   })
 
@@ -468,15 +470,6 @@ describe('parseRetryAfter', () => {
     expect(parseRetryAfter('Thu, 06 Aug 2026 12:30:00 GMT', now)).toEqual(
       new Date('2026-08-06T12:30:00.000Z'),
     )
-  })
-
-  it('does NOT mistake a delta-seconds value for a year', () => {
-    // Date.parse('120') yields the year 120 in V8. Testing the date form first
-    // would turn a perfectly good `Retry-After: 120` into an instant ~1900
-    // years in the past, which then reads as "already past" and is discarded.
-    const at = parseRetryAfter('120', now)
-    expect(at).not.toBeNull()
-    expect(at!.getUTCFullYear()).toBe(2026)
   })
 
   it('rejects an already-past HTTP-date', () => {

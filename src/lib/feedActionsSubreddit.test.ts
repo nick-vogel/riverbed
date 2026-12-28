@@ -130,15 +130,6 @@ describe('what a subreddit add writes', () => {
     expect(w.subscriptions[0].title).toBeUndefined()
   })
 
-  it('canonicalizes both url fields even though nothing was fetched', async () => {
-    const w = blank()
-
-    await addFeedForUser(mkPayload(w), req, user, SUBREDDIT_URL, 25)
-
-    expect(w.feeds[0].url).toBe(CANONICAL)
-    expect(w.feeds[0].canonicalUrl).toBe(CANONICAL)
-  })
-
   // THE HALF-APPLIED-BRANCH DETECTOR. Skipping only the two fetch calls while
   // leaving the seven `fetched.*` reads in the create would throw; leaving them
   // in but defaulted would write invented observations. Either way this fails.

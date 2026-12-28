@@ -1,0 +1,12 @@
+diff --git a/src/app/_frontend/reader/optimisticMutation.ts b/src/app/_frontend/reader/optimisticMutation.ts
+index 13da8b6..4bd88bb 100644
+--- a/src/app/_frontend/reader/optimisticMutation.ts
++++ b/src/app/_frontend/reader/optimisticMutation.ts
+@@ -181,6 +181,7 @@ export function createMutator({ timeoutMs = MUTATION_TIMEOUT_MS } = {}): Mutator
+     // while read+unread+read still queues the third.
+     const last = state.queue.length ? state.queue[state.queue.length - 1] : state.inFlight
+     if (last && last.intent === mutation.intent) return last.promise
++    for (const other of keys.values()) if (other.inFlight?.intent === mutation.intent) return other.inFlight.promise
+ 
+     // The baseline belongs to the CHAIN, not to the call: it is captured only
+     // when the key is idle, so every write queued behind an in-flight one rolls

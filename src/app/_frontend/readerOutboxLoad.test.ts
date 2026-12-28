@@ -34,6 +34,10 @@ const row = (id: string): OutboxSave => ({
   feedTitle: 'A feed',
 })
 
+const throwingApplyRows = () => {
+  throw new TypeError('applyRows blew up')
+}
+
 /** A refetch whose resolution the test controls, one deferred per call. */
 function deferredFetch() {
   const gates: Array<{ resolve: (rows: OutboxSave[]) => void; reject: () => void }> = []
@@ -51,7 +55,7 @@ type Recorded = {
   reports: Array<'ok' | 'failed'>
 }
 
-function harness(fetch: OutboxLoadDeps['fetch']) {
+function harness(fetch: OutboxLoadDeps['fetch'], overrides: Partial<OutboxLoadDeps> = {}) {
   const seqRef = { current: 0 }
   const appliedSeqRef = { current: 0 }
   const log: Recorded = { applied: [], reconciled: [], reports: [] }
@@ -65,6 +69,7 @@ function harness(fetch: OutboxLoadDeps['fetch']) {
       log.reconciled.push({ ids: rows.map((r) => r.id), dispatchedAt, mayClear }),
     onReadSucceeded: () => log.reports.push('ok'),
     onReadFailed: () => log.reports.push('failed'),
+    ...overrides,
   }
   return { deps, seqRef, appliedSeqRef, log }
 }
@@ -156,23 +161,13 @@ describe('runOutboxLoad', () => {
   })
 
   it('does NOT report a failure when our own handler throws, because that is no evidence about the server', async () => {
-    const reports: string[] = []
-    const answer = await runOutboxLoad({
-      fetch: () => Promise.resolve({ items: [row('a')] }),
-      seqRef: { current: 0 },
-      appliedSeqRef: { current: 0 },
-      getRetrying: () => new Set<string>(),
-      applyRows: () => {
-        throw new TypeError('applyRows blew up')
-      },
-      reconcile: () => {},
-      onReadSucceeded: () => reports.push('ok'),
-      onReadFailed: () => reports.push('failed'),
+    const { deps, log } = harness(() => Promise.resolve({ items: [row('a')] }), {
+      applyRows: throwingApplyRows,
     })
-    expect(answer).toBe(false)
+    await expect(runOutboxLoad(deps)).resolves.toBe(false)
     // The read itself DID succeed, so the success half still reports: the flag
     // must clear, or a bug of ours would silence the next genuine outage.
-    expect(reports).toEqual(['ok'])
+    expect(log.reports).toEqual(['ok'])
   })
 
   it('leaves the clear to the newer load when a SUPERSEDED refetch rejects', async () => {
@@ -226,44 +221,24 @@ describe('runOutboxLoad', () => {
     // A throw inside the success handler is no evidence about the server, so it
     // must not reach the rejection handler and clear an entry on rows the
     // server never sent. It answers false, and reconciles nothing at all.
-    const seqRef = { current: 0 }
-    const reconciled: number[] = []
-    const answer = await runOutboxLoad({
-      fetch: () => Promise.resolve({ items: [row('a')] }),
-      seqRef,
-      appliedSeqRef: { current: 0 },
-      getRetrying: () => new Set<string>(),
-      applyRows: () => {
-        throw new TypeError('applyRows blew up')
-      },
-      reconcile: (_rows, dispatchedAt) => reconciled.push(dispatchedAt),
-      onReadSucceeded: () => {},
-      onReadFailed: () => {},
+    const { deps, log } = harness(() => Promise.resolve({ items: [row('a')] }), {
+      applyRows: throwingApplyRows,
     })
-    expect(answer).toBe(false)
-    expect(reconciled).toEqual([])
+    await expect(runOutboxLoad(deps)).resolves.toBe(false)
+    expect(log.reconciled).toEqual([])
   })
 
   it('marks retrying rows syncing, reading the set at RESPONSE time', async () => {
     const { fetch, gates } = deferredFetch()
     const retrying = new Set<string>()
-    const applied: OutboxSave[][] = []
-    const run = runOutboxLoad({
-      fetch,
-      seqRef: { current: 0 },
-      appliedSeqRef: { current: 0 },
-      getRetrying: () => retrying,
-      applyRows: (rows) => applied.push(rows),
-      reconcile: () => {},
-      onReadSucceeded: () => {},
-      onReadFailed: () => {},
-    })
+    const { deps, log } = harness(fetch, { getRetrying: () => retrying })
+    const run = runOutboxLoad(deps)
     // Added AFTER dispatch, the way `retrySave` holds an id across its own
     // request. A dispatch-time read would miss it.
     retrying.add('a')
     gates[0].resolve([row('a'), row('b')])
     await run
-    expect(applied[0].map((r) => r.status)).toEqual(['syncing', 'pending'])
+    expect(log.applied[0].map((r) => r.status)).toEqual(['syncing', 'pending'])
   })
 })
 
