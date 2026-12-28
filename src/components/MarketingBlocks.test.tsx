@@ -26,7 +26,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hydration' }) => {
+const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hydration' | 'never' }) => {
   stubMatchMedia(1280)
   const sent: unknown[] = []
   vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
@@ -47,10 +47,12 @@ const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hy
     root = hydrateRoot(host, page)
   })
   if (typed === 'after hydration') fireEvent.change(field, { target: { value: EMAIL } })
-  expect(field.value).toBe(EMAIL)
+  expect(field.value).toBe(typed === 'never' ? '' : EMAIL)
 
-  await act(async () => form.getByRole('button', { name: 'Join' }).click())
-  return { sent, form }
+  // The event and not a click, because `required` stops a click on an empty field
+  // before the form's own check runs.
+  await act(async () => fireEvent.submit(field.form!))
+  return { sent, form, field }
 }
 
 describe('the waitlist form', () => {
@@ -59,8 +61,14 @@ describe('the waitlist form', () => {
     expect(sent).toEqual([{ email: EMAIL, sourcePage: '/' }])
   })
 
-  it('sends no empty email when the field was filled before hydration', async () => {
-    const { sent, form } = await submitWaitlist({ typed: 'before hydration' })
+  it('sends an email typed before hydration on the first press, and keeps it in the field', async () => {
+    const { sent, field } = await submitWaitlist({ typed: 'before hydration' })
+    expect(sent).toEqual([{ email: EMAIL, sourcePage: '/' }])
+    expect(field.value).toBe(EMAIL)
+  })
+
+  it('asks for the email and sends nothing when the field is empty', async () => {
+    const { sent, form } = await submitWaitlist({ typed: 'never' })
     expect(sent).toEqual([])
     expect(form.getByRole('alert').textContent).toBe('Enter your email to join.')
   })

@@ -5,6 +5,7 @@ import type { RenderedBlock } from '../functions/marketingPage.functions'
 import { checkNever } from '../lib/assertNever'
 import { op } from '../lib/op'
 import { asVoidHandler } from '@/lib/asVoidHandler'
+import { useEarlyText } from '@/hooks/use-early-text'
 
 // Marketing surfaces render on the Confluence design system (docs/design/brief.md):
 // Geist Sans chrome, river-blue primary, ember reserved for the save-with-why
@@ -200,6 +201,7 @@ const CONFETTI_PIECES = Array.from({ length: 20 })
 
 function WaitlistForm({ buttonLabel }: { buttonLabel: string }) {
   const [email, setEmail] = useState('')
+  const emailField = useEarlyText(setEmail)
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'already' | 'error'>('idle')
   const [error, setError] = useState<string | null>(null)
   const [confetti, setConfetti] = useState(false)
@@ -291,6 +293,7 @@ function WaitlistForm({ buttonLabel }: { buttonLabel: string }) {
         Email address
       </label>
       <input
+        ref={emailField}
         id="waitlist-email"
         data-testid="waitlist-email"
         type="email"
