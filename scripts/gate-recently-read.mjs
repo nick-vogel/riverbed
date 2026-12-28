@@ -142,8 +142,8 @@ const page = await ctx.newPage()
 await otpLogin(page, email)
 const userId = (await ctx.request.get(`${BASE}/api/users/me`).then((r) => r.json()))?.user?.id
 assert(Boolean(userId), 'resolved test user id')
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedRR, mode: 'triage' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedUN, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedRR } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedUN } })
 
 // Seed read state directly (admin) with DISTINCT readAt so aging-out is
 // deterministic: item i read at base + i minutes, so i=0 is the OLDEST.

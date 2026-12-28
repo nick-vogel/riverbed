@@ -115,7 +115,7 @@ const ctxA = await browser.newContext({ viewport: { width: 1280, height: 900 } }
 const pageA = await ctxA.newPage()
 const emailA = `gate-outbox-view-a-${stamp}@riverbed.test`
 await otpLogin(pageA, emailA)
-await ctxA.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId, mode: 'triage' } })
+await ctxA.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId } })
 await ctxA.request.post(`${BASE}/app-save`, { data: { itemId: itemIds[0], why: 'why for save one' } })
 await ctxA.request.post(`${BASE}/app-save`, { data: { itemId: itemIds[1], why: 'why for save two' } })
 const rawTokenA = (await (await ctxA.request.post(`${BASE}/app-tokens`, { data: { label: 'gate-outbox-view-a' } })).json()).token

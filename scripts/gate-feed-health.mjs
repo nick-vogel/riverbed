@@ -274,7 +274,7 @@ for (const [feed, folder] of [
   [silentId, null],
 ]) {
   await ctx.request.post(`${BASE}/api/subscriptions`, {
-    data: { feed, mode: 'triage', ...(folder ? { folder } : {}) },
+    data: { feed, ...(folder ? { folder } : {}) },
   })
 }
 
@@ -599,7 +599,7 @@ for (const theme of ['light', 'dark']) {
   await tpage.click('button:text-is("Sign in")')
   await tpage.waitForURL(`${BASE}/reader`, { timeout: 15000 })
   await applyTheme({ context: tctx, page: tpage, base: BASE, theme })
-  await tctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: blipId, mode: 'triage' } })
+  await tctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: blipId } })
   await tpage.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
   await sleep(1500)
 

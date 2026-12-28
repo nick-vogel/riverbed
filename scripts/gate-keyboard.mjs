@@ -218,8 +218,8 @@ const page = await ctx.newPage()
 // A failed login makes every assertion below meaningless, so bail to the
 // summary rather than run 80 assertions against a logged-out page.
 if (!(await otpLogin(page, `gate-kbd-${stamp}@riverbed.test`))) await endRun()
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: riverFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: triageFeed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: riverFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: triageFeed } })
 
 // Authoritative unread order per feed (the reader renders the same order).
 const unreadItems = async () => (await ctx.request.get(`${BASE}/app-reader/unread`).then((r) => r.json())).items

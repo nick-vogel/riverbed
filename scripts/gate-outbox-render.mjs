@@ -124,7 +124,7 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
 const page = await ctx.newPage()
 await otpLogin(page, `gate-obr-${stamp}@riverbed.test`)
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedMain, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedMain } })
 
 const token = (await (await ctx.request.post(`${BASE}/app-tokens`, { data: { label: 'gate-obr' } })).json()).token
 assert(typeof token === 'string' && token.length > 0, 'bridge token minted')
@@ -248,15 +248,15 @@ assert(
 )
 
 // Resubscribe so the remaining fixtures behave normally.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedMain, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedMain } })
 
 // ------------------------------------------------------------------- 10, 7 ---
 // Fan-out must be CONSTANT, not per-entry. An N+1 returns byte-identical
 // output to a batched read, so only a query count can tell them apart.
 const feedB = await mkFeed('b')
 const feedC = await mkFeed('c')
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedB, mode: 'triage' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedC, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedB } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedC } })
 
 const spread = [feedMain, feedB, feedC]
 const bulkItems = []
@@ -375,7 +375,7 @@ assert(
 // Admin-delete an item: its entry serves the STORED SNAPSHOT rather than
 // erroring or being dropped.
 const orphanFeed = await mkFeed('orphan')
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: orphanFeed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: orphanFeed } })
 const orphanItem = await mkItem(orphanFeed, 'orphan', {
   extractionStatus: 'ok',
   extractedHtml: '<p>Body of an article about to be deleted.</p>',
@@ -401,7 +401,7 @@ assert(
 // Each rendered body is within the cap, and an over-cap one carries the
 // truncation marker. Sized up from the self-heal fixture, per the plan.
 const hugeFeed = await mkFeed('huge')
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: hugeFeed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: hugeFeed } })
 // ~700k of HTML: under items.extractedHtml's own 1,000,000 cap so it stores
 // fine, but a template naming {{content}} twice renders past
 // saves.renderedMarkdown's cap.
@@ -456,7 +456,7 @@ assert(
 // this page extracts to ~1,340,000 chars, genuinely above the 1,000,000 field.
 const ITEM_CAP = 1_000_000
 const overFeed = await mkFeed('overitemcap')
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: overFeed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: overFeed } })
 const overItem = await mkItem(overFeed, 'overitemcap')
 await db.collection('items').updateOne(
   { _id: new ObjectId(overItem) },
@@ -515,7 +515,7 @@ assert(
 // BECAUSE the save route now extracts on its own — going through it would
 // populate the item and there would be nothing left to heal.
 const healFeed = await mkFeed('selfheal')
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: healFeed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: healFeed } })
 const healItem = await mkItem(healFeed, 'selfheal')
 await db.collection('items').updateOne(
   { _id: new ObjectId(healItem) },
@@ -592,7 +592,7 @@ const forgedSourceItem = await mkItem(forgedFeed, 'forge-source', {
 // The save route reads the item through the caller's OWN access, and
 // canReadItem is scoped to SUBSCRIBED feeds, so without this the save 404s and
 // the source case never reaches the outbox at all.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: forgedFeed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: forgedFeed } })
 
 await setTemplate(FORGE_TEMPLATE)
 for (const [id, why] of [

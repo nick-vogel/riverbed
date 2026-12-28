@@ -156,7 +156,7 @@ await clearLimits()
 const ctxB = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const pageB = await ctxB.newPage()
 await otpLogin(pageB, emailB)
-await ctxB.request.post(`${BASE}/api/subscriptions`, { data: { feed: emptyFeed, mode: 'triage' } })
+await ctxB.request.post(`${BASE}/api/subscriptions`, { data: { feed: emptyFeed } })
 await pageB.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(700)
 {
@@ -180,7 +180,7 @@ await api('POST', '/items', { token: adminToken, body: { feed: feedC, guidHash: 
 const ctxC = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const pageC = await ctxC.newPage()
 await otpLogin(pageC, emailC)
-const subC = (await ctxC.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedC, mode: 'triage' } }).then((r) => r.json()))?.doc?.id
+const subC = (await ctxC.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedC } }).then((r) => r.json()))?.doc?.id
 const folderF = (await ctxC.request.post(`${BASE}/api/folders`, { data: { name: `Move Target ${stamp}` } }).then((r) => r.json()))?.doc?.id
 assert(Boolean(subC && folderF), '(5) fixture: subscription + empty target folder created')
 

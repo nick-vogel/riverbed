@@ -117,8 +117,8 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const page = await ctx.newPage()
 await otpLogin(page, email)
 // Subscribe both feeds; capture feedA's subscription id to fold it into a folder.
-const subA = (await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedA, mode: 'triage' } }).then((r) => r.json()))?.doc?.id
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedB, mode: 'triage' } })
+const subA = (await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedA } }).then((r) => r.json()))?.doc?.id
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedB } })
 
 const dismissPrompt = async () => {
   const notNow = page.locator('[data-testid="passkey-prompt"] button:text-is("Not now")')
