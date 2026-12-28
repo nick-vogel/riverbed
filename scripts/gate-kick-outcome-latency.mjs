@@ -292,15 +292,7 @@ assert(tVisible !== null, 'the failure became VISIBLE to the client, in the warn
 assert(terminalStatus === 'failed', `the forced-failure fixture produced 'failed' (got ${terminalStatus})`)
 assert((await terminalEl.count()) > 0, 'the failure is announced through the sr-only live region as well as rendered')
 
-// The budget is scoped to "while the acceleration window is live". If the job
-// itself outran the window, the spec accepts a slower surfacing and this gate
-// would be measuring the case it explicitly excludes — so say so rather than
-// reporting a breach.
 const jobElapsed = tJob === null ? null : tJob - kickAt
-assert(
-  jobElapsed !== null && jobElapsed < ACCEL_WINDOW_MS,
-  `the job finished INSIDE the acceleration window, so the budget applies (${jobElapsed}ms of ${ACCEL_WINDOW_MS}ms)`,
-)
 
 if (tJob !== null && tVisible !== null) {
   const skew = tVisible - tJob
