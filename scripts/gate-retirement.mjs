@@ -197,7 +197,7 @@ const bounded = async (label, thenable, fallback = null, ms = BOUND_MS) => {
 // is read out of the same file by `gate-demo-reading.mjs`, so the shape has
 // precedent.
 //
-// ANTI-VACUITY IS THE PARSE'S OWN JOB, and it is the same rule AC 1(e)/1(f) use
+// ANTI-VACUITY IS THE PARSE'S OWN JOB, and it is the same rule AC 1(f) uses
 // in `gate-module-boundary.mjs`: no declaration, or more than one, FAILS the
 // gate. A parse that finds nothing and carries on would assert against
 // `undefined` and pass.

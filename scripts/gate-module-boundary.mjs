@@ -21,6 +21,7 @@
 //   AC 1(a) every manifest path resolves to a real file
 //   AC 1(b) directory sweep: every non-test file under reader/ has an entry
 //   AC 1(d) declared `rendersDom` matches the value derived from the source
+//   AC 1(e) the manifest carries every module in REQUIRED_MODULES
 //   AC 1(f) each declared testid occurs in its own module AND is unique
 //   AC 3    no manifest module's graph reaches a route file
 //   AC 4(a) no manifest module's graph reaches fetch, useQuery, axios, or an
@@ -39,6 +40,20 @@ runFromRepoRoot()
 const ROOT = process.cwd()
 const MANIFEST = process.env.READER_MANIFEST || 'src/app/_frontend/reader-modules.json'
 const READER_DIR = 'src/app/_frontend/reader/'
+const REQUIRED_MODULES = [
+  'ReaderShell.tsx',
+  'ReaderSidebar.tsx',
+  'ReaderToolbar.tsx',
+  'ReaderScopeStrip.tsx',
+  'ReaderActionBar.tsx',
+  'ReaderItemList.tsx',
+  'ReaderRow.tsx',
+  'ReaderArticleSheet.tsx',
+  'ReaderOutboxView.tsx',
+  'ReaderHistoryView.tsx',
+  'adapter.ts',
+  'mutationKeys.ts',
+].map((file) => `${READER_DIR}${file}`)
 
 let failures = 0
 const fail = (msg) => {
@@ -118,6 +133,12 @@ const measureOf = (m) => {
   const undeclared = report.readerDirModules.filter((f) => !declaredPaths.includes(f))
   if (undeclared.length === 0) ok(`AC 1(b): every file under ${READER_DIR} has a manifest entry`)
   else fail(`AC 1(b): ${undeclared.length} file(s) under ${READER_DIR} are NOT in the manifest: ${undeclared.join(', ')}`)
+}
+
+{
+  const absent = REQUIRED_MODULES.filter((p) => !declaredPaths.includes(p))
+  if (absent.length === 0) ok(`AC 1(e): the manifest carries all ${REQUIRED_MODULES.length} required modules`)
+  else fail(`AC 1(e): ${absent.length} required module(s) are missing from the manifest: ${absent.join(', ')}`)
 }
 
 // AC 1(d) — declared rendersDom vs derived. Compared rather than trusted: the
