@@ -10,12 +10,12 @@
 #   * Build IN-IMAGE and ship real node_modules alongside .output, rather than
 #     trusting a file tracer. This repo has had two proven trace misses: a partial
 #     tslib copy that crashed the built server at boot, and @aws-sdk/* unresolvable
-#     from the generated payload.config chunk. Both were worked around in
-#     vite.config.ts and package.json, and epic #77 measured both as gone on
-#     payload 4.0.0-canary.27 (2026-09-13, docs/payload-v4-feedback.md), so neither
-#     workaround is in the tree any more. The rule stands regardless of those two:
-#     sharp is worse still — a native dlopen no JS tracer can follow. Shipping
-#     node_modules sidesteps the whole category.
+#     from the generated payload.config chunk. The @aws-sdk one is fixed upstream and
+#     its workaround is gone (docs/payload-v4-feedback.md). The tslib one is still
+#     worked around in vite.config.ts and package.json, and the built server fails
+#     without it. The rule stands regardless of those two: sharp is worse still, a
+#     native dlopen no JS tracer can follow. Shipping node_modules sidesteps the
+#     whole category.
 #   * `CMD node .output/server/index.mjs`, from .output/nitro.json
 #     (preset: node-server, serverEntry: server/index.mjs). NOT `pnpm start`, which
 #     is `vite preview` — a dev preview server that must never be the container
@@ -100,7 +100,7 @@ RUN mkdir -p public/media public/favicons && chown -R node:node public
 USER node
 EXPOSE 3000
 
-# Node 22 has global fetch, so this needs no curl in the image. 127.0.0.1, not
+# Node 24 has global fetch, so this needs no curl in the image. 127.0.0.1, not
 # localhost: the container may resolve localhost to ::1 before the server binds it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

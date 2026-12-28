@@ -144,21 +144,12 @@ function Row({
   data,
   selected,
   read,
-  showSave,
-  savePromptProgress,
-  captureProgress,
 }: {
   data: { title: string; feedTitle: string; summary: string; time: string }
   selected?: boolean
   read?: boolean
-  showSave?: boolean
-  savePromptProgress?: number
-  captureProgress?: number
 }) {
   const C = usePalette()
-  const whyChars = Math.round(
-    interpolate(savePromptProgress ?? 0, [0.15, 0.85], [0, WHY_LINE.length], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),
-  )
   return (
     <div
       style={{
@@ -170,7 +161,7 @@ function Row({
         background: selected ? C.accent : 'transparent',
         boxShadow: selected ? `inset 3px 0 0 0 ${C.primary}` : 'none',
         opacity: read ? 0.6 : 1,
-        overflow: (captureProgress ?? 0) > 0 ? 'visible' : 'hidden',
+        overflow: 'hidden',
       }}
     >
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', height: '100%' }}>
@@ -185,63 +176,7 @@ function Row({
           <p style={{ margin: '2px 0 0', fontSize: 12, color: C.mutedFg }}>{data.feedTitle}</p>
           <p style={{ margin: '4px 0 0', fontSize: 13.5, color: C.mutedFg, lineHeight: 1.4 }}>{data.summary}</p>
         </div>
-        {showSave && (
-          <div style={{ position: 'absolute', right: 14, top: '50%', transform: 'translateY(-50%)' }}>
-            <span style={pill(false, C)}>Save</span>
-          </div>
-        )}
       </div>
-      {(savePromptProgress ?? 0) > 0 && (
-        <div
-          style={{
-            position: 'absolute',
-            insetInline: 0,
-            bottom: 0,
-            display: 'flex',
-            gap: 8,
-            alignItems: 'center',
-            padding: '9px 16px',
-            borderTop: `1px solid ${C.border}`,
-            background: C.bg,
-            opacity: Math.min(1, (savePromptProgress ?? 0) * 5),
-          }}
-        >
-          <div style={{ flex: 1, padding: '6px 10px', borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 14, color: C.fg, minHeight: '1.3em' }}>
-            {WHY_LINE.slice(0, whyChars)}
-            <span style={{ opacity: whyChars < WHY_LINE.length ? 1 : 0 }}>|</span>
-          </div>
-          <span
-            style={{
-              ...pill(true, C),
-              transform: `scale(${interpolate(savePromptProgress ?? 0, [0.85, 0.92, 1], [1, 1.08, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })})`,
-            }}
-          >
-            Save
-          </span>
-        </div>
-      )}
-      {(captureProgress ?? 0) > 0 && (
-        // The saved note as a distinct card floating over the row (grows past the
-        // row height, hence the row's overflow goes visible while capturing). A
-        // solid card — never a partial-opacity double-exposure over the row text.
-        <div
-          style={{
-            position: 'absolute',
-            top: 6,
-            left: 12,
-            right: 12,
-            padding: '12px 14px',
-            background: C.bg,
-            border: `1px solid ${C.border}`,
-            borderRadius: 10,
-            boxShadow: '0 8px 24px rgba(20,35,43,0.12)',
-            zIndex: 3,
-            opacity: captureProgress,
-          }}
-        >
-          <pre style={{ margin: 0, fontSize: 12.5, whiteSpace: 'pre-wrap', fontFamily: FONT_SANS, color: C.fg, lineHeight: 1.55 }}>{CAPTURE_DISPLAY}</pre>
-        </div>
-      )}
     </div>
   )
 }

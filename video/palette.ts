@@ -22,13 +22,10 @@
 export interface VideoPalette {
   bg: string
   fg: string
-  card: string
   primary: string
-  primaryFg: string
   muted: string
   mutedFg: string
   accent: string
-  accentFg: string
   border: string
   ember: string
   emberStrong: string
@@ -45,13 +42,10 @@ export type VideoTheme = 'light' | 'dark'
 export const TOKEN_FOR_KEY: Record<keyof VideoPalette, string> = {
   bg: '--background',
   fg: '--foreground',
-  card: '--card',
   primary: '--primary',
-  primaryFg: '--primary-foreground',
   muted: '--muted',
   mutedFg: '--muted-foreground',
   accent: '--accent',
-  accentFg: '--accent-foreground',
   border: '--border',
   ember: '--ember',
   emberStrong: '--ember-strong',
@@ -62,13 +56,10 @@ export const TOKEN_FOR_KEY: Record<keyof VideoPalette, string> = {
 const light: VideoPalette = {
   bg: '#fbfcfd',
   fg: '#14232b',
-  card: '#f1f5f7',
   primary: '#0e4d6e',
-  primaryFg: '#ffffff',
   muted: '#eef3f6',
   mutedFg: '#5a6b73',
   accent: '#e1eaef',
-  accentFg: '#14232b',
   border: '#dbe4e8',
   ember: '#d5772c',
   emberStrong: '#a85517',
@@ -79,13 +70,10 @@ const light: VideoPalette = {
 const dark: VideoPalette = {
   bg: '#0c1417',
   fg: '#e7eef1',
-  card: '#111c22',
   primary: '#58a6c9',
-  primaryFg: '#06121a',
   muted: '#152229',
   mutedFg: '#8497a0',
   accent: '#17262e',
-  accentFg: '#e7eef1',
   border: '#213139',
   ember: '#e68a45',
   emberStrong: '#b4601c',
