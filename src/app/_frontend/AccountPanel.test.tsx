@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+//
+// What the account panel says when a read or a passkey change goes wrong
+// (riverbed#45).
+//
+// The real auth client runs here over a stubbed `fetch`, and the browser's passkey
+// prompt is a stub too. WHAT THIS CANNOT OBSERVE: that the server stores or removes
+// a passkey. `scripts/gate-d-passkey.mjs` does that with a virtual authenticator.
+
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { renderDom } from '../../test/renderDom'
+import { AccountPanel } from './AccountPanel'
+
+// The auth client keeps the `fetch` it finds at import time, so the stand-in has to
+// be there first.
+const net = vi.hoisted(() => {
+  const state = { answer: (_input: RequestInfo | URL): Promise<Response> => Promise.reject(new Error('no answer set')) }
+  globalThis.fetch = (input) => state.answer(input)
+  return state
+})
+
+type Answer = () => Promise<Response>
+const refuse: Answer = () => Promise.resolve(Response.json({ errors: [{ message: 'no' }] }, { status: 500 }))
+const drop: Answer = () => Promise.reject(new TypeError('Failed to fetch'))
+const broken: [string, Answer][] = [
+  ['refused', refuse],
+  ['dropped', drop],
+]
+
+const HERE = 'http://localhost/account'
+const page = { href: HERE, origin: 'http://localhost', hostname: 'localhost', pathname: '/account', search: '', hash: '' }
+let passkeys: { id: string; name: string }[]
+let answers: Record<string, Answer>
+
+beforeEach(() => {
+  page.href = HERE
+  // jsdom does not navigate, so the address the code asked for is read from here.
+  vi.stubGlobal('location', page)
+  passkeys = [
+    { id: 'key-1', name: 'Laptop' },
+    { id: 'key-2', name: 'Phone' },
+  ]
+  answers = {
+    '/api/users/me': async () => Response.json({ user: { id: 'u1', email: 'reader@riverbed.test', role: 'reader' } }),
+    '/auth/passkey/list-user-passkeys': async () => Response.json(passkeys),
+    '/auth/passkey/delete-passkey': async () => {
+      passkeys = passkeys.filter((p) => p.id !== 'key-1')
+      return Response.json({ status: true })
+    },
+    '/auth/passkey/generate-register-options': async () =>
+      Response.json({ challenge: 'AAAA', rp: { name: 'Riverbed' }, user: { id: 'AAAA', name: 'r', displayName: 'r' }, pubKeyCredParams: [] }),
+    '/auth/passkey/verify-registration': async () => {
+      passkeys = [...passkeys, { id: 'key-3', name: 'Tablet' }]
+      return Response.json({ id: 'key-3', name: 'Tablet' })
+    },
+  }
+  net.answer = async (input) => {
+    const path = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname
+    const answer = answers[path]
+    if (!answer) throw new Error(`no stub for ${path}`)
+    return answer()
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('changing a passkey', () => {
+  const LIST_FAILED = 'Could not load your latest passkeys.'
+  const names = () => within(screen.getByTestId('passkey-list')).queryAllByText(/^(Laptop|Phone|Tablet)$/).map((el) => el.textContent)
+  const open = async () => {
+    renderDom(<AccountPanel />, 1280)
+    await screen.findByText('Laptop')
+  }
+  const removeLaptop = () => fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]!)
+
+  it.each(broken)('reports a removal that worked, and a reload that was %s on its own', async (_how, answer) => {
+    await open()
+    const works = answers['/auth/passkey/list-user-passkeys']!
+    answers['/auth/passkey/list-user-passkeys'] = answer
+    removeLaptop()
+
+    expect(await screen.findByText(LIST_FAILED)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('Passkey removed. Email sign-in still works.')
+    expect(names()).toEqual(['Phone'])
+
+    answers['/auth/passkey/list-user-passkeys'] = works
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.queryByText(LIST_FAILED)).toBeNull())
+    expect(names()).toEqual(['Phone'])
+  })
+
+  it.each(broken)('reports an added passkey, and a reload that was %s on its own', async (_how, answer) => {
+    vi.stubGlobal('PublicKeyCredential', class {})
+    vi.stubGlobal('navigator', {
+      credentials: {
+        create: async () => ({
+          id: 'AAAA',
+          rawId: new ArrayBuffer(3),
+          type: 'public-key',
+          response: { attestationObject: new ArrayBuffer(3), clientDataJSON: new ArrayBuffer(3) },
+          getClientExtensionResults: () => ({}),
+        }),
+      },
+    })
+    await open()
+    const works = answers['/auth/passkey/list-user-passkeys']!
+    answers['/auth/passkey/list-user-passkeys'] = answer
+    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+
+    expect(await screen.findByText(LIST_FAILED)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('Passkey added. Next time you can sign in without email.')
+    expect(names()).toEqual(['Laptop', 'Phone'])
+
+    answers['/auth/passkey/list-user-passkeys'] = works
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(names()).toEqual(['Laptop', 'Phone', 'Tablet']))
+  })
+
+  it.each(broken)('keeps the passkey in the list when its removal is %s', async (_how, answer) => {
+    await open()
+    answers['/auth/passkey/delete-passkey'] = answer
+    removeLaptop()
+
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Removal did not complete. Try again.'))
+    expect(names()).toEqual(['Laptop', 'Phone'])
+    expect(screen.queryByText(LIST_FAILED)).toBeNull()
+  })
+
+  it.each(broken)('does not say there are no passkeys when the first list is %s', async (_how, answer) => {
+    answers['/auth/passkey/list-user-passkeys'] = answer
+    renderDom(<AccountPanel />, 1280)
+
+    expect(await screen.findByText(LIST_FAILED)).toBeTruthy()
+    expect(screen.queryByText('No passkeys yet.')).toBeNull()
+  })
+})

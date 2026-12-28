@@ -141,6 +141,7 @@ export function AccountPanel({
   const [me, setMe] = useState<Me | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[]>([])
+  const [passkeyListFailed, setPasskeyListFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   // The delete section's two-step armed confirmation, following the
@@ -157,9 +158,13 @@ export function AccountPanel({
   const [prefs, setPrefs] = useState<PrefValues>(PREF_DEFAULTS)
   const [prefBusy, setPrefBusy] = useState<UserPrefField | null>(null)
 
+  // Reports its own failure and never rejects, so a passkey change is judged on its
+  // own answer. A failed read keeps the list that is on screen.
   const refreshPasskeys = async () => {
-    const res = await authClient.passkey.listUserPasskeys()
-    setPasskeys(res.data ?? [])
+    const res = await authClient.passkey.listUserPasskeys().catch(() => null)
+    const failed = !res || Boolean(res.error)
+    setPasskeyListFailed(failed)
+    if (!failed) setPasskeys(res.data ?? [])
   }
 
   useEffect(() => {
@@ -183,9 +188,8 @@ export function AccountPanel({
         await refreshPasskeys()
       })
       .catch(() => {
-        // Covers the probe AND `refreshPasskeys()` above. A dropped probe leaves
-        // `me` null and the card renders without sections; a dropped passkey
-        // list leaves the list empty. Either way `finally` still flips `loaded`.
+        // A dropped probe leaves `me` null and the card renders without sections.
+        // `finally` still flips `loaded`.
       })
       .finally(() => setLoaded(true))
   }, [])
@@ -212,12 +216,18 @@ export function AccountPanel({
   }
 
   const removePasskey = async (id: string) => {
+    const failed = 'Removal did not complete. Try again.'
     try {
       const res = await authClient.passkey.deletePasskey({ id })
+      if (res?.error) setNotice(failed)
+      else {
+        // Off the list now, so a failed reload cannot leave a removed passkey on screen.
+        setPasskeys((list) => list.filter((p) => p.id !== id))
+        setNotice('Passkey removed. Email sign-in still works.')
+      }
       await refreshPasskeys()
-      setNotice(res?.error ? 'Removal did not complete. Try again.' : 'Passkey removed. Email sign-in still works.')
     } catch {
-      setNotice('Removal did not complete. Try again.')
+      setNotice(failed)
     }
   }
 
@@ -421,7 +431,7 @@ export function AccountPanel({
 
       <section data-testid="passkey-list" className="flex flex-col gap-2">
         <p className="text-sm font-semibold text-foreground">Your passkeys</p>
-        {passkeys.length === 0 && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
+        {passkeys.length === 0 && !passkeyListFailed && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
         {passkeys.map((p) => (
           <div key={p.id} className="flex items-center justify-between gap-2">
             <span className="text-sm text-foreground">{p.name || 'Passkey'}</span>
@@ -430,6 +440,14 @@ export function AccountPanel({
             </Button>
           </div>
         ))}
+        {passkeyListFailed && (
+          <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
+            <span>Could not load your latest passkeys.</span>
+            <Button type="button" variant="outline" size="sm" onClick={asVoidHandler(refreshPasskeys)}>
+              Try again
+            </Button>
+          </div>
+        )}
         <Button type="button" variant="outline" className="mt-1" onClick={asVoidHandler(enroll)}>
           Add passkey
         </Button>
