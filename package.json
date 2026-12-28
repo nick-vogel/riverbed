@@ -23,6 +23,8 @@
     "gate": "node scripts/with-env.mjs gate",
     "gate:reader": "node scripts/with-env.mjs gate gate-reader-suite",
     "gate:demo": "node scripts/with-env.mjs gate gate-demo-suite",
+    "gate:request": "node scripts/with-env.mjs gate gate-request-suite",
+    "gate:site": "node scripts/with-env.mjs gate gate-site-suite",
     "video:render": "node scripts/render-video.mjs"
   },
   "dependencies": {
@@ -54,7 +56,6 @@
     "jsdom": "^29.1.1",
     "lucide-react": "0.563.0",
     "mongodb": "^7.9.1",
-    "next-themes": "^0.4.6",
     "nitro": "3.0.260610-beta",
     "nodemailer": "^9.0.3",
     "payload": "4.0.0-beta.15",

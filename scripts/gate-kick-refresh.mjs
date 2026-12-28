@@ -5,9 +5,13 @@
 // trigger would let a Refresh tap execute an uncapped `runPollCycle` inside a
 // user request. `runByID` is what prevents it, and a seeded pending `pollFeeds`
 // job surviving a kick untouched is the only way to prove it from outside.
+//
+// ⚠ REQUIRES `ALLOW_LOOPBACK_FETCH=1` ON THE DEV SERVER, because its two feeds are
+// served from loopback. They were live publishers until riverbed#40.
 import { MongoClient, ObjectId } from 'mongodb'
-import { emptyCrossRunState } from './_fixture-cleanup.mjs'
+import { emptyCrossRunState, onExitCleanupFixtures } from './_fixture-cleanup.mjs'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
+import { atomFeed, serveFeedFixtures } from './lib/feed-fixture.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
@@ -68,6 +72,18 @@ const kick = (cookie, body = {}) =>
   })
 
 const stamp = Date.now()
+const dir = `/gate-kick-${stamp}`
+const fixture = await serveFeedFixtures({
+  // Late, so the first kick's outcome is still `pending` when it is read below. Without
+  // it, only the app's 2-second spacing per host holds the job, and a slow machine can
+  // use that up before the kick.
+  [`${dir}/shared.xml`]: { body: atomFeed({ id: 'gate-kick-shared', title: 'Gate Kick Shared' }), delayMs: 1000 },
+  [`${dir}/b-only.xml`]: atomFeed({ id: 'gate-kick-b-only', title: 'Gate Kick B Only' }),
+})
+const cleanupRun = onExitCleanupFixtures({
+  feeds: new RegExp(`/gate-kick-${stamp}/`),
+  users: new RegExp(`^gate-kick-[ab]-${stamp}@`),
+})
 const cookieA = await login(`gate-kick-a-${stamp}@riverbed.test`)
 const cookieB = await login(`gate-kick-b-${stamp}@riverbed.test`)
 
@@ -86,9 +102,9 @@ assert(
 // is why this is not merely tidiness: `new ObjectId(addA.feedId)` further down
 // throws on an undefined id, and the dedupe assertion right below silently
 // becomes `undefined === undefined` — permanently true — on one.
-const addA = await addFeedAndWait(headerCall(BASE, { Cookie: cookieA }), 'https://xkcd.com/atom.xml')
+const addA = await addFeedAndWait(headerCall(BASE, { Cookie: cookieA }), `${fixture.origin}${dir}/shared.xml`)
 assert(addA.ok, `A subscribed to the shared feed (${addA.status}${addA.error ? `: ${addA.error}` : ''})`)
-const addB = await addFeedAndWait(headerCall(BASE, { Cookie: cookieB }), 'https://xkcd.com/atom.xml')
+const addB = await addFeedAndWait(headerCall(BASE, { Cookie: cookieB }), `${fixture.origin}${dir}/shared.xml`)
 // `Boolean(addA.feedId)` is the non-vacuity conjunct, in the same spirit as the
 // explicit precondition assertion further down this file: a comparison of two
 // absent ids passes and proves nothing.
@@ -98,7 +114,7 @@ assert(
 )
 
 // A feed only B holds, so A naming it must be refused.
-const addBOnly = await addFeedAndWait(headerCall(BASE, { Cookie: cookieB }), 'https://www.theverge.com/rss/index.xml')
+const addBOnly = await addFeedAndWait(headerCall(BASE, { Cookie: cookieB }), `${fixture.origin}${dir}/b-only.xml`)
 assert(addBOnly.ok, `B subscribed to a feed A does not hold (${addBOnly.status}${addBOnly.error ? `: ${addBOnly.error}` : ''})`)
 assert(Boolean(addBOnly.feedId), 'and that feed has a real id, so the 403 probe below names a feed that exists')
 
@@ -458,6 +474,8 @@ assert(
 )
 
 await mongo.close()
+await fixture.close()
+await cleanupRun()
 if (failures > 0) {
   console.error(`gate-kick-refresh: ${failures} failure(s)`)
   process.exit(1)

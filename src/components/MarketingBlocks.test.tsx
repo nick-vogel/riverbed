@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+//
+// The marketing pages are server rendered, so a visitor can type an email before
+// React owns the field. That text is in the field and not in React's state, and
+// the browser's `required` check reads only the field.
+//
+// WHAT THIS CANNOT OBSERVE. `/app-waitlist` is a stub here, so nothing below says
+// what the route stores or how it answers. `scripts/gate-waitlist.mjs` covers that.
+
+import { act, fireEvent, within } from '@testing-library/react'
+import { hydrateRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { stubMatchMedia } from '../test/renderDom'
+import { MarketingBlocks } from './MarketingBlocks'
+
+const EMAIL = 'early@example.com'
+
+let root: Root | undefined
+
+afterEach(() => {
+  act(() => root?.unmount())
+  root = undefined
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hydration' }) => {
+  stubMatchMedia(1280)
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)))
+    // A refusal, because an accepted email also reports an analytics event.
+    return Response.json({ ok: false, error: 'Refused by the stub' }, { status: 400 })
+  })
+
+  const page = <MarketingBlocks blocks={[{ blockType: 'waitlistCta', heading: 'Early access', buttonLabel: 'Join' }]} />
+  const host = document.createElement('div')
+  document.body.append(host)
+  host.innerHTML = renderToString(page)
+  const form = within(host)
+  const field = form.getByRole<HTMLInputElement>('textbox', { name: 'Email address' })
+
+  if (typed === 'before hydration') field.value = EMAIL
+  await act(async () => {
+    root = hydrateRoot(host, page)
+  })
+  if (typed === 'after hydration') fireEvent.change(field, { target: { value: EMAIL } })
+  expect(field.value).toBe(EMAIL)
+
+  await act(async () => form.getByRole('button', { name: 'Join' }).click())
+  return { sent, form }
+}
+
+describe('the waitlist form', () => {
+  it('sends an email typed after hydration', async () => {
+    const { sent } = await submitWaitlist({ typed: 'after hydration' })
+    expect(sent).toEqual([{ email: EMAIL, sourcePage: '/' }])
+  })
+
+  it('sends no empty email when the field was filled before hydration', async () => {
+    const { sent, form } = await submitWaitlist({ typed: 'before hydration' })
+    expect(sent).toEqual([])
+    expect(form.getByRole('alert').textContent).toBe('Enter your email to join.')
+  })
+})

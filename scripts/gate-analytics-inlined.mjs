@@ -1,12 +1,9 @@
 // v1.5 Phase 5 Step 4 gate (AC 14, the half a local gate cannot reach): the
 // OpenPanel client id actually reached the SHIPPED CLIENT BUNDLE.
 //
-// ⚠ THIS IS THE ONE GATE IN THIS REPO THAT RUNS IN CI, and the exception is
-// deliberate. Every other `gate-*.mjs` here is a Playwright gate needing a seeded
-// database and a running server, which CI is not the place for (see CLAUDE.md's
-// commit-stage rule). This one is a grep over `.output/` riding a `pnpm build` that
-// the `checks` job already performs, so it costs seconds — and it earns its place
-// because the failure it detects is SILENT.
+// It runs in CI's `build` job, after `pnpm build`. It is a grep over the `.output/`
+// that build leaves, so it costs seconds, and it earns its place because the failure
+// it detects is SILENT.
 //
 // The failure, stated plainly: Vite inlines `VITE_*` at `pnpm build`. The production
 // image is built once in `release.yml` by `docker/build-push-action`, and Dokploy

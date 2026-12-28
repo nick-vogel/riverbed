@@ -12,7 +12,8 @@
 // MEMBERSHIP IS DERIVED, NOT FROZEN
 //
 // A hand-maintained list goes stale the first time someone adds a gate. So
-// membership is computed from the tree on every run: a gate is a member if it
+// membership is computed from the tree on every run, by `readerMembers` in
+// `lib/gate-suites.mjs`: a gate is a member if it
 //
 //   (1) navigates to a /reader URL — a goto/waitForURL call whose literal
 //       argument contains "/reader"; or
@@ -105,10 +106,11 @@
 //     recorded runtime and the budget it exceeded. A subset that quietly
 //     truncates reads as full coverage when it is not, which is the specific way
 //     this kind of split goes wrong.
-import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { SUITES, gateFiles, pickOnly, readerMembers } from './lib/gate-suites.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { assertLaneEnv, baseUrl, listVars, mailpitUrl, mongoUrl, requireLane } from './lib/lane.mjs'
 
@@ -132,17 +134,6 @@ runFromRepoRoot()
 // runs the checkout it is part of.
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = dirname(SCRIPTS_DIR)
-// THE RUNNER EXCLUDES ITSELF, and it does so by resolving its own filename
-// rather than by hard-coding one. It is named gate-*.mjs and its header names
-// src/app/_frontend/reader.tsx, so clause (2) selects it: measured on the first
-// --list run, membership came back 66 with gate-reader-suite.mjs in the list,
-// which would have made the suite spawn itself once per run, recursively.
-// Deriving the name from import.meta keeps this true through a rename.
-const SELF = basename(import.meta.filename)
-// A literal, matched as text against each gate's SOURCE for the membership rule.
-// It is never opened, so it stays relative on purpose: it is a string to search
-// for, not a path to read.
-const READER_SOURCE = 'src/app/_frontend/reader.tsx'
 
 // Anchored, because this one IS opened, and WRITTEN. Left relative, a run from
 // another checkout's shell recorded this suite's timings into that checkout's
@@ -207,21 +198,8 @@ try {
   process.exit(1)
 }
 
-const NAVIGATES = /(goto|waitForURL)\([^)]*\/reader/
-const NAMES_READER_SOURCE = new RegExp(READER_SOURCE.replace(/[./]/g, (c) => `\\${c}`))
-
-const all = readdirSync(SCRIPTS_DIR)
-  .filter((f) => f.startsWith('gate-') && f.endsWith('.mjs') && f !== SELF)
-  .sort()
-
-const members = []
-for (const file of all) {
-  const src = readFileSync(join(SCRIPTS_DIR, file), 'utf8')
-  const navigates = NAVIGATES.test(src)
-  const readsSource = NAMES_READER_SOURCE.test(src)
-  if (!navigates && !readsSource) continue
-  members.push({ file, navigates, readsSource })
-}
+const all = gateFiles().filter((f) => !Object.hasOwn(SUITES, f))
+const members = readerMembers()
 
 // ⚠ ANTI-VACUITY, AND THIS RUNNER NEEDED IT MOST OF ANYTHING IN THE SUITE.
 //
@@ -256,7 +234,14 @@ console.log(`  mailbox:  ${process.env.MAILPIT_URL}`)
 console.log('')
 
 const only = process.env.GATE_ONLY
-let selected = only ? members.filter((m) => m.file.includes(only)) : members
+let selected = members
+try {
+  const picked = pickOnly({ command: 'gate:reader', members: members.map((m) => m.file), only })
+  selected = members.filter((m) => picked.includes(m.file))
+} catch (err) {
+  console.error(`gate:reader: FAIL: ${err.message}`)
+  process.exit(1)
+}
 if (only) console.log(`GATE_ONLY=${only} — running ${selected.length} of ${members.length}\n`)
 
 // The fast subset, derived from recorded timings.
@@ -285,6 +270,12 @@ if (FAST) {
   console.log('')
   console.log('  ⚠ --fast IS NOT AC 2 EVIDENCE. Run the full `pnpm gate:reader` at every phase commit.')
   console.log('')
+}
+
+// The same empty set by another route: GATE_ONLY names only gates that --fast leaves out.
+if (selected.length === 0) {
+  console.error('gate:reader: FAIL: no gate to run, so a PASS here would mean nothing.')
+  process.exit(1)
 }
 
 // --list prints the resolved membership and exits WITHOUT running the purge or

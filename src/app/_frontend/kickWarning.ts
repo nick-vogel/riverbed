@@ -91,14 +91,6 @@ export const TOAST_RERAISE_DELAY_MS = 400
  */
 export const KICK_WARNING_DURATION_MS = 4_000
 
-/**
- * Does a warning stand right now?
- *
- * Tracked here rather than read back from sonner because the answer is needed
- * SYNCHRONOUSLY at the tap, and sonner's own removal is two frames plus a
- * timeout away.
- */
-let standing = false
 let lastDismissAt = Number.NEGATIVE_INFINITY
 let pending: ReturnType<typeof setTimeout> | null = null
 let unsubscribeVisible: (() => void) | null = null
@@ -169,9 +161,6 @@ const visibility = {
   },
 }
 
-// No production importer: exported so its unit test drives it directly (#112).
-export const kickWarningStanding = (): boolean => standing
-
 /**
  * The tap's clear. Every Refresh tap calls this as its FIRST synchronous step,
  * unconditionally — a standing failure describes the PREVIOUS tap, so leaving
@@ -212,16 +201,10 @@ export const kickWarningStanding = (): boolean => standing
  * cost is that an ordinary enqueue failure waits out the remainder of the
  * window; AC 19's budget is 5 seconds and the whole path measures ~1.5s, so it
  * is affordable, and a swallowed failure is not.
- *
- * @returns whether a warning was standing when the tap arrived (callers use this
- *          for reporting only; it no longer gates the stamp).
  */
-export const noteKickWarningDismissedByTap = (now: number = Date.now()): boolean => {
+export const noteKickWarningDismissedByTap = (now: number = Date.now()): void => {
   cancelPending()
-  const wasStanding = standing
-  standing = false
   lastDismissAt = now
-  return wasStanding
 }
 
 /**
@@ -234,7 +217,6 @@ export const noteKickWarningDismissedByTap = (now: number = Date.now()): boolean
  * removes a whole class of timing question.
  */
 export const noteKickWarningClosed = (now: number = Date.now()): void => {
-  standing = false
   lastDismissAt = now
 }
 
@@ -248,7 +230,6 @@ export const scheduleKickWarning = (raise: () => void, now: number = Date.now())
   cancelPending()
   const fire = (): void => {
     pending = null
-    standing = true
     raise()
   }
   const armFloor = (from: number): number => {

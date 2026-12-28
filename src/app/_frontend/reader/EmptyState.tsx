@@ -1,16 +1,16 @@
-import { Check, MailOpen, Rss, Search, Star, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Check, MailOpen, Rss, Star, TriangleAlert, type LucideIcon } from 'lucide-react'
 import React from 'react'
 
 // The empty-state surface (AC 22), built to the signed-off Claude Design
 // component (docs/design/components/EmptyState.d.ts + .jsx). One flexible
-// component with seven stock variants; the load-bearing nuance is no-feeds (a CTA
+// component with six stock variants; the load-bearing nuance is no-feeds (a CTA
 // that fixes it) vs all-caught-up (deliberately no action, a satisfied state).
 // A large serif headline + a sans body + a tinted glyph, optionally a primary
 // CTA and/or a low-emphasis soft link.
 
-type EmptyStateVariant = 'no-feeds' | 'all-caught-up' | 'no-unread' | 'no-results' | 'no-saved' | 'offline' | 'error'
+type EmptyStateVariant = 'no-feeds' | 'all-caught-up' | 'no-unread' | 'no-saved' | 'offline' | 'error'
 type EmptyTone = 'primary' | 'success' | 'ember' | 'destructive' | 'muted'
-type Glyph = 'feeds' | 'caught' | 'read' | 'search' | 'star' | 'offline' | 'error'
+type Glyph = 'feeds' | 'caught' | 'read' | 'star' | 'offline' | 'error'
 
 interface EmptyAction {
   label: string
@@ -22,12 +22,9 @@ interface EmptyAction {
 }
 interface EmptySoftLink {
   label: string
-  id?: string
 }
 interface EmptyStateProps {
-  variant?: EmptyStateVariant
-  glyph?: Glyph
-  tone?: EmptyTone
+  variant: EmptyStateVariant
   title?: string
   body?: string
   /** primary CTA button; all-caught-up intentionally has none */
@@ -36,15 +33,14 @@ interface EmptyStateProps {
   link?: EmptySoftLink | null
   /** tighter padding + smaller type for inline/panel use */
   compact?: boolean
-  onAction?: (id?: string) => void
-  onLink?: (id?: string) => void
+  onAction?: () => void
+  onLink?: () => void
 }
 
 const GLYPH_ICON: Record<Glyph, LucideIcon> = {
   feeds: Rss,
   caught: Check,
   read: MailOpen,
-  search: Search,
   star: Star,
   offline: TriangleAlert,
   error: TriangleAlert,
@@ -78,22 +74,16 @@ const PRESETS: Record<EmptyStateVariant, { glyph: Glyph; tone: EmptyTone; title:
   'no-unread': {
     glyph: 'read',
     tone: 'muted',
-    title: 'Nothing unread here',
-    body: 'Every story in this feed has been read. Switch to All to see them again.',
-    link: { label: 'Show all stories', id: 'show-all' },
-  },
-  'no-results': {
-    glyph: 'search',
-    tone: 'muted',
-    title: 'No matches',
-    body: 'No stories match your search. Try a different term or clear the filter.',
-    link: { label: 'Clear search', id: 'clear-search' },
+    title: 'Nothing read yet',
+    body: 'Stories you read land here, so you can find your way back to one. Go read something first.',
+    link: { label: 'Back to unread' },
   },
   'no-saved': {
     glyph: 'star',
     tone: 'ember',
-    title: 'Nothing saved',
-    body: "Star a story while reading and it'll be waiting for you here.",
+    title: 'Your outbox is empty',
+    body: 'Saved stories wait here until they sync to your vault. Nothing is waiting right now.',
+    link: { label: 'Back to unread' },
   },
   // RVBD #140. A read that FAILED, which is a different claim from `offline`
   // below and must not borrow it. A status code does not prove the browser lost
@@ -117,10 +107,8 @@ const PRESETS: Record<EmptyStateVariant, { glyph: Glyph; tone: EmptyTone; title:
 }
 
 export function EmptyState(props: EmptyStateProps) {
-  const preset = PRESETS[props.variant ?? 'all-caught-up']
+  const preset = PRESETS[props.variant]
   const {
-    glyph = preset.glyph,
-    tone = preset.tone,
     title = preset.title,
     body = preset.body,
     action = preset.action ?? null,
@@ -130,14 +118,14 @@ export function EmptyState(props: EmptyStateProps) {
     onLink,
   } = props
 
-  const t = TONE[tone]
-  const Icon = GLYPH_ICON[glyph]
+  const t = TONE[preset.tone]
+  const Icon = GLYPH_ICON[preset.glyph]
 
   return (
     <div
       role="status"
       data-testid="empty-state"
-      data-variant={props.variant ?? 'all-caught-up'}
+      data-variant={props.variant}
       className={`flex h-full w-full flex-col items-center justify-center bg-background text-center font-sans text-foreground ${
         compact ? 'px-6 py-8' : 'px-8 py-12'
       }`}
@@ -167,7 +155,7 @@ export function EmptyState(props: EmptyStateProps) {
           type="button"
           data-testid="empty-action"
           data-action-id={action.id}
-          onClick={() => onAction?.(action.id)}
+          onClick={() => onAction?.()}
           className={`inline-flex items-center gap-2 whitespace-nowrap rounded-md font-semibold transition-[filter] hover:brightness-95 ${
             compact ? 'mt-3.5 px-4 py-2 text-[0.8rem]' : 'mt-[22px] px-5 py-2.5 text-sm'
           } ${
@@ -185,8 +173,7 @@ export function EmptyState(props: EmptyStateProps) {
         <button
           type="button"
           data-testid="empty-link"
-          data-link-id={link.id}
-          onClick={() => onLink?.(link.id)}
+          onClick={() => onLink?.()}
           className={`rounded-sm px-1.5 py-1 font-semibold text-primary hover:underline ${compact ? 'mt-3 text-[0.8rem]' : 'mt-[18px] text-sm'}`}
         >
           {link.label}

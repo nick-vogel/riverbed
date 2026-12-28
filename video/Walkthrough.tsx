@@ -19,7 +19,7 @@ import { FONT_SANS, FONT_SERIF, PALETTES, type VideoPalette, type VideoTheme } f
 // THEMED since 2026-08-03. The colours used to be literal hex copied by hand
 // from globals.css's LIGHT tokens, which is why the loop stayed bright on a
 // site that had grown a dark theme and a toggle. They now come from
-// ./palette.ts, which `scripts/gate-video-palette.mjs` holds to the stylesheet
+// ./palette.ts, which `video/palette.test.ts` holds to the stylesheet
 // for BOTH themes. The composition renders twice, once per theme; see
 // video/Root.tsx.
 //

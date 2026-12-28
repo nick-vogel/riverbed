@@ -5,7 +5,8 @@
 // check that no file under src/ imports from video/ at all (the build-
 // output grep alone could pass vacuously if a future refactor renames or
 // minifies Remotion internals past a literal string match).
-import { execSync } from 'node:child_process'
+//
+// ⚠ IT DOES NOT BUILD. Run `pnpm build` first. CI runs this straight after its own build.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
@@ -58,10 +59,8 @@ const offenders = srcFiles.filter((f) => {
 assert(offenders.length === 0, `no file under src/ imports from video/ (found: ${offenders.join(', ') || 'none'})`)
 
 // 3. Build output contains no Remotion code.
-console.log('Building app (pnpm build)…')
-execSync('pnpm build', { stdio: 'inherit' })
 const buildDirs = ['.output', 'dist', '.vinxi'].filter((d) => existsSync(d))
-assert(buildDirs.length > 0, `a build output directory exists (checked .output, dist, .vinxi; found: ${buildDirs.join(', ') || 'none'})`)
+assert(buildDirs.length > 0, `a build output directory exists, from \`pnpm build\` (checked .output, dist, .vinxi; found: ${buildDirs.join(', ') || 'none'})`)
 
 // ⚠ `registerRoot(` is NOT Remotion-specific and cannot stand alone.
 //

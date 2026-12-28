@@ -13,10 +13,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { renderDom } from '../../test/renderDom'
 import { DemoBody } from './demo'
+import type { MarkAction } from './reader/adapter'
 
 /** Set per test: the next this-many saves are refused by the adapter. */
 const control = vi.hoisted(() => ({
   refuseSaves: 0,
+  refuseMarks: false,
   folderEditing: false,
   /** When set, a save that is not refused waits for this first. */
   held: null as Promise<void> | null,
@@ -31,6 +33,8 @@ vi.mock('./readerFixtureAdapter', async (importOriginal) => {
       return {
         ...adapter,
         capabilities: { ...adapter.capabilities, folderEditing: control.folderEditing },
+        mark: (itemId: string, action: MarkAction) =>
+          control.refuseMarks ? Promise.reject(new Error('refused by the test')) : adapter.mark(itemId, action),
         save: (itemId: string, why: string) => {
           if (control.refuseSaves === 0) return Promise.resolve(control.held).then(() => adapter.save(itemId, why))
           control.refuseSaves -= 1
@@ -57,6 +61,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   control.refuseSaves = 0
+  control.refuseMarks = false
   control.folderEditing = false
   control.held = null
   vi.spyOn(console, 'error').mockImplementation(() => {}) // the mutation core logs a refused save
@@ -91,6 +96,15 @@ const openOutbox = async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   fireEvent.click(screen.getByTestId('nav-outbox'))
   return screen.findByTestId('outbox-item')
+}
+
+/** A one-finger horizontal drag across an element. */
+const drag = (el: Element, fromX: number, toX: number) => {
+  act(() => {
+    const down = [{ clientX: fromX, clientY: 300 }]
+    fireEvent.touchStart(el, { touches: down, changedTouches: down })
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: toX, clientY: 300, target: el }] })
+  })
 }
 
 describe('stories are text', () => {
@@ -304,16 +318,193 @@ describe('saving from an open article', () => {
   })
 })
 
-describe('touch, with a note open', () => {
-  /** A one-finger horizontal drag across an element. */
-  const drag = (el: Element, fromX: number, toX: number) => {
-    act(() => {
-      const down = [{ clientX: fromX, clientY: 300 }]
-      fireEvent.touchStart(el, { touches: down, changedTouches: down })
-      fireEvent.touchEnd(el, { changedTouches: [{ clientX: toX, clientY: 300, target: el }] })
-    })
+// The article owns the shortcuts while it is open, as it does in the reader
+// (riverbed#38).
+describe('shortcuts, with an article open', () => {
+  const SECOND = 'The browser is quietly becoming an operating system'
+  const press = (key: string) => fireEvent.keyDown(document, { key })
+  const closeArticle = async () => {
+    fireEvent.click(screen.getByTestId('close-article'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   }
 
+  it('pages with the arrow keys, and stops at the first article', async () => {
+    await openStory()
+    press('ArrowRight')
+    expect(await screen.findByRole('dialog', { name: SECOND })).toBeTruthy()
+    press('ArrowLeft')
+    expect(await screen.findByRole('dialog', { name: STORY })).toBeTruthy()
+    press('ArrowLeft')
+    expect(screen.getByRole('dialog', { name: STORY })).toBeTruthy()
+  })
+
+  it('marks the open article, not a row behind it', async () => {
+    const article = await openStory()
+    press('j')
+    press('m')
+    expect((await within(article).findAllByRole('button', { name: 'Mark unread' })).length).toBeGreaterThan(0)
+
+    await closeArticle()
+    expect(screen.queryByRole('heading', { name: STORY })).toBeNull()
+    expect(screen.getByRole('heading', { name: SECOND })).toBeTruthy()
+  })
+
+  it('does not swap the open article for a row behind it', async () => {
+    await openStory()
+    press('j')
+    press('o')
+    expect(screen.getByRole('dialog', { name: STORY })).toBeTruthy()
+  })
+
+  it('leaves the article unread when m is pressed with the note open', async () => {
+    const { article } = await openNote()
+    press('m')
+    expect(within(article).getAllByRole('button', { name: 'Mark read' }).length).toBeGreaterThan(0)
+  })
+
+  describe('paging, and what it marks read', () => {
+    /** The mode control is out of reach behind an open article, so it is set first. */
+    const openIn = async (mode: 'River' | 'Triage', story: (titles: string[]) => string) => {
+      await renderDemo()
+      fireEvent.click(within(screen.getByTestId('mode-toggle')).getByRole('button', { name: mode }))
+      const rows = screen.getAllByRole('row').map((row) => within(row).getByRole('heading'))
+      const title = story(rows.map((row) => row.textContent!))
+      fireEvent.click(screen.getByRole('heading', { name: title }))
+      return { title, article: await screen.findByRole('dialog', { name: title }) }
+    }
+    const recentlyRead = async () => {
+      if (screen.queryByRole('dialog')) await closeArticle()
+      fireEvent.click(screen.getByTestId('nav-recently-read'))
+      await act(() => new Promise<void>((done) => setTimeout(done, 50)))
+      return screen.queryAllByTestId('history-item').map((row) => row.querySelector('p')!.textContent)
+    }
+
+    it('River marks the article you page on from, and keeps your place', async () => {
+      await openIn('River', () => STORY)
+      press('ArrowRight')
+      const article = await screen.findByRole('dialog', { name: SECOND })
+      expect(within(article).getAllByText('2 of 6').length).toBeGreaterThan(0)
+      expect(await recentlyRead()).toEqual([STORY])
+    })
+
+    it.each([
+      ['River', 'back', 'ArrowLeft', SECOND, STORY],
+      ['Triage', 'on', 'ArrowRight', STORY, SECOND],
+    ] as const)('%s marks nothing when you page %s', async (mode, _way, arrow, from, to) => {
+      await openIn(mode, () => from)
+      press(arrow)
+      await screen.findByRole('dialog', { name: to })
+      expect(await recentlyRead()).toEqual([])
+    })
+
+    it('the right arrow on the last article does nothing in River', async () => {
+      const { title } = await openIn('River', (titles) => titles.at(-1)!)
+      press('ArrowRight')
+      expect(screen.getByRole('dialog', { name: title })).toBeTruthy()
+      expect(await recentlyRead()).toEqual([])
+    })
+
+    it('a swipe on past the last article marks it in River, and closes it', async () => {
+      const { title, article } = await openIn('River', (titles) => titles.at(-1)!)
+      drag(within(article).getAllByRole('heading')[0]!, 300, 120)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(await recentlyRead()).toEqual([title])
+    })
+  })
+
+  describe('opened from Recently read', () => {
+    const THIRD = 'Why every gadget wants to be a subscription'
+    const openRecentlyRead = async () => {
+      await renderDemo()
+      for (const title of [STORY, SECOND, THIRD]) {
+        press('j')
+        press('m')
+        await waitFor(() => expect(screen.queryByRole('heading', { name: title })).toBeNull())
+        await act(() => new Promise<void>((done) => setTimeout(done, 5))) // `readAt` orders the list, to the millisecond
+      }
+      fireEvent.click(screen.getByTestId('nav-recently-read'))
+      await waitFor(() => expect(listed()).toEqual([THIRD, SECOND, STORY]))
+    }
+    const listed = () => screen.queryAllByTestId('history-item').map((row) => row.querySelector('p')!.textContent)
+    const openRow = async (title: string) => {
+      fireEvent.click(within(screen.getByTestId('history-list')).getByText(title))
+      return screen.findByRole('dialog', { name: title })
+    }
+
+    it('m moves on to the next story, and the arrow keys still page', async () => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      press('m')
+      expect(await screen.findByRole('dialog', { name: STORY })).toBeTruthy()
+      await waitFor(() => expect(listed()).toEqual([THIRD, STORY]))
+
+      press('ArrowLeft')
+      expect(await screen.findByRole('dialog', { name: THIRD })).toBeTruthy()
+    })
+
+    it('m goes back a story at the end of the list, and closes the article when none is left', async () => {
+      await openRecentlyRead()
+      await openRow(STORY)
+      for (const [next, left] of [[SECOND, [THIRD, SECOND]], [THIRD, [THIRD]]] as const) {
+        press('m')
+        expect(await screen.findByRole('dialog', { name: next })).toBeTruthy()
+        await waitFor(() => expect(listed()).toEqual(left))
+      }
+
+      press('m')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      await waitFor(() => expect(listed()).toEqual([]))
+    })
+
+    it.each([
+      ['back', 'ArrowRight', STORY, THIRD],
+      ['forward', 'ArrowLeft', THIRD, STORY],
+    ])('m steps %s over a story whose own un-read has not settled', async (_way, arrow, neighbour, left) => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      press('m')
+      press(arrow)
+      expect(await screen.findByRole('dialog', { name: neighbour })).toBeTruthy()
+      press('m')
+
+      expect(await screen.findByRole('dialog', { name: left })).toBeTruthy()
+      await waitFor(() => expect(listed()).toEqual([left]))
+    })
+
+    it('stays on the story, and keeps it listed, when m fails', async () => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      control.refuseMarks = true
+      press('m')
+      await act(() => new Promise<void>((done) => setTimeout(done, 600)))
+
+      const article = screen.getByRole('dialog', { name: SECOND })
+      expect(within(article).getAllByText('2 of 3').length).toBeGreaterThan(0)
+      expect(listed()).toEqual([THIRD, SECOND, STORY])
+    })
+
+    it('puts a story un-read with m back in the unread list', async () => {
+      await openRecentlyRead()
+      await openRow(SECOND)
+      press('m')
+      expect(await screen.findByRole('dialog', { name: STORY })).toBeTruthy()
+
+      await closeArticle()
+      fireEvent.click(screen.getByTestId('feed-row-all'))
+      expect(await screen.findByRole('heading', { name: SECOND })).toBeTruthy()
+      expect(screen.queryByRole('heading', { name: STORY })).toBeNull()
+    })
+
+    it('Mark unread on a row opens nothing', async () => {
+      await openRecentlyRead()
+      fireEvent.click(within(screen.getAllByTestId('history-item')[0]!).getByTestId('mark-unread'))
+      await waitFor(() => expect(listed()).toEqual([SECOND, STORY]))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+})
+
+describe('touch, with a note open', () => {
   it('does not turn the page when a finger drags across the note', async () => {
     const { why } = await openNote()
     drag(why, 300, 120)

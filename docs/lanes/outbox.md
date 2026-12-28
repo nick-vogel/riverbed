@@ -184,9 +184,7 @@ fails, restore.
 "died" because a *precondition* failed first and the assertion under test never ran. Diff the
 mutant's FAIL list against the baseline's and confirm the named assertion is the one that broke.
 
-`pnpm lint` no longer exists (the unrunnable scripts were removed in #18). **No `gate-*.mjs` runs in
-CI** — CI is typecheck, unit tests, build, a dev-server boot probe, `access-matrix.mjs` and
-`check-indexes.mjs`. Every gate here is a local pre-merge instrument only.
+`gate-outbox-view.mjs` needs a browser, so CI does not run it. Run it by hand before the merge.
 
 ## Next action
 

@@ -5,7 +5,6 @@ import {
   OctagonX,
   TriangleAlert,
 } from "lucide-react"
-import { useTheme } from "next-themes"
 import React from "react"
 import { Toaster as Sonner, toast, useSonner } from "sonner"
 
@@ -106,19 +105,12 @@ function TouchAutoDismiss() {
   // Each entry owns BOTH its timer and any visibilitychange listener it parked,
   // so cleanup can cancel both. Tracking only the timer leaked a listener that
   // outlived the component and could re-arm a toast that no longer exists.
-  // Lazily initialised: `useRef(new Map())` builds and discards a Map on every
-  // render, and this component re-renders on every toast change.
-  const timersRef = React.useRef<Map<number | string, { key: string; timer: ReturnType<typeof setTimeout>; onVisible?: () => void }> | null>(
-    null,
+  const [pending] = React.useState(
+    () => new Map<number | string, { key: string; timer: ReturnType<typeof setTimeout>; onVisible?: () => void }>(),
   )
-  timersRef.current ??= new Map()
-  const timers = timersRef as React.RefObject<
-    Map<number | string, { key: string; timer: ReturnType<typeof setTimeout>; onVisible?: () => void }>
-  >
 
   React.useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia?.(COARSE_POINTER).matches) return
-    const pending = timers.current
     const drop = (id: number | string) => {
       const existing = pending.get(id)
       if (!existing) return
@@ -170,10 +162,9 @@ function TouchAutoDismiss() {
     // replaced) so neither the map nor its listeners grow across a long session.
     const live = new Set(toasts.map((t) => t.id))
     for (const id of [...pending.keys()]) if (!live.has(id)) drop(id)
-  }, [toasts])
+  }, [toasts, pending])
 
   React.useEffect(() => {
-    const pending = timers.current
     return () => {
       for (const entry of pending.values()) {
         clearTimeout(entry.timer)
@@ -181,19 +172,16 @@ function TouchAutoDismiss() {
       }
       pending.clear()
     }
-  }, [])
+  }, [pending])
 
   return null
 }
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
-
   return (
     <>
       <TouchAutoDismiss />
       <Sonner
-        theme={theme as ToasterProps["theme"]}
         className="toaster group"
 
 

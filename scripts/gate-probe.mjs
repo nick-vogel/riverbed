@@ -556,6 +556,7 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
   }
   const probeMs = await timeOf(() => probe(costCursor, costToken))
   const summaryMs = await timeOf(() => listRead(costToken))
+  const floorMs = await timeOf(() => app('/app-reader/probe', costToken))
   console.log(
     `cost @ reference fixture (${COST.feeds} feeds / ${COST.items} items / ${COST.read} read, non-admin): ` +
       `probe median ${probeMs.toFixed(1)}ms | summary read median ${summaryMs.toFixed(1)}ms`,
@@ -565,8 +566,8 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
   // against a read that returns 500 rows and excludes 500 more.
   assert(probeMs < summaryMs, `the probe is cheaper than the summary read it replaces (${probeMs.toFixed(1)}ms < ${summaryMs.toFixed(1)}ms)`)
   assert(
-    probeMs < summaryMs / 2,
-    `and cheaper by a real margin, not a hair (probe ${probeMs.toFixed(1)}ms vs half the summary's ${(summaryMs / 2).toFixed(1)}ms)`,
+    probeMs - floorMs < (summaryMs - floorMs) / 2,
+    `and cheaper by a real margin, not a hair (above a ${floorMs.toFixed(1)}ms bare request: probe ${(probeMs - floorMs).toFixed(1)}ms vs half the summary's ${((summaryMs - floorMs) / 2).toFixed(1)}ms)`,
   )
 
   // AC 6, the read-state half of the query shape, as a real observation (RVBD

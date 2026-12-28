@@ -1,5 +1,5 @@
 import { cleanExcerpt, decodeEntities } from '../../../lib/textDecode'
-import { relativeTime } from './shared'
+import { relativeTime, type Density } from './shared'
 
 // The textual content of a list-view article row: the source and the time, the
 // headline, and (in the roomier densities) the summary. Shared by `/reader` and
@@ -34,7 +34,6 @@ import { relativeTime } from './shared'
 // It also covers `relativeTime`'s tail, which calls `toLocaleDateString` for
 // anything a week old. That is a second, quieter mismatch class (the server's
 // locale and time zone against the browser's) riding the same element.
-type Density = 'condensed' | 'comfortable' | 'full'
 
 interface ArticleCardBodyProps {
   title: string
