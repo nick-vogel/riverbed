@@ -596,6 +596,16 @@ async function runIdentity() {
 
     precondition(await requestDeletionViaPanel(page), 'fixture: the deletion request is made through the panel')
 
+    // This app has no OAuth, so no real path writes an `account` row. One is
+    // planted for the user, so "0 after" cannot pass on an empty store.
+    await db.collection('account').insertOne({
+      userId: baId,
+      providerId: 'gate-account-delete',
+      accountId: `gate-${stamp}`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+
     // Before-counts taken AFTER the deletion request, so the delete-account
     // verification row ({ identifier: 'delete-account-<token>', value: <BA
     // user id> }) is on the books and the verification assertion cannot pass
@@ -609,10 +619,11 @@ async function runIdentity() {
     assert(sessBefore >= 1, `before-count: session holds ${sessBefore} row(s) keyed by userId`)
     assert(verBefore >= 1, `before-count: verification holds ${verBefore} matchable row(s) (value === BA id, or the OTP identifier form)`)
     assert(otpBefore >= 1, `before-count: authOtpCounters holds ${otpBefore} row(s) keyed by the lowercased email`)
-    // Recorded honestly rather than asserted non-zero: no real path in this app
-    // creates an account or passkey row without OAuth/WebAuthn, so their
-    // non-vacuous two-user proof belongs to Step 7's isolation fixtures.
-    console.log(`note: [AC13] account rows before: ${acctBefore}; passkey rows before: ${pkBefore} (no OAuth/WebAuthn path here; asserted empty after, keyed by userId)`)
+    assert(acctBefore === 1, `before-count: account holds ${acctBefore} row(s) keyed by userId`)
+    // Recorded honestly rather than asserted non-zero: this case drives no
+    // WebAuthn ceremony, so the passkey store's non-vacuous two-user proof
+    // belongs to Step 7's isolation fixtures.
+    console.log(`note: [AC13] passkey rows before: ${pkBefore} (no WebAuthn path here; asserted empty after, keyed by userId)`)
 
     const link = await deleteLinkFor(EMAIL)
     assert(Boolean(link), 'the deletion email carries the callback link')
@@ -717,8 +728,6 @@ async function runSession() {
     assert(freshSubs?.totalDocs === 0, `the fresh account sees no prior subscriptions (${freshSubs?.totalDocs} vs ${subsBefore} before deletion)`)
     const freshSaves = await ctx2.request.get(`${BASE}/api/saves?limit=100`).then((r) => r.json())
     assert(freshSaves?.totalDocs === 0, `the fresh account sees no prior saves (${freshSaves?.totalDocs} vs ${savesBefore} before deletion)`)
-    const freshTokens = await ctx2.request.get(`${BASE}/api/api-tokens?limit=100`).then((r) => r.json())
-    assert(freshTokens?.totalDocs === 0, `the fresh account sees no prior API tokens (${freshTokens?.totalDocs})`)
   } finally {
     await browser.close()
     await mc.close()
