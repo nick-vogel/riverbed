@@ -1019,15 +1019,10 @@ if (idSub) {
     await cdp10.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   }
   const toastCount = () => p10.locator('[data-sonner-toast]').count()
-  const clearToasts = () =>
-    p10.evaluate(() => {
-      for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-    })
 
   // --- the FAILURE path: exactly one toast, and it is the error.
   await p10.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
   await p10.waitForSelector('[data-testid="unread-item"]', { timeout: 10000 })
-  await clearToasts()
   fail = true
   await swipeCommit(p10.locator('[data-testid="unread-item"]').first())
   await sleep(1200)
@@ -1042,11 +1037,9 @@ if (idSub) {
   )
 
   // --- the SUCCESS path: exactly one toast, with a working Undo.
-  await clearToasts()
   fail = false
   await p10.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
   await p10.waitForSelector('[data-testid="unread-item"]', { timeout: 10000 })
-  await clearToasts()
   const okRow = p10.locator('[data-testid="unread-item"]').first()
   const okId = await okRow.getAttribute('data-item-id')
   await swipeCommit(okRow)
@@ -1136,9 +1129,6 @@ if (idSub) {
   const freshList = async () => {
     await p5.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
     await p5.waitForSelector('[data-testid="unread-item"]', { timeout: 10000 })
-    await p5.evaluate(() => {
-      for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-    })
   }
   // touchStart + moves, NO touchEnd, so the caller can install the recorder and
   // then release. `dir` is -1 for a LEFTWARD swipe, which is the read/unread

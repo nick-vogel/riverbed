@@ -2401,8 +2401,10 @@ await preconditionOrExit(
   `#128: the held window fits inside the pause bound (${I_DOWN_MS + I_HELD_MS + I_PAUSED_SAMPLE_MS}ms held against a ${TOUCH_PAUSE_MAX_MS}ms bound)`,
 )
 // The tick the pause has to survive to prove anything: a held window longer than
-// it contains at least one pass that came due and was refused. PARSED by the same
-// rule as the dwell and the pause bound at the top of this file.
+// it contains at least one pass that came due and was refused. PARSED from
+// exactly one declaration, like the dwell and the pause bound at the top of this
+// file, but without their guards: an unreadable file throws here, and a number that
+// is not positive is not refused.
 const READER_PATH = 'src/app/_frontend/reader.tsx'
 const tickDecls = [...readFileSync(READER_PATH, 'utf8').matchAll(/^const RETIREMENT_TICK_MS\s*=\s*([0-9_]+)\s*$/gm)]
 await preconditionOrExit(tickDecls.length === 1, `#128: RETIREMENT_TICK_MS is declared exactly once in ${READER_PATH} (found ${tickDecls.length})`)

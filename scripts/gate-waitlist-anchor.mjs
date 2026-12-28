@@ -13,7 +13,8 @@
 //
 //   1. the PATH is `/`, so the click actually left `/demo`;
 //   2. the `#waitlist` element EXISTS on the page that was reached;
-//   3. that element is IN THE VIEWPORT once navigation settles.
+//   3. that element, form included, is WHOLLY IN THE VIEWPORT once the landing
+//      settles.
 //
 // Part 3 is the one that matches AC 19's own wording. It is also the part that
 // survives a correct href: if the anchors are right and the element still is not
@@ -31,7 +32,7 @@
 // like a defect in the anchors. The gate reports the two apart.
 //
 // Navigates to `/demo` and `/`, never to `/reader`, so it is NOT an AC 2 suite
-// member. Run it by hand with BASE_URL set.
+// member. `gate-demo-suite.mjs` runs it.
 //
 // MUTATION CONTROL, run at step 3 and recorded in the phase file: put either
 // href back to a bare `#waitlist` and require that CTA's own three assertions to
@@ -47,6 +48,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const DESKTOP = { width: 1280, height: 900 }
 const PHONE = { width: 375, height: 812 }
 
+// How long a landing may take. Room for a slow connection.
+const LANDING_MS = 15_000
+
 let failures = 0
 const assert = (cond, m, detail = '') => {
   if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
@@ -59,12 +63,33 @@ const assert = (cond, m, detail = '') => {
 /**
  * Where the visitor ended up, measured rather than inferred.
  *
- * `inViewport` is a real intersection against the window box, not "the element
- * exists" and not "the hash is set". An element scrolled past, or never scrolled
- * to, fails it.
+ * `inViewport` asks for the WHOLE `#waitlist` box inside the window, not "the
+ * element exists", not "the hash is set" and not any overlap: a landing scrolled
+ * past the heading still overlaps.
+ *
+ * It waits for the landing to settle first, because the box moves after the first
+ * paint. The browser scrolls to the fragment, hydration shortens the page above it,
+ * and the router scrolls again. So the wait asks for a hydrated element (React's own
+ * key on the node) that has been in view, unmoved, for half a second. A landing that
+ * never gets there runs out the bound, and the assertions report where it stopped.
  */
-const landing = (page) =>
-  page.evaluate(() => {
+const landing = async (page) => {
+  const settled = await page
+    .waitForFunction(
+      () => {
+        const el = document.querySelector('#waitlist')
+        if (window.location.pathname !== '/' || !el || !Object.keys(el).some((k) => k.startsWith('__reactProps'))) return false
+        const { top, bottom } = el.getBoundingClientRect()
+        const last = window.__landing
+        if (last?.top !== top || last.bottom !== bottom) window.__landing = { top, bottom, at: performance.now() }
+        return top >= 0 && bottom <= window.innerHeight && performance.now() - window.__landing.at >= 500
+      },
+      undefined,
+      { timeout: LANDING_MS },
+    )
+    .then(() => true)
+    .catch(() => false)
+  const measured = await page.evaluate(() => {
     const el = document.querySelector('#waitlist')
     const box = el ? el.getBoundingClientRect() : null
     return {
@@ -72,11 +97,13 @@ const landing = (page) =>
       hash: window.location.hash,
       exists: !!el,
       inViewport:
-        !!box && box.bottom > 0 && box.top < window.innerHeight && box.right > 0 && box.left < window.innerWidth,
+        !!box && box.top >= 0 && box.bottom <= window.innerHeight && box.left >= 0 && box.right <= window.innerWidth,
       top: box ? Math.round(box.top) : null,
       viewport: window.innerHeight,
     }
   })
+  return { ...measured, settled }
+}
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: DESKTOP })
@@ -98,11 +125,10 @@ try {
   await sleep(300)
 
   await page.click('[data-testid="marketing-waitlist-cta"]')
-  await sleep(1200)
-
   const desktop = await landing(page)
   assert(desktop.path === '/', 'desktop CTA leaves /demo for /', `path ${desktop.path}${desktop.hash}`)
   assert(desktop.exists, 'desktop CTA reaches a page that has a #waitlist element')
+  assert(desktop.settled, 'desktop CTA landing hydrates and stops moving in view')
   assert(desktop.inViewport, 'desktop CTA leaves #waitlist in the viewport', `top ${desktop.top}px, viewport ${desktop.viewport}px`)
 
   // --- the banner CTA, which AC 19 names alongside the nav link ------------
@@ -120,11 +146,10 @@ try {
   await sleep(300)
 
   await page.click('[data-testid="waitlist-cta"]')
-  await sleep(1200)
-
   const banner = await landing(page)
   assert(banner.path === '/', 'AC 19: the banner CTA leaves /demo for /', `path ${banner.path}${banner.hash}`)
   assert(banner.exists, 'AC 19: the banner CTA reaches a page that has a #waitlist element')
+  assert(banner.settled, 'AC 19: the banner CTA landing hydrates and stops moving in view')
   assert(banner.inViewport, 'AC 19: the banner CTA leaves #waitlist in the viewport', `top ${banner.top}px, viewport ${banner.viewport}px`)
 
   // --- the mobile drawer CTA -----------------------------------------------
@@ -139,11 +164,10 @@ try {
   await sleep(300)
 
   await page.click('[data-testid="marketing-waitlist-cta-mobile"]')
-  await sleep(1200)
-
   const mobile = await landing(page)
   assert(mobile.path === '/', 'mobile CTA leaves /demo for /', `path ${mobile.path}${mobile.hash}`)
   assert(mobile.exists, 'mobile CTA reaches a page that has a #waitlist element')
+  assert(mobile.settled, 'mobile CTA landing hydrates and stops moving in view')
   assert(mobile.inViewport, 'mobile CTA leaves #waitlist in the viewport', `top ${mobile.top}px, viewport ${mobile.viewport}px`)
 } catch (err) {
   // A throw is a FAILURE, not a crash. Without this the summary line and the

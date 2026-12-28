@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { jsonResponse } from '../test/jsonResponse'
 import { CREATE_TOKEN_ERROR, createApiToken } from './tokenCreate'
 
 // The regression these exist for (2026-08-04): the create handler was
@@ -11,9 +12,6 @@ import { CREATE_TOKEN_ERROR, createApiToken } from './tokenCreate'
 // A code review found the happy path covered by the browser gate and these
 // branches covered by nothing, and demonstrated the gap by reverting the fix
 // and watching the whole suite stay green.
-
-const jsonResponse = (status: number, body: unknown) =>
-  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response
 
 /**
  * A STAND-IN FOR THE REAL `/app-tokens` ENDPOINT, rather than a fetch that says
@@ -28,7 +26,7 @@ const jsonResponse = (status: number, body: unknown) =>
  *
  * WHAT THIS CANNOT OBSERVE. This is a MODEL of that endpoint, not the endpoint.
  * If the model and `app-tokens.ts` disagree, this file is green and production
- * is wrong. `pnpm gate:tokens` is the end-to-end proof: it creates a token
+ * is wrong. `pnpm gate gate-tokens` is the end-to-end proof: it creates a token
  * through the real server and then uses it against the real outbox.
  */
 const mkTokenEndpoint = () => {

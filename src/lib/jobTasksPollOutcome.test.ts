@@ -61,7 +61,8 @@ type JobRow = { id: string; processingToken?: string | null } | null
  * throws `payload.findByID is not a function` rather than passing quietly.
  *
  * WHAT THIS CANNOT OBSERVE. No test database, so the merge is a MODEL of Mongo's.
- * `scripts/gate-poll.mjs` is the end-to-end proof.
+ * No gate reads the row's status and counts. By hand: run a cycle through
+ * `GET /api/payload-jobs/run` and read the `poll-outcomes` row.
  */
 const mkPayload = (jobRow?: { row: JobRow }) => {
   const writes: Array<Record<string, unknown>> = []

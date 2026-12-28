@@ -8,7 +8,7 @@ describe('autoDismissDelay', () => {
   // The only way out of a loading toast is to replace its TYPE, and an update by
   // id merges rather than replaces. `toast.message` sets no type, so
   // `toast.message('done', { id: loadingId })` leaves the spinner up until a
-  // reload. That shipped once. Nothing here inspects the reader's toast calls.
+  // swipe or a reload. That shipped once. Nothing here inspects the reader's toast calls.
   it('never dismisses a loading toast, whatever duration it carries', () => {
     expect(autoDismissDelay({ id: 1, type: 'loading' }, DEFAULT)).toBeNull()
     expect(autoDismissDelay({ id: 1, type: 'loading', duration: 1000 }, DEFAULT)).toBeNull()

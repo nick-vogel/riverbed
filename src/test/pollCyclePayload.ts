@@ -20,16 +20,17 @@ type Doc = Record<string, unknown>
 /**
  * A payload whose `update` MERGES into the stored feed, so an omitted key and a
  * key written as null end differently. `docs` is what a later cycle would load
- * and `updates` is every write as it was made.
+ * and `updates` and `creates` are every write as it was made.
  */
 export const mkCyclePayload = (feeds: Doc[]) => {
   const docs = feeds.map((f) => ({ ...f }))
   const updates: Array<{ collection: string; id: unknown; data: Doc }> = []
+  const creates: Array<{ collection: string; data: Doc }> = []
   const payload = {
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     find: async ({ collection }: { collection: string }) => {
       if (collection === 'subscriptions') return { docs: docs.map((d) => ({ feed: d.id })) }
-      if (collection === 'feeds') return { docs }
+      if (collection === 'feeds') return { docs: docs.map((d) => ({ ...d })) }
       return { docs: [] }
     },
     update: async (args: { collection: string; id: unknown; data: Doc }) => {
@@ -38,12 +39,15 @@ export const mkCyclePayload = (feeds: Doc[]) => {
       if (doc) Object.assign(doc, args.data)
       return { id: args.id }
     },
-    create: async () => ({ id: 'x' }),
+    create: async (args: { collection: string; data: Doc }) => {
+      creates.push(args)
+      return { id: 'x' }
+    },
   } as unknown as Payload
-  return { payload, docs, updates }
+  return { payload, docs, updates, creates }
 }
 
-/** The same stand-in over the one stored feed `f1`, for a direct `fetchAndPersistFeed` call. */
+/** The same stand-in over one stored feed, `f1` unless `stored` names another, for a direct `fetchAndPersistFeed` call. */
 export const mkFeedPayload = (stored: Doc) => {
   const { payload, docs, updates } = mkCyclePayload([{ id: 'f1', ...stored }])
   return { payload, doc: docs[0], updates }

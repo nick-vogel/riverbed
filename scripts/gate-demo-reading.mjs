@@ -26,7 +26,7 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { requireLane } from './lib/lane.mjs'
 
@@ -109,7 +109,6 @@ const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g
   // `save_created` and zero `demo_save`. Those four assertions are these four,
   // measured off the wire, and they also cover a call that is present but never
   // reached, which no source search can.
-  //
 
   // The SAME instrument, applied to a parity claim a browser cannot see.
   //
@@ -751,6 +750,7 @@ try {
   const sheetSaveInFlight = await page
     .waitForFunction(
       () => Number(document.querySelector('[data-testid="optimistic-inflight"]')?.getAttribute('data-count')) >= 1,
+      undefined,
       { timeout: 3000 },
     )
     .then(() => true)

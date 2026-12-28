@@ -414,7 +414,7 @@ export function portListenerPid(port) {
 }
 
 /** The working directory of a pid, or null when it cannot be read. */
-export function processCwd(pid) {
+function processCwd(pid) {
   try {
     const out = execFileSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
       encoding: 'utf8',
@@ -556,7 +556,7 @@ export function containersPublishing(port) {
  * checkout is the only lane identity there is; no variable names one, and inventing
  * one would be the second source of truth this module exists to remove.
  */
-export function assertMailpitBelongsToLane({ env = process.env } = {}) {
+function assertMailpitBelongsToLane({ env = process.env } = {}) {
   const url = mailpitUrl({ env })
   const port = mailpitPort({ env })
   const lane = laneName()
@@ -611,7 +611,7 @@ const ADMIN = () => ({
  * there is nothing of the server's to clean up, and a delete against the wrong
  * database is the exact class of write this module exists to prevent.
  */
-export async function proveServerPairsWithDatabase({ base, mongo }) {
+async function proveServerPairsWithDatabase({ base, mongo }) {
   const health = await fetch(`${base}/api/health`)
     .then((r) => r.text())
     .catch(() => null)

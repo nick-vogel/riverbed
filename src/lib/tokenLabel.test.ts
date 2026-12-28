@@ -57,4 +57,8 @@ describe('defaultTokenLabel', () => {
     expect(defaultTokenLabel('Windows', new Date(2026, 0, 1))).toBe('Windows, 1 Jan 2026')
     expect(defaultTokenLabel('Windows', new Date(2026, 11, 31))).toBe('Windows, 31 Dec 2026')
   })
+
+  it('names the browser when there is no user agent', () => {
+    expect(defaultTokenLabel(undefined, new Date(2026, 7, 4))).toBe('Browser, 4 Aug 2026')
+  })
 })

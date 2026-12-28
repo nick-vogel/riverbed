@@ -94,6 +94,7 @@ const browser = await chromium.launch({ headless: true })
         const el = document.querySelector('[data-testid="hero-video"]')
         return el instanceof HTMLVideoElement && el.readyState >= 2
       },
+      undefined,
       { timeout: 8000 },
     )
     .then(() => true)
@@ -143,6 +144,7 @@ const browser = await chromium.launch({ headless: true })
   const srcAssigned = await page
     .waitForFunction(
       () => document.querySelector('[data-testid="hero-video"]')?.getAttribute('src'),
+      undefined,
       { timeout: 4000 },
     )
     .then(() => true)
@@ -171,6 +173,7 @@ for (const theme of THEMES) {
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
   await page.waitForFunction(
     () => Boolean(document.querySelector('[data-testid="hero-video"]')?.getAttribute('src')),
+    undefined,
     { timeout: 8000 },
   )
 
@@ -212,6 +215,7 @@ for (const theme of THEMES) {
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
   await page.waitForFunction(
     () => Boolean(document.querySelector('[data-testid="hero-video"]')?.getAttribute('src')),
+    undefined,
     { timeout: 8000 },
   )
 
@@ -228,6 +232,7 @@ for (const theme of THEMES) {
   await page
     .waitForFunction(
       () => document.querySelector('[data-testid="hero-video"]')?.getAttribute('src')?.includes('-dark.mp4'),
+      undefined,
       { timeout: 4000 },
     )
     .catch(() => {})

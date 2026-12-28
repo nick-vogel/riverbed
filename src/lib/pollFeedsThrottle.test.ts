@@ -25,8 +25,9 @@ import { fetchAndPersistFeed, runPollCycle } from './pollFeeds'
 // bookkeeping asserted here is what the double recorded, not what a poll cycle
 // would leave on disk. `node scripts/gate-kick-refresh.mjs` checks a denied claim on
 // a manual refresh. `node scripts/gate-poll.mjs` clears every claim before each cycle,
-// so no gate covers a denied claim inside one: by hand, refresh a due feed, run a
-// cycle within the minute, and see `nextDueAt` and `consecutiveFailures` stay put.
+// so no gate covers a denied claim inside one: by hand, refresh a due feed that is
+// not on Reddit (a refresh skips Reddit), run a cycle within the minute, and see
+// `nextDueAt` and `consecutiveFailures` stay put.
 
 const claimResults: boolean[] = []
 vi.mock('./feedClaim', () => ({

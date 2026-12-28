@@ -102,7 +102,8 @@ try {
         motif: 'ember',
         featured: true,
         body: bodyWithCode,
-        publishedDate: '2026-06-15T00:00:00.000Z',
+        // `/blog` leads with the newest featured post, so today keeps this one on page 1.
+        publishedDate: new Date().toISOString(),
         _status: 'published',
       },
     })

@@ -196,10 +196,7 @@ const editorialBlock = (homeDoc?.layout ?? []).find((b) => b.blockType === 'edit
 assert(Boolean(editorialBlock?.emphasis), 'the homepage editorialQuote block carries an emphasis phrase')
 // ⚠ THE STORED PHRASE IS COMPARED IN ITS ESCAPED FORM. React escapes `'`, `"`,
 // `&`, `<` and `>` on the way into the markup, so the seeded emphasis "it
-// isn't your fault" reaches the page as `it isn&#x27;t your fault`. The raw
-// comparison that stood here therefore reported a missing highlight against a
-// page that renders one correctly, and it would have passed only for a phrase
-// with no punctuation in it.
+// isn't your fault" reaches the page as `it isn&#x27;t your fault`.
 const escapedEmphasis = (editorialBlock?.emphasis ?? '')
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')

@@ -62,20 +62,12 @@ export const Route = createFileRoute('/app-favicons')({
           headers: {
             'Content-Type': faviconContentType(name),
             'Content-Length': String(bytes.length),
-            // Deliberately SHORT, and the REASON changed on 2026-09-13. It used
-            // to be a workaround for item 20 in `docs/payload-v4-feedback.md`: a
-            // replacement wrote a NEW filename (Payload appended `-1`) and
-            // removed the old file, so a cached entry pointed at a URL that no
-            // longer existed. `faviconResolver.revalidateDomain` now passes
-            // `overwriteExistingFiles: true`, so the filename and the URL are
-            // stable across a refetch and that failure is gone.
-            //
-            // The header stays, for the ordinary reason: the BYTES behind a
-            // stable URL still change when a site changes its icon. Five minutes
-            // keeps the sidebar cheap without leaving a replaced icon stale for
-            // a day. The upstream defect is unfixed on `4.0.0-canary.27`, so do
-            // not remove the `overwriteExistingFiles` flag on the assumption
-            // this header covers it; it no longer does.
+            // Deliberately SHORT, for two reasons. The BYTES change when a site
+            // changes its icon. On `payload@4.0.0-beta.15` with local storage the
+            // URL changes too: Payload ignores `overwriteExistingFiles`, writes a
+            // new filename and deletes the old file, so a cached entry can outlive
+            // its file. Item 20 in `docs/payload-v4-feedback.md`. Five minutes
+            // keeps the sidebar cheap without serving a replaced icon for a day.
             'Cache-Control': 'public, max-age=300',
             // The bytes are an image and nothing else; never let a sniffer
             // reinterpret a stored file as something executable.

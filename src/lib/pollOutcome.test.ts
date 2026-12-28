@@ -26,9 +26,8 @@ import { readPollOutcome, writePollOutcome } from './pollOutcome'
 // nothing here runs against Mongo. `mkPayload` below is a MODEL of Payload's
 // write semantics (merge on update, append on create), not Payload's own adapter:
 // if the model and Mongo disagree, this file is green and production is wrong.
-// The end-to-end proof that a real cycle leaves a real row an operator can read is `scripts/gate-poll.mjs`, which runs
-// the job against the lane's database. Run that for any change to the upsert,
-// not this file alone.
+// No gate reads the row's status and counts. By hand, for any change to the upsert:
+// run a cycle through `GET /api/payload-jobs/run` and read the `poll-outcomes` row.
 
 const CYCLE_1_COUNTS = { due: 5, fetched: 4, notModified: 3, failed: 2, throttled: 1, rateLimited: 6, newItems: 12 }
 const COUNT_KEYS = Object.keys(CYCLE_1_COUNTS)

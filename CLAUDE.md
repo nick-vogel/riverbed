@@ -185,7 +185,7 @@ That proof authenticates as the gates' admin (`matrix-admin@riverbed.test`, over
 `ADMIN_EMAIL` and `ADMIN_PASSWORD`), so a database that holds users but not that admin makes every
 guarded script refuse until the credentials are named.
 
-**5. Two suite members need analytics env that no worktree has, and one needs seeded content.**
+**5. Two suite members need analytics env that no worktree has, and two need seeded content.**
 `gate-analytics.mjs` asserts `VITE_OPENPANEL_API_URL` is configured, and `gate-optimistic-save.mjs`
 needs beacons to fire at all, which `disabled: !clientId` in `src/lib/op.ts` suppresses. A worktree
 with no `.env` fails both, so the suite can never go green there. **Point the API URL at a discard
@@ -195,6 +195,7 @@ for the length of the run. `http://127.0.0.1:9/api` keeps every assertion meanin
 origin check is self-consistent, and no gate asserts the literal host) and nothing leaves the machine.
 `gate-analytics.mjs` also DISCOVERS an existing published post rather than creating one, so a fresh
 lane needs `node scripts/seed-blog-posts.mjs` and `node scripts/seed-marketing-copy.mjs` first.
+`gate-a11y.mjs` needs `node scripts/seed-marketing-copy.mjs` too.
 
 **6. `/demo` carries its OWN copy of the reader's mutation machinery.** `demo.tsx` imports many
 modules from `_frontend/reader/`, so a change to one of THOSE propagates and the demo gates must run

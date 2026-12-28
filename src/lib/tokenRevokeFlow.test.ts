@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { jsonResponse } from '../test/jsonResponse'
 import { REVOKE_TOKEN_ERROR, revokeApiToken } from './tokenRevokeFlow'
 
 // The regression these exist for (RVBD-56): the revoke handler was a bare
@@ -8,9 +9,6 @@ import { REVOKE_TOKEN_ERROR, revokeApiToken } from './tokenRevokeFlow'
 // failure mode there is — the user walks away believing a token is dead while
 // it still authenticates. These pin the discriminated result and all three
 // failure shapes by name.
-
-const jsonResponse = (status: number, body: unknown) =>
-  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response
 
 /**
  * A STAND-IN FOR THE REAL `api-tokens` REST COLLECTION, holding two token
@@ -26,7 +24,7 @@ const jsonResponse = (status: number, body: unknown) =>
  * actually dead, and is it the right one.
  *
  * WHAT THIS CANNOT OBSERVE. This is a MODEL of that endpoint, not the endpoint,
- * and this repository has no test database. `pnpm gate:tokens` is the end-to-end
+ * and this repository has no test database. `pnpm gate gate-tokens` is the end-to-end
  * proof: it revokes a real token and asserts the next outbox request 401s.
  */
 const mkTokenCollection = () => {

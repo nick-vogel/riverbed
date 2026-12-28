@@ -245,19 +245,19 @@ describe('the favicon path reports its real scope', () => {
   })
 })
 
-// Item 20 of `docs/payload-v4-feedback.md`, guarded. `revalidateDomain` replaces
-// a favicon's bytes on the doc that already owns them, and Payload's default
-// (`overwriteExistingFiles: false`) writes the replacement to `<domain>-1.ico`
-// and repoints the doc. Every favicon URL already in a sidebar then 404s.
+// Item 20 of `docs/payload-v4-feedback.md`. `revalidateDomain` replaces a favicon's
+// bytes on the doc that already owns them, and asks Payload to reuse the filename.
+// This guards the request only: `payload@4.0.0-beta.15` ignores it while local
+// storage is on, so the URL still changes there.
 // Deleting the flag still passes `tsc`, and this is the only signal in CI.
 //
 // WHAT THIS CANNOT OBSERVE. The stand-in renames nothing, so the rule is read as
 // what the resolver ASKS FOR, never as the filename Payload would produce. Leg (e)
-// of `scripts/gate-favicons.mjs` is the covering step.
+// of `scripts/gate-favicons.mjs` is the covering step, and is red on beta.15.
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
-describe('a favicon keeps its URL when its bytes are replaced', () => {
-  it('overwrites the existing file in place when a revalidation returns new bytes', async () => {
+describe('a favicon refetch asks Payload to reuse the filename', () => {
+  it('requests an in-place overwrite when a revalidation returns new bytes', async () => {
     const { payload, updates } = mkPayload({})
     fetchBinary.mockResolvedValue({
       buffer: PNG,
