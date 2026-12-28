@@ -5,10 +5,9 @@
 // extraction. Every other Reddit schedule assertion is SELF-REFERENTIAL: it
 // compares a `nextSlotOccurrence` or `redditNextDueAt` result against a value
 // derived from the same `slotOf`, so a `slotOf` that returns the wrong bucket
-// moves both sides of the comparison and stays invisible. The one direct test,
-// `'is stable across runs'` in redditSchedule.test.ts, is a tautology
-// (`slotOf(x) === slotOf(x)`), and `'lands inside the grid'` and
-// `'distributes across the grid'` are satisfied by any well-spread wrong hash.
+// moves both sides of the comparison and stays invisible. `'lands inside the
+// grid'` and `'distributes across the grid'` in redditSchedule.test.ts are
+// satisfied by any well-spread wrong hash.
 // Mutating `slotOf` to `hashBucket(feedId + 'x', SLOT_COUNT)` left the whole
 // suite green.
 //

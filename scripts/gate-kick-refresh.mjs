@@ -38,7 +38,7 @@ await db.collection('feedFetchClaims').deleteMany({})
 // poll job makes the enqueue path count it and skip enqueuing. The sweep empties
 // every collection the taxonomy marks `crossRun`, that one included, so no
 // collection, field or allowance is written here to go stale. (riverbed#152.)
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
 const login = async (email) => {
   await fetch(`${BASE}/auth/email-otp/send-verification-otp`, {

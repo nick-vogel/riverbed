@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,10 +34,13 @@ describe('runChild', () => {
   // when it re-raised the signal on itself, so the re-raise was caught and the
   // process exited 0.
   it('dies of the same signal when the child is interrupted', async () => {
-    const child = spawn(process.execPath, [launcher('/bin/sleep', ['30'])], { stdio: 'ignore' })
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    const file = launcher('/bin/sh', ['-c', 'echo ready; exec sleep 30'])
+    const child = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'ignore'] })
+    // The child's own line means the launcher is forwarding by now. A signal sent
+    // any earlier kills the launcher by default, which looks like a pass.
+    await once(child.stdout, 'data')
     child.kill('SIGINT')
-    const [code, signal] = await new Promise((resolve) => child.on('exit', (...result) => resolve(result)))
+    const [code, signal] = await once(child, 'exit')
     expect({ code, signal }).toEqual({ code: null, signal: 'SIGINT' })
   })
 

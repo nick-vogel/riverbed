@@ -105,7 +105,7 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const page = await ctx.newPage()
 await otpLogin(page, email)
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })
 
 const orderedIds = (await ctx.request.get(`${BASE}/app-reader/unread`).then((r) => r.json())).items
   .filter((i) => i.feedId === String(feed))

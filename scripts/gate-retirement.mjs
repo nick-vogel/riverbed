@@ -197,7 +197,7 @@ const bounded = async (label, thenable, fallback = null, ms = BOUND_MS) => {
 // is read out of the same file by `gate-demo-reading.mjs`, so the shape has
 // precedent.
 //
-// ANTI-VACUITY IS THE PARSE'S OWN JOB, and it is the same rule AC 1(e)/1(f) use
+// ANTI-VACUITY IS THE PARSE'S OWN JOB, and it is the same rule AC 1(f) uses
 // in `gate-module-boundary.mjs`: no declaration, or more than one, FAILS the
 // gate. A parse that finds nothing and carries on would assert against
 // `undefined` and pass.
@@ -488,14 +488,14 @@ const endRun = async () => {
 }
 
 if (!(await otpLogin(page, `${PREFIX}@riverbed.test`))) await endRun()
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: mainFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: raceFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: negFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: manFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: gridFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: undoFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: settledFeed, mode: 'river' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: touchFeed, mode: 'river' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: mainFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: raceFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: negFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: manFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: gridFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: undoFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: settledFeed } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: touchFeed } })
 
 // The mark interception, per item. `gate-optimistic-mark.mjs` intercepts the same
 // route with one global policy; this gate needs FOUR outcomes on the same list at

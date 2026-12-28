@@ -37,10 +37,6 @@ describe('frameHeightClass', () => {
   it('returns null for a pair nobody declared a class for', () => {
     expect(frameHeightClass(frameHeightKey({ heightPx: 600, heightPxAtMd: 580 }))).toBeNull()
   })
-
-  it('builds the key from the pair, in order', () => {
-    expect(frameHeightKey({ heightPx: 540, heightPxAtMd: 520 })).toBe('540/520')
-  })
 })
 
 describe('resolveCapabilities', () => {

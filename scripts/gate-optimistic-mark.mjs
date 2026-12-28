@@ -331,11 +331,6 @@ const failCase = async (label, decision) => {
 
   const errorToast = page.locator('[data-sonner-toast][data-type="error"]')
   assert((await errorToast.count()) >= 1, `AC 3 (${label}): an error toast is showing — a MANUAL path never fails silently`)
-
-  // Clear the toast before the next case so a stale one cannot satisfy it.
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 }
 
 await failCase('500', '500')
@@ -355,9 +350,6 @@ await failCase('abort', 'abort')
   await sleep(400)
   await page.click(`[data-testid="feed-row"][data-feed-id="${riverFeedId}"]`, { position: { x: 8, y: 8 } })
   await sleep(500)
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   const rowsNow = await page.locator('[data-testid="unread-item"]').count()
   assert(rowsNow >= 8, `AC 3 (auto): River mode has enough rows to scroll past (${rowsNow})`)
@@ -391,8 +383,8 @@ await failCase('abort', 'abort')
     // NO toast at all, not merely no RED one. The amended AC 3 says the auto
     // path shows nothing; asserting only `[data-type="error"]` would pass an
     // implementation that suppressed the error and surfaced the failure as a
-    // message or a warning instead. All toasts were cleared just before the
-    // scroll, so the stronger assertion is free.
+    // message or a warning instead. This case started on a fresh page, so the
+    // stronger assertion is free.
     assert(
       (await page.locator('[data-sonner-toast]').count()) === 0,
       'AC 3 (auto): a failed River auto-mark shows NO toast of any kind (amended AC 3)',

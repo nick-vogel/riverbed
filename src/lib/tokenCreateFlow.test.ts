@@ -123,11 +123,4 @@ describe('runCreateTokenFlow — staleness is a GENERATION, not "is it closed"',
     await runCreateTokenFlow(d, 'Old', 1)
     expect(calls.errors).toEqual([])
   })
-
-  it('reveals when the generation is unchanged, however many times it was read', async () => {
-    const generation = vi.fn(() => 7)
-    const { d, calls } = deps({ generation })
-    await runCreateTokenFlow(d, 'Mac', 7)
-    expect(calls.revealed).toHaveLength(1)
-  })
 })

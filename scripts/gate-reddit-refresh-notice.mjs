@@ -162,7 +162,7 @@ await page.waitForURL(`${BASE}/reader`, { timeout: 15000 })
 // The non-Reddit feed is subscribed later, which is what turns the same ALL
 // scope into a mixed one without changing anything else.
 for (const id of [redditAId, redditBId]) {
-  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id, mode: 'triage' } })
+  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id } })
 }
 
 const openReader = async () => {
@@ -215,7 +215,7 @@ assert(
 //
 // The inverse, and the assertion that proves the check is `every` rather than
 // `some`. Subscribing one non-Reddit feed is the only thing that changes.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId } })
 await openReader()
 await page.locator('[data-testid="refresh-scope"]').click()
 await sleep(3500)
@@ -376,7 +376,7 @@ assert(
 
 // Put it back: Surface 2's inverse case below refreshes this very feed, and
 // leaving it unsubscribed would make that case fail for an unrelated reason.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: plainId } })
 
 // SURFACE 3 — THE SIDEBAR ROW MENU'S "Refresh now".
 //

@@ -1,3 +1,6 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
 // The one comment-stripping helper the convention scans share.
 //
 // Several test files sweep this repo's own sources for a hazard that has already
@@ -19,3 +22,15 @@ export const codeOf = (source) =>
     .split('\n')
     .filter((line) => !line.trim().startsWith('//'))
     .join('\n')
+
+/**
+ * Absolute paths of every `.ts` and `.tsx` file under `dir`, tests included. The
+ * scans exempt different tests, so each one filters for itself.
+ *
+ * @param {string} dir
+ * @returns {string[]}
+ */
+export const sourceFiles = (dir) =>
+  readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) => join(dir, name))

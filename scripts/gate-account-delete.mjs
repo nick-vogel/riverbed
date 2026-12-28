@@ -16,11 +16,6 @@
 // `gate-account-delete: 2 failure(s) [AC14 x2]`, so the failing criterion is
 // attributable without reading the log.
 //
-// Explicitly requesting a case that is not built yet FAILS with a clear
-// message rather than passing vacuously; the default all-cases run prints a
-// loud `skip:` line for those instead, so `--case=confirm` and the bare run
-// both work fully while Steps 6 and 7 land.
-//
 // Harness modeled on gate-token-ux.mjs: Playwright plus a direct Mongo client,
 // an otpLogin helper driving the real /login flow with the code read out of
 // the Mailpit API. (gate-token-ux's own otpLogin is file-local and that module
@@ -43,7 +38,6 @@ runFromRepoRoot()
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
 
-// A case not yet built has `run: null`. Steps 6 and 7 fill these in.
 const CASES = {
   confirm: { criterion: 'AC14', run: runConfirm },
   cascade: { criterion: 'AC12', run: runCascade },
@@ -66,8 +60,7 @@ for (const arg of process.argv.slice(2)) {
   }
   requested.push(m[1])
 }
-const explicit = requested.length > 0
-const toRun = explicit ? requested : Object.keys(CASES)
+const toRun = requested.length > 0 ? requested : Object.keys(CASES)
 
 const failures = [] // one criterion string per failed assertion
 const assertFor = (criterion) => (cond, m) => {
@@ -436,7 +429,7 @@ async function runConfirm() {
       return
     }
 
-    const armedText = armedVisible ? ((await page.textContent('[data-testid="delete-account"]')) ?? '') : ''
+    const armedText = (await page.textContent('[data-testid="delete-account"]')) ?? ''
     assert(/cannot be undone/i.test(armedText), 'arming reveals the irreversibility')
     assert(armedText.includes(note), 'the armed panel renders DELETE_RETRY_NOTE (matched against the source literal)')
     assert(!armedText.includes('—'), 'the armed panel text contains no em-dash')
@@ -1093,35 +1086,21 @@ async function runPrivilege() {
 // ONCE per run, before any case: the cross-run state belongs to no case, and
 // emptying it between cases would pull the favicon cache, the job queue and the
 // poll-outcome singleton out from under an assertion that is mid-flight.
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
-let notImplementedRequested = false
 for (const name of toRun) {
   const c = CASES[name]
-  if (!c.run) {
-    if (explicit) {
-      console.error(
-        `gate-account-delete: --case=${name} (${c.criterion}) is not yet implemented; it is built in a later phase-2 step. Refusing to pass vacuously.`,
-      )
-      notImplementedRequested = true
-    } else {
-      console.log(`skip: [${c.criterion}] case "${name}" not yet implemented (built in a later phase-2 step); not counted as a pass`)
-    }
-    continue
-  }
   console.log(`case: ${name} [${c.criterion}]`)
   await c.run()
 }
 
 await cleanupRun()
 
-if (failures.length > 0 || notImplementedRequested) {
-  if (failures.length > 0) {
-    const counts = new Map()
-    for (const criterion of failures) counts.set(criterion, (counts.get(criterion) ?? 0) + 1)
-    const grouped = [...counts.entries()].map(([criterion, n]) => `${criterion} x${n}`).join(', ')
-    console.error(`gate-account-delete: ${failures.length} failure(s) [${grouped}]`)
-  }
+if (failures.length > 0) {
+  const counts = new Map()
+  for (const criterion of failures) counts.set(criterion, (counts.get(criterion) ?? 0) + 1)
+  const grouped = [...counts.entries()].map(([criterion, n]) => `${criterion} x${n}`).join(', ')
+  console.error(`gate-account-delete: ${failures.length} failure(s) [${grouped}]`)
   process.exit(1)
 }
 console.log('gate-account-delete: all assertions passed')

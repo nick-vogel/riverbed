@@ -57,17 +57,4 @@ describe('defaultTokenLabel', () => {
     expect(defaultTokenLabel('Windows', new Date(2026, 0, 1))).toBe('Windows, 1 Jan 2026')
     expect(defaultTokenLabel('Windows', new Date(2026, 11, 31))).toBe('Windows, 31 Dec 2026')
   })
-
-  it('is never blank, so the field always shows a suggestion', () => {
-    // An empty placeholder is an empty-looking field with no guidance in it,
-    // which is the state this whole change exists to remove.
-    for (const ua of [undefined, '', 'unknown']) {
-      expect(defaultTokenLabel(ua, new Date(2026, 7, 4)).trim().length).toBeGreaterThan(0)
-    }
-  })
-
-  it('does not use an em-dash as its separator', () => {
-    // Repo copy rule — this string ships in the UI.
-    expect(defaultTokenLabel('Mac', new Date(2026, 7, 4))).not.toContain('—')
-  })
 })

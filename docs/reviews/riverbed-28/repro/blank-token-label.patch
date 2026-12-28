@@ -1,0 +1,10 @@
+diff --git a/src/lib/tokenLabel.ts b/src/lib/tokenLabel.ts
+index e0c18e7..1b3c4be 100644
+--- a/src/lib/tokenLabel.ts
++++ b/src/lib/tokenLabel.ts
+@@ -52,4 +52,4 @@ export const clientFromUserAgent = (userAgent: string | null | undefined): strin
+  * The separator is a comma, not an em-dash, per the repo's copy rule.
+  */
+ export const defaultTokenLabel = (userAgent: string | null | undefined, now: Date): string =>
+-  `${clientFromUserAgent(userAgent)}, ${now.getDate()} ${MONTHS[now.getMonth()]} ${now.getFullYear()}`
++  !userAgent ? "" : `${clientFromUserAgent(userAgent)}, ${now.getDate()} ${MONTHS[now.getMonth()]} ${now.getFullYear()}`

@@ -1,6 +1,15 @@
 import type { Payload } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { Domain, Feed } from '@/payload-types'
+
+import {
+  resolveFeedFavicon,
+  resolveMissingFavicons,
+  revalidateDomain,
+  revalidateDueDomains,
+} from './faviconResolver'
+
 // AC 10's favicon carve-out. Two separate properties, and the second is the one
 // that bites hardest:
 //
@@ -40,7 +49,7 @@ const mkPayload = (opts: {
   domains?: Doc[]
   counts?: Record<string, number>
 }) => {
-  const updates: Array<{ collection: string; id: unknown; data: Doc }> = []
+  const updates: Doc[] = []
   const payload = {
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     count: async ({ collection }: { collection: string }) => ({
@@ -53,7 +62,7 @@ const mkPayload = (opts: {
       if (collection === 'domains') return { docs: (opts.domains ?? []).slice(0, limit ?? 100) }
       return { docs: (opts.feeds ?? []).slice(0, limit ?? 100) }
     },
-    update: async (args: { collection: string; id: unknown; data: Doc }) => {
+    update: async (args: Doc) => {
       updates.push(args)
       return { id: args.id }
     },
@@ -62,15 +71,10 @@ const mkPayload = (opts: {
   return { payload, updates }
 }
 
-let faviconResolver: typeof import('./faviconResolver')
-
-beforeEach(async () => {
+beforeEach(() => {
   fetchBinary.mockReset().mockResolvedValue({ buffer: undefined, finalUrl: '', notModified: false })
   fetchPageHtml.mockReset().mockResolvedValue({ error: 'nope' })
-  faviconResolver = await import('./faviconResolver')
 })
-
-import type { Domain, Feed } from '@/payload-types'
 
 // `resolveFeedFavicon` and `revalidateDomain` take the GENERATED types since
 // main's favicon change, which deleted the hand-rolled structural parameters and
@@ -98,7 +102,7 @@ describe('no favicon request reaches a reddit.com host', () => {
   it('makes no request when resolving a subreddit with no domain doc', async () => {
     const { payload } = mkPayload({ domains: [] })
 
-    await faviconResolver.resolveFeedFavicon(
+    await resolveFeedFavicon(
       payload,
       aFeed({ id: 'f1', url: 'https://www.reddit.com/r/rust/top/.rss?t=day' }),
       'interactive',
@@ -111,7 +115,7 @@ describe('no favicon request reaches a reddit.com host', () => {
   it('makes no request when revalidating a stale reddit.com domain doc', async () => {
     const { payload } = mkPayload({})
 
-    await faviconResolver.revalidateDomain(
+    await revalidateDomain(
       payload,
       aDomain({
         id: 'd1',
@@ -140,7 +144,7 @@ describe('no favicon request reaches a reddit.com host', () => {
       ],
     })
 
-    await faviconResolver.resolveFeedFavicon(
+    await resolveFeedFavicon(
       payload,
       aFeed({ id: 'f1', url: 'https://www.reddit.com/r/rust/top/.rss?t=day' }),
       'interactive',
@@ -165,7 +169,7 @@ describe('a Reddit feed does not occupy a bounded selection slot', () => {
     const feeds = [...redditFeeds, { id: 'plain', url: 'https://example.com/rss' }]
     const { payload } = mkPayload({ feeds, counts: { feeds: 20 }, domains: [] })
 
-    const count = await faviconResolver.resolveMissingFavicons(payload)
+    const count = await resolveMissingFavicons(payload)
 
     // Exactly one feed was eligible, and the network was reached for it.
     expect(count).toBe(1)
@@ -188,7 +192,7 @@ describe('a Reddit feed does not occupy a bounded selection slot', () => {
     ]
     const { payload } = mkPayload({ domains, counts: { domains: 5 } })
 
-    await faviconResolver.revalidateDueDomains(payload)
+    await revalidateDueDomains(payload)
 
     expect(fetchBinary).toHaveBeenCalledTimes(1)
     expect(String(fetchBinary.mock.calls[0][0])).toContain('example.com')
@@ -219,7 +223,7 @@ describe('the favicon path reports its real scope', () => {
       domains: [],
     })
 
-    await faviconResolver.resolveMissingFavicons(payload)
+    await resolveMissingFavicons(payload)
 
     expect(fetchBinary).toHaveBeenCalled()
     const scopes = fetchBinary.mock.calls.map((c) => (c[1] as { scope?: string })?.scope)
@@ -229,7 +233,7 @@ describe('the favicon path reports its real scope', () => {
   it('resolves add-path favicons as interactive', async () => {
     const { payload } = mkPayload({ domains: [] })
 
-    await faviconResolver.resolveFeedFavicon(
+    await resolveFeedFavicon(
       payload,
       aFeed({ id: 'f1', url: 'https://example.com/rss' }),
       'interactive',
@@ -238,5 +242,49 @@ describe('the favicon path reports its real scope', () => {
     expect(fetchBinary).toHaveBeenCalled()
     const scopes = fetchBinary.mock.calls.map((c) => (c[1] as { scope?: string })?.scope)
     expect(scopes.every((s) => s === 'interactive')).toBe(true)
+  })
+})
+
+// Item 20 of `docs/payload-v4-feedback.md`, guarded. `revalidateDomain` replaces
+// a favicon's bytes on the doc that already owns them, and Payload's default
+// (`overwriteExistingFiles: false`) writes the replacement to `<domain>-1.ico`
+// and repoints the doc. Every favicon URL already in a sidebar then 404s.
+// Deleting the flag still passes `tsc`, and this is the only signal in CI.
+//
+// WHAT THIS CANNOT OBSERVE. The stand-in renames nothing, so the rule is read as
+// what the resolver ASKS FOR, never as the filename Payload would produce. Leg (e)
+// of `scripts/gate-favicons.mjs` is the covering step.
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+describe('a favicon keeps its URL when its bytes are replaced', () => {
+  it('overwrites the existing file in place when a revalidation returns new bytes', async () => {
+    const { payload, updates } = mkPayload({})
+    fetchBinary.mockResolvedValue({
+      buffer: PNG,
+      finalUrl: 'https://example.com/favicon.png',
+      etag: 'W/"new"',
+      lastModified: 'Wed, 10 Sep 2026 00:00:00 GMT',
+    })
+
+    await revalidateDomain(
+      payload,
+      aDomain({
+        id: 'd1',
+        domain: 'example.com',
+        sourceUrl: 'https://example.com/favicon.ico',
+        // Comfortably past the 30-day TTL, so the revalidation is due.
+        fetchedAt: '2020-01-01T00:00:00.000Z',
+      }),
+      'background',
+    )
+
+    const withFile = updates.filter((u) => u.file)
+    expect(withFile).toHaveLength(1)
+    expect(withFile[0]).toMatchObject({
+      collection: 'domains',
+      id: 'd1',
+      file: { name: 'example.com.png' },
+      overwriteExistingFiles: true,
+    })
   })
 })

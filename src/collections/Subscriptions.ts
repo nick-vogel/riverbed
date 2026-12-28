@@ -21,8 +21,7 @@ export const Subscriptions: CollectionConfig = {
       required: true,
       index: true,
     },
-    // Nullable = ungrouped. Reader v2 Phase 2, Step 1: migrated from free text
-    // (scripts/migrate-folders.mjs) to a real Folders relationship.
+    // Nullable = ungrouped.
     { name: 'folder', type: 'relationship', relationTo: 'folders' },
     // Per-subscriber display name override (AC 16 "rename"). Feed docs are
     // deduped/shared across subscribers, so a rename can't touch Feed.title

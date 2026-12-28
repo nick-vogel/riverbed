@@ -1,7 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { sourceFiles } from '../../scripts/lib/source-scan.mjs'
 import { UNGROUPED_FOLDER } from './ungroupedFolder'
 import {
   computeUnreadSummary,
@@ -232,17 +234,7 @@ describe('the ungrouped-folder sentinel has exactly one definition', () => {
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/(^|[^:])\/\/.*$/gm, '$1')
 
-  const sourceFiles = (dir: URL, acc: string[] = []): string[] => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
-      const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir)
-      if (entry.isDirectory()) sourceFiles(child, acc)
-      else if (/\.tsx?$/.test(entry.name)) acc.push(child.pathname)
-    }
-    return acc
-  }
-
-  const files = sourceFiles(ROOT)
+  const files = sourceFiles(fileURLToPath(ROOT))
   // EXACT paths, not suffixes. `endsWith('/lib/ungroupedFolder.ts')` exempted any
   // future `src/**/lib/ungroupedFolder.ts`, which is a hole in the one check that
   // is supposed to have none; and exempting `.test.ts` while not `.test.tsx` was

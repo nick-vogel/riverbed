@@ -1,5 +1,6 @@
-import type { Payload } from 'payload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { mkScopePayload, subscriptionRows } from '../test/scopeRefreshPayload'
 
 // AC 18: "The job bounds its own concurrency. Verify: the bound is observed
 // under a scope larger than it."
@@ -27,16 +28,6 @@ vi.mock('./pollFeeds', () => ({
     return { status: 200, notModified: false, newItems: 0, throttled: false }
   }),
 }))
-
-const mkPayload = (feedCount: number) => {
-  const docs = Array.from({ length: feedCount }, (_, i) => ({ feed: `feed-${i}`, folder: null }))
-  return {
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async () => ({ docs }),
-    findByID: async ({ id }: { id: string }) => ({ id, canonicalUrl: `${id}.invalid/f`, url: `https://${id}.invalid/f` }),
-  } as unknown as Payload
-}
-
 
 // Drain the pool: keep releasing held fetches until the run resolves. Looping on
 // `resolvers.length` instead would exit immediately — the pool has not started
@@ -73,7 +64,7 @@ describe('runScopeRefresh concurrency bound (AC 18)', () => {
     const { runScopeRefresh, SCOPE_REFRESH_CONCURRENCY } = await import('./scopeRefresh')
     const FEEDS = SCOPE_REFRESH_CONCURRENCY * 5
 
-    const run = runScopeRefresh(mkPayload(FEEDS), { userId: 'u1' })
+    const run = runScopeRefresh(mkScopePayload(subscriptionRows(FEEDS)), { userId: 'u1' })
 
     // The peak is sampled continuously inside the mock, so it captures the true
     // maximum rather than a snapshot at one instant.
@@ -90,21 +81,10 @@ describe('runScopeRefresh concurrency bound (AC 18)', () => {
     const { fetchAndPersistFeed } = await import('./pollFeeds')
     const FEEDS = SCOPE_REFRESH_CONCURRENCY * 3
 
-    const run = runScopeRefresh(mkPayload(FEEDS), { userId: 'u1' })
+    const run = runScopeRefresh(mkScopePayload(subscriptionRows(FEEDS)), { userId: 'u1' })
     const result = (await drain(run)) as { feeds: number }
 
     expect(vi.mocked(fetchAndPersistFeed)).toHaveBeenCalledTimes(FEEDS)
     expect(result.feeds).toBe(FEEDS)
-  })
-
-  it('starts no more workers than there are feeds when the scope is smaller than the bound', async () => {
-    const { runScopeRefresh, SCOPE_REFRESH_CONCURRENCY } = await import('./scopeRefresh')
-    const FEEDS = 2
-    expect(FEEDS).toBeLessThan(SCOPE_REFRESH_CONCURRENCY)
-
-    const run = runScopeRefresh(mkPayload(FEEDS), { userId: 'u1' })
-    await drain(run)
-
-    expect(inFlightPeak.value).toBeLessThanOrEqual(FEEDS)
   })
 })

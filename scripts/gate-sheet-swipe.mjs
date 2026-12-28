@@ -174,7 +174,7 @@ const VIEWPORT_WIDTH = 375
 const ctx = await browser.newContext({ viewport: { width: VIEWPORT_WIDTH, height: 700 }, hasTouch: true, isMobile: true })
 const page = await ctx.newPage()
 await otpLogin(page, email)
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })
 // Triage so opening/paging never auto-marks read (keeps the list length stable).
 const userId = (await ctx.request.get(`${BASE}/api/users/me`).then((r) => r.json()))?.user?.id
 await api('PATCH', `/users/${userId}`, { token: adminToken, body: { defaultMode: 'triage' } })

@@ -137,9 +137,7 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' })
 const page = await ctx.newPage()
 await otpLogin(page, `gate-readanswers-${stamp}@riverbed.test`)
-// Triage so nothing auto-marks while the list sits on screen — an auto-mark
-// would change the unread set under the assertions.
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feedId } })
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(900)
 

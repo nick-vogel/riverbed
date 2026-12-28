@@ -1,6 +1,6 @@
-import type { Payload } from 'payload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { mkCyclePayload, plainFeed, redditFeed } from '../test/pollCyclePayload'
 import type { FetchResult } from './feedFetcher'
 import { pollJitterMinutes } from './pollJitter'
 import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
@@ -15,10 +15,6 @@ import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
 // stamp computed from the cycle's once-captured `now` (so every feed in one
 // cycle lands in the same cron bucket forever), and a jitter added on top of an
 // interval already at the 24-hour cap (so the cap stops being a hard ceiling).
-//
-// The harness is copied from pollFeedsRedditSchedule.test.ts rather than
-// imported, matching the file-per-concern convention already used in this
-// directory.
 
 // Per-feed fetch results, keyed by feed url, so one cycle can mix outcomes.
 let fetchByUrl: Record<string, FetchResult> = {}
@@ -47,48 +43,6 @@ vi.mock('./faviconResolver', () => ({
   revalidateDueDomains: vi.fn(async () => 0),
   resolveMissingFavicons: vi.fn(async () => 0),
 }))
-
-type Doc = Record<string, unknown>
-
-// A payload double that merges updates into the stored docs, the way Mongo
-// does, and serves the subscription + due-feed queries `runPollCycle` makes.
-const mkPayload = (feeds: Doc[]) => {
-  const docs = feeds.map((f) => ({ ...f }))
-  const payload = {
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async ({ collection }: { collection: string }) => {
-      if (collection === 'subscriptions') {
-        return { docs: docs.map((d) => ({ feed: d.id })) }
-      }
-      // Every seeded feed is treated as due; the scheduling assertions are
-      // about what gets WRITTEN, not about the due query.
-      return { docs }
-    },
-    update: async (args: { collection: string; id: unknown; data: Doc }) => {
-      const doc = docs.find((d) => d.id === args.id)
-      if (doc) Object.assign(doc, args.data)
-      return { id: args.id }
-    },
-    create: async () => ({ id: 'x' }),
-  } as unknown as Payload
-  return { payload, docs }
-}
-
-const plainFeed = (id: string, extra: Doc = {}): Doc => ({
-  id,
-  url: `https://example.com/${id}/rss`,
-  canonicalUrl: `https://example.com/${id}/rss`,
-  consecutiveFailures: 0,
-  ...extra,
-})
-
-const redditFeed = (id: string, extra: Doc = {}): Doc => ({
-  id,
-  url: `https://www.reddit.com/r/${id}/top/.rss?t=day`,
-  canonicalUrl: `https://www.reddit.com/r/${id}/top/.rss?t=day`,
-  consecutiveFailures: 0,
-  ...extra,
-})
 
 const MINUTE = 60 * 1000
 
@@ -141,7 +95,7 @@ describe('the non-Reddit stamp is computed at the write instant (AC 6)', () => {
     const cycleStart = new Date('2026-08-06T00:00:00.000Z')
     vi.setSystemTime(cycleStart)
 
-    const { payload, docs } = mkPayload(bucketZeroIds.map((id) => plainFeed(id)))
+    const { payload, docs } = mkCyclePayload(bucketZeroIds.map((id) => plainFeed(id)))
 
     // Each fetch burns a fixed amount of wall clock, the way a real cycle paced
     // by the outbound budget does. Feed j therefore completes at
@@ -240,7 +194,7 @@ describe('the rate-limited non-Reddit stamp is computed at the write instant (AC
     // therefore fails for the base and only for the base.
     const { cycleStart, writeInstant } = await mockRateLimitedFetch(null)
 
-    const { payload, docs } = mkPayload([plainFeed(RATE_LIMITED_ID)])
+    const { payload, docs } = mkCyclePayload([plainFeed(RATE_LIMITED_ID)])
     const summary = await runPollCycle(payload)
 
     // The fixture really took the rate-limited branch, rather than passing for
@@ -270,7 +224,7 @@ describe('the rate-limited non-Reddit stamp is computed at the write instant (AC
 
     await mockRateLimitedFetch(retryAfter)
 
-    const { payload, docs } = mkPayload([plainFeed(RATE_LIMITED_ID)])
+    const { payload, docs } = mkCyclePayload([plainFeed(RATE_LIMITED_ID)])
     const summary = await runPollCycle(payload)
 
     expect(summary.rateLimited).toBe(1)
@@ -303,7 +257,7 @@ describe('the normal-outcome non-Reddit stamp is jittered and clamped (AC 8)', (
     const cycleStart = new Date('2026-08-06T00:00:00.000Z')
     vi.setSystemTime(cycleStart)
 
-    const { payload, docs } = mkPayload([plainFeed('feed-1'), plainFeed('feed-2')])
+    const { payload, docs } = mkCyclePayload([plainFeed('feed-1'), plainFeed('feed-2')])
 
     // ⚠ The clock is held still across this cycle, with NO advancing fetch mock.
     // The write-instant difference proven in AC 6 above would otherwise be
@@ -332,7 +286,7 @@ describe('the normal-outcome non-Reddit stamp is jittered and clamped (AC 8)', (
     // `failures = 21`; `effectiveIntervalMinutes(null, 21)` is
     // `min(60 * 2^21, 1440)` = 1440; the jitter is 45; and the clamp makes the
     // deferral `min(1440 + 45, 1440)` = 1440.
-    const { payload, docs } = mkPayload([plainFeed('feed-2', { consecutiveFailures: 20 })])
+    const { payload, docs } = mkCyclePayload([plainFeed('feed-2', { consecutiveFailures: 20 })])
     fetchByUrl[docs[0].url as string] = {
       status: 500,
       notModified: false,
@@ -366,7 +320,7 @@ describe('Reddit feeds take no jitter term (AC 10)', () => {
     const cycleStart = new Date('2026-08-06T00:00:00.000Z')
     vi.setSystemTime(cycleStart)
 
-    const { payload, docs } = mkPayload([redditFeed(id)])
+    const { payload, docs } = mkCyclePayload([redditFeed(id)])
 
     // The fetch burns wall clock, so the write instant is distinguishable from
     // the cycle start and the expectation below is computed at the instant the

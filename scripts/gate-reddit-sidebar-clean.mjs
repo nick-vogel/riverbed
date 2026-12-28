@@ -148,7 +148,7 @@ await page.click('button:text-is("Sign in")')
 await page.waitForURL(`${BASE}/reader`, { timeout: 15000 })
 
 for (const id of [throttledId, controlId]) {
-  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id, mode: 'triage' } })
+  await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: id } })
 }
 
 // CASE 1 — THE SERVER'S VERDICT, where Phase 1's fix actually lives.

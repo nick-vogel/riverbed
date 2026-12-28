@@ -1,5 +1,6 @@
-import type { Payload } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { mkScopePayload } from '../test/scopeRefreshPayload'
 
 // AC 11. A Reddit feed is never fetched on this path, and the scope still
 // reports `ok`. The status alone would not prove it: an implementation that
@@ -24,15 +25,10 @@ const FEEDS: Record<string, string> = {
 }
 
 const mkPayload = (ids: string[]) =>
-  ({
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-    find: async () => ({ docs: ids.map((id) => ({ feed: id, folder: null })) }),
-    findByID: async ({ id }: { id: string }) => ({
-      id,
-      url: FEEDS[id],
-      canonicalUrl: FEEDS[id],
-    }),
-  }) as unknown as Payload
+  mkScopePayload(
+    ids.map((id) => ({ feed: id, folder: null })),
+    (id) => ({ id, url: FEEDS[id], canonicalUrl: FEEDS[id] }),
+  )
 
 let runScopeRefresh: typeof import('./scopeRefresh').runScopeRefresh
 let fetchAndPersistFeed: typeof import('./pollFeeds').fetchAndPersistFeed

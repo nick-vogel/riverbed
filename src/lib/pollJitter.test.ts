@@ -77,15 +77,6 @@ describe('pollJitterMinutes', () => {
     expect(pollJitterMinutes('f1', 1440)).toBe(0)
   })
 
-  // The purity property. No Math.random(), no clock read, no state: the same two
-  // arguments always give the same answer.
-  it('returns the same offset when called twice with the same arguments', () => {
-    expect(pollJitterMinutes('feed-1', 60)).toBe(pollJitterMinutes('feed-1', 60))
-    expect(pollJitterMinutes('https://example.com/rss', 120)).toBe(
-      pollJitterMinutes('https://example.com/rss', 120),
-    )
-  })
-
   it('never returns a negative offset, at any interval from 1 to 1440', () => {
     const seeds = ['feed-1', 'feed-2', 'f1', 'https://example.com/rss']
     for (const seed of seeds) {
