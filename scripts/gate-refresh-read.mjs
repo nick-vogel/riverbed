@@ -223,7 +223,7 @@ if (!present) {
 }
 
 const listed = await page.locator('[data-testid="unread-item"]').count()
-console.log(`reference fixture on screen: ${listed} rows (of ${ITEMS - READ} unread)`)
+assert(listed > 0, `the reference fixture is on screen (${listed} rows of ${ITEMS - READ} unread)`)
 
 const feedFieldsBefore = await db
   .collection('feeds')
@@ -353,6 +353,18 @@ assert(
   kickRequests.length === EXPECTED_TAPS,
   `AC 11/20: each tap issued exactly ONE kick and no fan-out (${kickRequests.length} kicks across ${EXPECTED_TAPS} taps)`,
 )
+
+// The kick has to have RUN before "it never wrote lastPolledAt" says anything.
+// `lastManualRefreshAt` is what the manual path writes, and the job runs in the
+// background, so wait for it.
+const manuallyRefreshed = () =>
+  db.collection('feeds').countDocuments({ _id: { $in: feedIds.map((f) => new ObjectId(f)) }, lastManualRefreshAt: { $ne: null } })
+let refreshed = await manuallyRefreshed()
+for (let i = 0; i < 60 && refreshed < FEEDS; i += 1) {
+  await sleep(500)
+  refreshed = await manuallyRefreshed()
+}
+assert(refreshed === FEEDS, `the kick ran: it stamped lastManualRefreshAt on every fixture feed (${refreshed} of ${FEEDS})`)
 
 const feedFieldsAfter = await db
   .collection('feeds')
