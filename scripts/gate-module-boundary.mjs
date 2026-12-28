@@ -27,14 +27,6 @@
 //           environment read
 //   AC 26(a) every manifest module is reachable from demo.tsx
 //   AC 27   every manifest module is reachable from reader.tsx
-//
-// ⚠ AC 26 IS EXPECTED RED UNTIL PHASE 3, and that is the whole reason this gate
-// is on the reader suite's exclusion list rather than inside it. Measured at
-// 7899ff9: `demo.tsx` reached 4 of the 9 modules then under `reader/`, and
-// `reader.tsx` reached 8 of 9. Both halves failed against `main`, which is what
-// makes them real negative controls rather than assertions written to pass.
-// `--ac27-only` runs everything except the AC 26 half, which is what phase 1
-// step 5 gates on.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -47,7 +39,6 @@ runFromRepoRoot()
 const ROOT = process.cwd()
 const MANIFEST = process.env.READER_MANIFEST || 'src/app/_frontend/reader-modules.json'
 const READER_DIR = 'src/app/_frontend/reader/'
-const AC27_ONLY = process.argv.includes('--ac27-only')
 
 let failures = 0
 const fail = (msg) => {
@@ -272,9 +263,9 @@ const routeIdentityEnv = (file) => {
     // `useQuery(` call reached by three manifest modules pass green — the same
     // class of unstated narrowing the environment half was blocking for.
     for (const r of meas.reachesFetch) offenders.push(`${m.path} reaches fetch in ${r.file} (via ${r.via.join(' → ')})`)
-    for (const r of meas.reachesUseQuery ?? [])
+    for (const r of meas.reachesUseQuery)
       offenders.push(`${m.path} reaches useQuery in ${r.file} (via ${r.via.join(' → ')})`)
-    for (const r of meas.reachesAxios ?? [])
+    for (const r of meas.reachesAxios)
       offenders.push(`${m.path} reaches axios in ${r.file} (via ${r.via.join(' → ')})`)
     for (const r of meas.reachesEnvRead) {
       const env = routeIdentityEnv(r.file)
@@ -324,10 +315,6 @@ for (const [label, key, ac, entryPath] of [
   ['reader.tsx', 'readerReach', 'AC 27', 'src/app/_frontend/reader.tsx'],
   ['demo.tsx', 'demoReach', 'AC 26(a)', 'src/app/_frontend/demo.tsx'],
 ]) {
-  if (AC27_ONLY && key === 'demoReach') {
-    console.log(`  (--ac27-only: ${ac} not run. It cannot pass before phase 3, and this flag exists so phase 1 can gate on the half that can.)`)
-    continue
-  }
   const reach = report[key]
   if (!reach || reach.missing) {
     fail(`${ac}: ${label} was not measured`)
