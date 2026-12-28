@@ -189,6 +189,9 @@ for (const theme of THEMES) {
     `${theme}: poster background-image is the ${theme} variant (got ${bg})`,
   )
 
+  const active = `riverbed-walkthrough-${theme}.mp4`
+  for (let i = 0; i < 40 && !requested.has(active); i++) await page.waitForTimeout(200)
+  assert(requested.has(active), `${theme}: the ${theme} variant was fetched (fetched: ${[...requested].join(', ') || 'none'})`)
   const other = theme === 'light' ? 'dark' : 'light'
   assert(
     !requested.has(`riverbed-walkthrough-${other}.mp4`),

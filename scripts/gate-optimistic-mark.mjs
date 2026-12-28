@@ -237,7 +237,6 @@ assert(markRequests === 1, `the mark request was issued and is still open (${mar
 assert((await rowFor(targetFromFocus).count()) === 0, 'AC 2: the row left the unread list BEFORE the response')
 const countDuring = await feedCount()
 assert(countDuring === countBefore - 1, `AC 2: the sidebar count decremented BEFORE the response (${countBefore} -> ${countDuring})`)
-assert((await feedCount()) === countBefore - 1, 'AC 2: exactly one row left the scope')
 
 release('continue')
 await sleep(600)

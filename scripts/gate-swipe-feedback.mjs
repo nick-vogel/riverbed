@@ -809,13 +809,16 @@ await page.evaluate(() => {
   if (l) l.scrollTop = l.scrollHeight
 })
 await sleep(900)
+const nextIsDisabled = () =>
+  page.locator('[data-testid="article-sheet"] [data-testid="next-article"]').first().isDisabled({ timeout: 2000 }).catch(() => false)
 const lastRow = page.locator('[data-testid="unread-item"]').last()
 const lastRowId = await lastRow.getAttribute('data-item-id')
 await lastRow.click()
 await page.waitForSelector('[data-testid="article-sheet"]', { timeout: 10000 })
+const swipeAtEnd = await nextIsDisabled()
 assert(
-  (await page.locator('[data-testid="article-sheet"]').getAttribute('data-item-id')) === lastRowId,
-  'precondition: the sheet really opened on the LAST row (else the at-end swipe is untested)',
+  (await page.locator('[data-testid="article-sheet"]').getAttribute('data-item-id')) === lastRowId && swipeAtEnd,
+  `precondition: the sheet really opened on the LAST row, with Next disabled (disabled ${swipeAtEnd}), else the at-end swipe is untested`,
 )
 const sheetBox = await page.locator('[data-testid="article-sheet"]').boundingBox()
 const sheetMidY = Math.round(sheetBox.y + sheetBox.height / 2)
@@ -863,7 +866,7 @@ await page.waitForSelector('[data-testid="article-sheet"]', { timeout: 10000 })
 await sleep(400)
 const openSheetId = () =>
   page.locator('[data-testid="article-sheet"]').getAttribute('data-item-id', { timeout: 2000 }).catch(() => null)
-const atEnd = await page.locator('[data-testid="article-sheet"] [data-testid="next-article"]').first().isDisabled({ timeout: 2000 }).catch(() => false)
+const atEnd = await nextIsDisabled()
 assert(
   (await openSheetId()) === lastRow2Id && atEnd,
   `precondition: the sheet opened on the LAST row, with Next disabled (disabled ${atEnd}), else ArrowRight only pages`,

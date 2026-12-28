@@ -78,6 +78,7 @@ const fullLayout = [
 let homeRes = await api('GET', `/marketing-pages?where[slug][equals]=home&limit=1&depth=0`, { token: adminToken })
 const originalHome = homeRes.json?.docs?.[0] ?? null
 let homeId = originalHome?.id
+const homeStatusBefore = (await fetch(`${BASE}/`)).status
 
 const restoreHome = async () => {
   if (originalHome) {
@@ -191,8 +192,12 @@ assert(afterDraftEdit.includes(`REPUBLISHED ${stamp}`), 'public route still serv
 
 // Verify the restore actually took: `/` no longer serves the gate fixture, so
 // the live homepage is back to its real (seeded) content.
-const restoredHtml = await fetch(`${BASE}/`).then((r) => r.text())
-assert(!restoredHtml.includes(`homepage fixture body ${stamp}`), 'home restored: `/` no longer serves the gate fixture body after the run')
+const restored = await fetch(`${BASE}/`)
+const restoredHtml = await restored.text()
+assert(
+  restored.status === homeStatusBefore && !restoredHtml.includes(`homepage fixture body ${stamp}`),
+  `home restored: \`/\` answers as it did before the run and no longer serves the gate fixture body (${homeStatusBefore} -> ${restored.status})`,
+)
 
 if (failures > 0) {
   console.error(`gate-pages-render: ${failures} failure(s)`)
