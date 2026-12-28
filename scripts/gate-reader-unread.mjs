@@ -203,8 +203,8 @@ assert(feedCountText === String(totalItems - 1), `sidebar count matches server c
     `bulk feed's unreadCount is the real total, not capped at 500 (${bulkRow?.unreadCount} == ${BULK_COUNT})`,
   )
   assert(
-    bulkSummary.items.length <= 500,
-    `flat item list itself stays capped at 500 even though the count above it (${bulkSummary.items.length}) is not`,
+    bulkSummary.items.length === 500,
+    `flat item list itself is capped at exactly 500 even though the count above it is not (${bulkSummary.items.length})`,
   )
   assert(
     bulkSummary.totalUnread >= BULK_COUNT,
