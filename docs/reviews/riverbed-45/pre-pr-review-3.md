@@ -30,9 +30,9 @@ The app ran from this worktree on its own database and Mailpit, with the analyti
 
 **Overall:** One item of the issue has a gap: in item 1, an email that is both typed and submitted before the page is ready is still thrown away. Items 1, 2, 5, 7, 8 and 12 were attacked in a live browser. The others rest on the branch's unit tests and the gates. Four of the other five breaks come from pressing twice or from two actions that overlap, and the fifth is a notice that names too short a wait. Fix findings 1 and 2 before the merge.
 
-## Confirmed Issues
+All six findings share one repro script. It needs this worktree's Mailpit (`pnpm mail:up`) and its dev server. Start the server with this worktree's own database, which `pnpm lane` prints, and with `ALLOW_LOOPBACK_FETCH=1`, `REGISTRATION_OPEN=true` and a discard address in `VITE_OPENPANEL_API_URL`. A case exits 1 while its break is there and 0 when it is fixed.
 
-All six share one repro script. It needs this worktree's Mailpit (`pnpm mail:up`) and its dev server. Start the server with this worktree's own database, which `pnpm lane` prints, and with `ALLOW_LOOPBACK_FETCH=1`, `REGISTRATION_OPEN=true` and a discard address in `VITE_OPENPANEL_API_URL`. A case exits 1 while its break is there and 0 when it is fixed.
+## Confirmed Issues
 
 ### 1. An email submitted before the page is ready is thrown away — MEDIUM
 
