@@ -18,8 +18,7 @@ import { isNotFound, runScopeRefresh } from './scopeRefresh'
 // double answers `find` from a fixed list WITHOUT evaluating the `where`, and
 // access control never runs. So the scope asserted here is the one the job
 // derived from those rows, not the one a real query would have returned.
-// `node scripts/gate-kick-refresh.mjs` is the covering step: it kicks a real
-// scope through the real server and reads which feeds were fetched.
+// `src/test/scopeRefreshPayload.ts` names what the gate covers and the manual step.
 
 const fetched: string[] = []
 

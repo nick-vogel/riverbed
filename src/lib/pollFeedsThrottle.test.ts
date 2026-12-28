@@ -23,8 +23,10 @@ import { fetchAndPersistFeed, runPollCycle } from './pollFeeds'
 // WHAT THIS CANNOT OBSERVE. The payload double is a MODEL of the
 // collections, not the collections: this repository has no test database, so the
 // bookkeeping asserted here is what the double recorded, not what a poll cycle
-// would leave on disk. `node scripts/gate-poll.mjs` is the covering step: it runs
-// real cycles against the real server and reads the feed docs back.
+// would leave on disk. `node scripts/gate-kick-refresh.mjs` checks a denied claim on
+// a manual refresh. `node scripts/gate-poll.mjs` clears every claim before each cycle,
+// so no gate covers a denied claim inside one: by hand, refresh a due feed, run a
+// cycle within the minute, and see `nextDueAt` and `consecutiveFailures` stay put.
 
 const claimResults: boolean[] = []
 vi.mock('./feedClaim', () => ({

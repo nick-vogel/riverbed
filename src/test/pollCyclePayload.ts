@@ -7,8 +7,11 @@ import type { Payload } from 'payload'
  * WHAT THIS CANNOT OBSERVE. It is a MODEL of the collections, not the
  * collections. It treats every seeded feed as due without reading the query, and
  * it merges a partial update the way this file says Mongo does.
- * `node scripts/gate-poll.mjs` is the covering step: it runs real cycles against
- * the real server and reads the feed docs back.
+ * `node scripts/gate-poll.mjs` runs real cycles and reads the feed docs back, for
+ * plain feeds. No gate covers a 429 (`pollFeedsRateLimit.test.ts` has the manual
+ * step), the Reddit slot, or a subscribed feed that is not due yet. By hand, run a
+ * cycle over a due subreddit and see `nextDueAt` land on its next daily slot, then
+ * set `nextDueAt` an hour ahead, run another, and see `lastPolledAt` stay put.
  */
 
 type Doc = Record<string, unknown>

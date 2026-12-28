@@ -6,8 +6,11 @@ import type { Payload } from 'payload'
  *
  * WHAT THIS CANNOT OBSERVE. It is a MODEL of the lookup, not the lookup. `find`
  * answers without reading the `where` and access control never runs.
- * `node scripts/gate-kick-refresh.mjs` is the covering step: it kicks a real scope
- * through the real server and reads which feeds were fetched.
+ * `node scripts/gate-kick-refresh.mjs` kicks one shared feed through the real server
+ * and checks the 403 for a feed the user does not hold. No gate covers folder scope
+ * or the lookup's `user` clause yet: by hand, as one of two users with different
+ * feeds, refresh a folder and then all feeds. `lastManualRefreshAt` must move first
+ * only in that folder, and never on a feed that only the other user holds.
  */
 export const mkScopePayload = (
   subs: Array<{ feed: string; folder: string | null }>,

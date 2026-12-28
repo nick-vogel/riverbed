@@ -38,8 +38,9 @@ const okFeed = () => ({
  * NEW-feed path: the one that seeds items and resolves a favicon. `created` holds
  * what reached `payload.create`, by collection.
  *
- * WHAT THIS CANNOT OBSERVE. It is a MODEL, so no unique index and no hook runs.
- * `node scripts/gate-feeds-add.mjs` is the covering step.
+ * WHAT THIS CANNOT OBSERVE. It is a MODEL, so no unique index and no hook runs, and
+ * `find` answers empty whatever the query asks. `node scripts/gate-feeds-add.mjs`
+ * covers a plain add and `node scripts/gate-reddit-subreddit-add.mjs` a subreddit.
  */
 const recordingPayload = () => {
   const created: Record<string, Record<string, unknown>[]> = { feeds: [], items: [] }
