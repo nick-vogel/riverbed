@@ -1317,9 +1317,8 @@ function ReaderPage() {
    * user's own template, and empty-and-disabled cannot be.
    */
   const [templateReadFailed, setTemplateReadFailed] = useState(false)
-  // Set by scripts/migrate-capture-templates.mjs on a customized template that
-  // predates {{content}}. Without this the migration would be a logging script:
-  // the user's template is left alone (correctly — it is their work) and they
+  // True for a customized template that predates {{content}}. The template is
+  // left alone because it is the user's own work, so without this nudge they
   // would never learn the token exists.
   const [contentTokenNudge, setContentTokenNudge] = useState(false)
 
