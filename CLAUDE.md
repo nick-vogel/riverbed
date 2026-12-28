@@ -64,7 +64,9 @@ cloned at `~/.config/sops/envs`, as `riverbed/local.env` and `riverbed/prod.env`
   set value beats the derived one in every lane. `pnpm dev` names this worktree's database, origin
   and mail port itself.
 - `pnpm test <file>` runs one test file, and `pnpm gate <gate> [flags]` runs one
-  `scripts/gate-*.mjs` file with its flags. `pnpm gate:reader` and `pnpm gate:demo` go through it.
+  `scripts/gate-*.mjs` file with its flags. The four suites go through it: `pnpm gate:reader`, `pnpm gate:demo`,
+  `pnpm gate:request` (no browser, and CI runs it on every pull request) and `pnpm gate:site`
+  (a browser, on the public pages and the admin panel).
 - CI holds no age key and no `.env`. It runs `pnpm exec vitest run` and `node scripts/dev.mjs` with
   its own job env. The recipients check runs in the secrets repo, not here.
 - `pnpm env:check` reports by name only any name from `.env.example` the source lacks, any per-lane
@@ -273,6 +275,9 @@ validated, written up, and sent to the Payload team — the fallback is a delive
   `kept-on-purpose`, `hazard`, `restored`). That module also owns the fixture predicates, so the two
   cleanup tools cannot disagree about what a fixture is, and `collection-taxonomy.test.mjs` fails the
   build when a collection appears that nobody has classified. Add a collection, classify it there.
+- Every `scripts/gate-*.mjs` file has a home: a suite, a CI step, or `MANUAL_GATES` with the reason
+  nothing runs it. The lists are in `scripts/lib/gate-suites.mjs`, and `gate-suites.test.mjs` fails
+  the build on a gate with none. A gate in the request suite runs in CI, so it never reads a live site.
 - Per-lane services and their teardown are in `docs/lanes/README.md`. A lane that is finished with
   runs `pnpm mail:down`; a Mailpit left running holds two ports another lane may derive.
 - Payload types come from generated `src/payload-types.ts` (`pnpm generate:types`).

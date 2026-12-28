@@ -62,6 +62,7 @@ import {
   FIXTURE_WAITLIST_QUERY,
   collectionNameForSlug,
 } from './lib/collection-taxonomy.mjs'
+import { SUITES } from './lib/gate-suites.mjs'
 import { LANE_VARS } from './lib/lane.mjs'
 import { REPO_ROOT, runFromRepoRoot } from './lib/repo-root.mjs'
 import { CATEGORIES, CATEGORY_NOTES, summariseResidue } from './lib/residue-categories.mjs'
@@ -89,7 +90,7 @@ const GATE_TIMEOUT_MS = Number(process.env.GATE_TIMEOUT_MS || 8 * 60 * 1000)
 
 // NOT MEASURABLE THIS WAY, each for its own reason.
 //
-//   * the two suite RUNNERS spawn the members, so running them would attribute
+//   * the suite RUNNERS spawn the members, so running them would attribute
 //     every member's residue to the runner and double every member's runtime.
 //   * gate-lane-mismatch DELIBERATELY breaks the lane environment to assert the
 //     refusals, so it must never be handed a working one.
@@ -99,8 +100,7 @@ const GATE_TIMEOUT_MS = Number(process.env.GATE_TIMEOUT_MS || 8 * 60 * 1000)
 //     harness has not snapshotted yet, and every attribution after it is a
 //     statement about a database somebody else purged.
 const NOT_MEMBERS = new Set([
-  'gate-reader-suite.mjs',
-  'gate-demo-suite.mjs',
+  ...Object.keys(SUITES),
   'gate-lane-mismatch.mjs',
   'gate-version-orphans.mjs',
   'gate-fixture-widening.mjs',

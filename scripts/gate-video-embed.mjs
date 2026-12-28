@@ -10,6 +10,9 @@
 // swap-on-toggle without a reload, only-the-active-variant-is-fetched, and the
 // reduced-motion dark case (where the poster is the ONLY thing a visitor sees,
 // so a poster that does not swap leaves that visitor with the original defect).
+//
+// ⚠ NEEDS `ffprobe` ON THE PATH, to count the frames. It comes with ffmpeg
+// (`brew install ffmpeg`).
 import { execFileSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 

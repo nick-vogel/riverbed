@@ -1,8 +1,12 @@
 // Phase 3 Step 3 gate: OPML import as a background job — per-row report with
 // skip-and-continue, top-level non-OPML rejection before any job exists, and
 // double-import idempotency.
+//
+// ⚠ REQUIRES `ALLOW_LOOPBACK_FETCH=1` ON THE DEV SERVER, because the three feeds it
+// imports are served from loopback. They were live publishers until riverbed#40.
 import { MongoClient } from 'mongodb'
 import { onExitCleanupFixtures } from './_fixture-cleanup.mjs'
+import { atomFeed, serveFeedFixtures } from './lib/feed-fixture.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
@@ -45,17 +49,7 @@ const login = async (email) => {
 // `amp;moduleid` — a URL the OPML never expressed. It fails SILENTLY (the
 // request still returns 200), which is why no failure counter ever surfaced it
 // and why this gate asserts the stored string rather than fetch success.
-//
-// A real public feed, deliberately, not a localhost fixture: feedFetcher's SSRF
-// guard rejects 127.0.0.0/8 (`isForbiddenIp` in src/lib/feedFetcher.ts, unless
-// ALLOW_LOOPBACK_FETCH opens it), so a fixture server
-// would be refused before connecting, the row would be skipped, and the
-// assertion below would have no feed to fire against — passing for the wrong
-// reason.
-const ESCAPED_QUERY_URL =
-  'http://blog.hubspot.com/CMS/UI/Modules/BizBlogger/rss.aspx?tabid=6307&amp;moduleid=8441&amp;maxcount=25'
-const DECODED_QUERY_URL =
-  'http://blog.hubspot.com/CMS/UI/Modules/BizBlogger/rss.aspx?tabid=6307&moduleid=8441&maxcount=25'
+const QUERY_ROW = /escaped-query\.xml/
 
 // ONE stamp for the whole run. `Date.now()` was called separately for the feed
 // and the user, so the two fixtures carried different timestamps and no single
@@ -63,12 +57,21 @@ const DECODED_QUERY_URL =
 // gate had no cleanup at all.
 const stamp = Date.now()
 
+const dir = `/gate-opml-${stamp}`
+const fixture = await serveFeedFixtures({
+  [`${dir}/comics.xml`]: atomFeed({ id: 'gate-opml-comics', title: 'Gate Opml Comics' }),
+  [`${dir}/top-level.xml`]: atomFeed({ id: 'gate-opml-top', title: 'Gate Opml Top Level' }),
+  [`${dir}/escaped-query.xml`]: atomFeed({ id: 'gate-opml-query', title: 'Gate Opml Escaped Query' }),
+})
+const ESCAPED_QUERY_URL = `${fixture.origin}${dir}/escaped-query.xml?tabid=6307&amp;moduleid=8441&amp;maxcount=25`
+const DECODED_QUERY_URL = `${fixture.origin}${dir}/escaped-query.xml?tabid=6307&moduleid=8441&maxcount=25`
+
 const OPML = `<?xml version="1.0"?>
 <opml version="2.0"><head><title>Test</title></head><body>
   <outline text="Comics">
-    <outline type="rss" text="xkcd" xmlUrl="https://xkcd.com/atom.xml"/>
+    <outline type="rss" text="Strip" xmlUrl="${fixture.origin}${dir}/comics.xml"/>
   </outline>
-  <outline type="rss" text="Daring Fireball" xmlUrl="https://daringfireball.net/feeds/main"/>
+  <outline type="rss" text="Top Level" xmlUrl="${fixture.origin}${dir}/top-level.xml"/>
   <outline type="rss" text="Escaped Query" xmlUrl="${ESCAPED_QUERY_URL}"/>
   <outline type="rss" text="Broken" xmlUrl="https://does-not-exist-${stamp}.invalid/feed"/>
 </body></opml>`
@@ -85,15 +88,8 @@ const OPML = `<?xml version="1.0"?>
 
 // Per-run cleanup (Asana 1217096119540802). This gate leaked a user, its Better
 // Auth rows, an opml-imports doc and the `.invalid` feed on every run.
-//
-// ⚠ The feed match is the `.invalid` fixture ONLY. The other three entries in the
-// OPML above are REAL feeds (xkcd, Daring Fireball, a HubSpot URL) that the
-// import genuinely subscribes to, and they are shared with the rest of the dev
-// database — deleting them would take real content and other accounts'
-// subscriptions with it. Removing the fixture USER detaches this run's
-// subscriptions to them, which is the correct scope.
 const cleanupRun = onExitCleanupFixtures({
-  feeds: new RegExp(`does-not-exist-${stamp}\\.invalid`),
+  feeds: new RegExp(`/gate-opml-${stamp}/|does-not-exist-${stamp}\\.invalid`),
   users: new RegExp(`^gate-opml-${stamp}@`),
 })
 
@@ -134,9 +130,9 @@ const folderized = await fetch(`${BASE}/api/subscriptions?limit=100&depth=1`, { 
 // AC 3 — the escaped query string survives import DECODED. Asserted on the
 // stored `url`, which `addFeedForUser` (src/lib/feedActions.ts) writes as the
 // value parseOpml produced; any redirect target lands in `resolvedUrl` instead, so
-// this reads parser output rather than the publisher's 301.
+// this reads parser output rather than a redirect's target.
 const escapedEntry = folderized.docs.find(
-  (d) => d.feed && typeof d.feed === 'object' && /blog\.hubspot\.com/.test(d.feed.url ?? ''),
+  (d) => d.feed && typeof d.feed === 'object' && QUERY_ROW.test(d.feed.url ?? ''),
 )
 assert(Boolean(escapedEntry), 'the escaped-query feed was imported at all (guards against a silent skip)')
 assert(
@@ -153,7 +149,7 @@ assert(
 // dead: DECODED_QUERY_URL contains no `&amp;`, so it could only ever be true
 // when the equality above was already true, and `?? ''` made it PASS when the
 // row was missing — the exact vacuity this step exists to avoid.
-const reportedUrl = report?.report?.find((r) => /blog\.hubspot\.com/.test(r.url ?? ''))?.url
+const reportedUrl = report?.report?.find((r) => QUERY_ROW.test(r.url ?? ''))?.url
 assert(
   reportedUrl === DECODED_QUERY_URL,
   `parseOpml's own output for the escaped entry is decoded (got ${JSON.stringify(reportedUrl)})`,
@@ -187,6 +183,7 @@ assert(feedsBefore === feedsAfter, `re-import creates zero new feeds (${feedsBef
 assert(subsBefore === subsAfter, `re-import creates zero new subscriptions (${subsBefore} -> ${subsAfter})`)
 
 await mongo.close()
+await fixture.close()
 await cleanupRun()
 if (failures > 0) {
   console.error(`gate-opml: ${failures} failure(s)`)
