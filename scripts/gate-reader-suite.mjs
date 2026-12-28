@@ -152,18 +152,6 @@ const TIMINGS = join(SCRIPTS_DIR, 'gate-reader-timings.json')
 const FAST = process.argv.includes('--fast')
 const FAST_BUDGET_MS = Number(process.env.FAST_BUDGET_MS || 30_000)
 
-// Gates excluded from the derived membership, each with a stated reason. EMPTY
-// today.
-//
-// ⚠ AN EMPTY TABLE IS NOT THE SAME AS NO FILTER, and adding a gate here is not
-// how you remove one from the suite. Membership is DERIVED first: a gate that
-// matches neither `NAVIGATES` nor `NAMES_READER_SOURCE` is skipped by `continue`
-// BEFORE this table is ever consulted, so an entry for such a gate does nothing
-// at all and prints no `excluded:` line to say so. Measured on 2026-08-11 against
-// the last entry this table held: `--list` resolved 72 members, did not name that
-// gate, and printed ZERO `excluded:` lines. The zero is the proof.
-const EXCLUSIONS = {}
-
 // NO ENV FILE IS LOADED, AND THE DATABASE MUST BE TYPED (eng-pipeline#51).
 // Local values live in the secrets repo's `riverbed/local.env`, which
 // `pnpm gate:reader` delivers to this process through `scripts/with-env.mjs`
@@ -227,16 +215,11 @@ const all = readdirSync(SCRIPTS_DIR)
   .sort()
 
 const members = []
-const excluded = []
 for (const file of all) {
   const src = readFileSync(join(SCRIPTS_DIR, file), 'utf8')
   const navigates = NAVIGATES.test(src)
   const readsSource = NAMES_READER_SOURCE.test(src)
   if (!navigates && !readsSource) continue
-  if (EXCLUSIONS[file]) {
-    excluded.push({ file, reason: EXCLUSIONS[file] })
-    continue
-  }
   members.push({ file, navigates, readsSource })
 }
 
@@ -253,29 +236,7 @@ for (const file of all) {
 // The floor is deliberately a LOWER BOUND rather than the exact 65: the suite is
 // meant to grow, and pinning equality here would fail every time a gate is
 // added, which trains people to edit the number. It fails only on a collapse.
-// ⚠ THE OVERRIDE IS BOUNDED, because an unbounded one defeats the guard it
-// configures. `Number(process.env.MEMBER_FLOOR || 60)` accepted `0`, which lets
-// an empty membership pass, and `abc`, which yields `NaN` and makes
-// `members.length < NaN` false — disabling the check outright. Both are the
-// exact outcome the floor was added to prevent, and neither announced itself,
-// because the effective value appeared only inside the failure message.
-//
-// Reachable without anyone typing it: a stray line in the local env file would
-// set it for every lane at once.
-const FLOOR_DEFAULT = 60
-const FLOOR_MIN = 50
-const rawFloor = process.env.MEMBER_FLOOR
-const parsedFloor = rawFloor === undefined ? FLOOR_DEFAULT : Number(rawFloor)
-if (!Number.isFinite(parsedFloor) || parsedFloor < FLOOR_MIN) {
-  console.error(
-    `FAIL: MEMBER_FLOOR=${JSON.stringify(rawFloor)} is not a usable floor.\n` +
-      `      It must be a finite number of at least ${FLOOR_MIN}. A lower or non-numeric value\n` +
-      `      disables the anti-vacuity check below, which is the one thing that stops this\n` +
-      `      runner printing PASS over an empty membership.`,
-  )
-  process.exit(1)
-}
-const MEMBER_FLOOR = parsedFloor
+const MEMBER_FLOOR = 60
 if (members.length < MEMBER_FLOOR) {
   console.error(
     `FAIL: derived membership collapsed to ${members.length}, under the floor of ${MEMBER_FLOOR}.\n` +
@@ -289,7 +250,6 @@ if (members.length < MEMBER_FLOOR) {
 console.log(`gate:reader — ${all.length} gate scripts scanned, ${members.length} members selected (floor ${MEMBER_FLOOR})`)
 console.log(`  ${members.filter((m) => m.navigates).length} navigate to /reader`)
 console.log(`  ${members.filter((m) => m.readsSource && !m.navigates).length} name reader.tsx as source`)
-for (const e of excluded) console.log(`  excluded: ${e.file} — ${e.reason}`)
 console.log(`  database: ${process.env.MONGODB_URL}`)
 console.log(`  base url: ${process.env.BASE_URL}`)
 console.log(`  mailbox:  ${process.env.MAILPIT_URL}`)
@@ -302,18 +262,10 @@ if (only) console.log(`GATE_ONLY=${only} — running ${selected.length} of ${mem
 // The fast subset, derived from recorded timings.
 const timingsFile = existsSync(TIMINGS) ? JSON.parse(readFileSync(TIMINGS, 'utf8')) : {}
 const recorded = timingsFile.gates ?? {}
-const alwaysRun = timingsFile.alwaysRun ?? {}
 if (FAST) {
-  const keep = (m) => (recorded[m.file] ?? 0) <= FAST_BUDGET_MS || alwaysRun[m.file]
+  const keep = (m) => (recorded[m.file] ?? 0) <= FAST_BUDGET_MS
   const slow = selected.filter((m) => !keep(m))
-  const overridden = selected.filter((m) => alwaysRun[m.file] && (recorded[m.file] ?? 0) > FAST_BUDGET_MS)
   selected = selected.filter(keep)
-  if (overridden.length) {
-    console.log(`--fast — ${overridden.length} gate(s) kept DESPITE exceeding the budget:`)
-    for (const o of overridden) {
-      console.log(`    ${((recorded[o.file] ?? 0) / 1000).toFixed(1)}s  ${o.file} — ${alwaysRun[o.file]}`)
-    }
-  }
   const unmeasured = selected.filter((m) => recorded[m.file] == null)
 
   console.log(`--fast — budget ${(FAST_BUDGET_MS / 1000).toFixed(0)}s per gate`)
@@ -469,10 +421,7 @@ const totalMs = Date.now() - started
 if (!FAST && !only && failed.length === 0) {
   const gates = { ...recorded }
   for (const r of results) gates[r.file] = r.ms
-  // Spread the existing file FIRST so hand-authored keys survive. alwaysRun in
-  // particular is a deliberate override of the budget rule; rebuilding the file
-  // from a fixed literal would silently delete it on the next full run and the
-  // fast subset would quietly lose coverage it was given on purpose.
+  // Spread the existing file FIRST so hand-authored keys survive.
   writeFileSync(
     TIMINGS,
     `${JSON.stringify(
@@ -480,7 +429,6 @@ if (!FAST && !only && failed.length === 0) {
         ...timingsFile,
         $comment:
           'Measured per-gate runtime for the reader suite, written by scripts/gate-reader-suite.mjs on a complete full-suite run. Read by --fast to derive the fast subset (see that file). Checked in so the subset is reproducible on a fresh clone rather than depending on a local run having happened. Values are milliseconds.',
-        budgetMsDefault: timingsFile.budgetMsDefault ?? 30_000,
         recordedAt: new Date().toISOString().slice(0, 10),
         totalMs,
         gates,

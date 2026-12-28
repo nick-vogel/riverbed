@@ -86,13 +86,11 @@ const assertLocal = (url, who) => {
  *
  * Safe to call any number of times, from any point in a gate.
  *
- * @param {object} [opts]
- * @param {string} [opts.mongoUrl]
  * @returns {Promise<Record<string, number>>} deleted counts per collection
  */
-export const emptyCrossRunState = async ({ mongoUrl: url = MONGO } = {}) => {
-  assertLocal(url, 'emptyCrossRunState')
-  const client = new MongoClient(url)
+export const emptyCrossRunState = async () => {
+  assertLocal(MONGO, 'emptyCrossRunState')
+  const client = new MongoClient(MONGO)
   await client.connect()
   try {
     const db = client.db()
@@ -104,15 +102,15 @@ export const emptyCrossRunState = async ({ mongoUrl: url = MONGO } = {}) => {
 
 /**
  * Print the one-line summary and return the counts, so an exit can be written as
- * `return logged(deleted, quiet)`.
+ * `return logged(deleted)`.
  *
  * A FUNCTION rather than a block at the end, because `cleanupFixtures` now has
  * three exits and the two early ones can carry cross-run counts. Printing from
  * only the last exit would have reported a silent cleanup for the very sweep
  * that runs on every call.
  */
-const logged = (deleted, quiet) => {
-  if (!quiet && Object.keys(deleted).length) {
+const logged = (deleted) => {
+  if (Object.keys(deleted).length) {
     const summary = Object.entries(deleted)
       .map(([k, v]) => `${k}:${v}`)
       .join(' ')
@@ -148,17 +146,15 @@ const LEGACY = new Set(legacyCollections())
  * @param {object} opts
  * @param {RegExp} [opts.feeds]  matches the fixture feeds' `url`/`canonicalUrl`
  * @param {RegExp} [opts.users]  matches the fixture users' `email`
- * @param {string} [opts.mongoUrl]
- * @param {boolean} [opts.quiet] suppress the one-line summary
  * @returns {Promise<Record<string, number>>} deleted counts per collection
  */
-export const cleanupFixtures = async ({ feeds, users, mongoUrl = MONGO, quiet = false } = {}) => {
+export const cleanupFixtures = async ({ feeds, users } = {}) => {
   // A cleanup helper is a delete primitive with a regex for an argument, so it
   // refuses to speak to anything that is not an explicitly local database. The
   // same guard `purge-gate-residue.mjs` carries, for the same reason.
-  assertLocal(mongoUrl, 'cleanupFixtures')
+  assertLocal(MONGO, 'cleanupFixtures')
 
-  const client = new MongoClient(mongoUrl)
+  const client = new MongoClient(MONGO)
   await client.connect()
   const deleted = {}
   try {
@@ -173,7 +169,7 @@ export const cleanupFixtures = async ({ feeds, users, mongoUrl = MONGO, quiet = 
     // run and are what the next run trips over.
     Object.assign(deleted, await emptyCrossRunStateIn(db, present))
 
-    if (!feeds && !users) return logged(deleted, quiet)
+    if (!feeds && !users) return logged(deleted)
 
     // ⚠ **A COLLECTION NAME THAT DOES NOT EXIST IS AN ERROR, NOT A SKIP.** A
     // `present.has(...)` guard here once turned a misspelled collection name into
@@ -203,7 +199,7 @@ export const cleanupFixtures = async ({ feeds, users, mongoUrl = MONGO, quiet = 
     // empty users collection. The address is the taxonomy's, so this tool and
     // `purge-gate-residue.mjs` cannot keep different opinions about it.
     const userIds = users ? await idsOf('users', { $and: [{ email: users }, { email: { $ne: KEPT_ADMIN_EMAIL } }] }) : []
-    if (!feedIds.length && !userIds.length) return logged(deleted, quiet)
+    if (!feedIds.length && !userIds.length) return logged(deleted)
 
     const itemIds = feedIds.length ? await idsOf('items', { feed: { $in: feedIds } }) : []
 
@@ -303,7 +299,7 @@ export const cleanupFixtures = async ({ feeds, users, mongoUrl = MONGO, quiet = 
       if (res.deletedCount) deleted[coll] = res.deletedCount
     }
 
-    return logged(deleted, quiet)
+    return logged(deleted)
   } finally {
     await client.close()
   }

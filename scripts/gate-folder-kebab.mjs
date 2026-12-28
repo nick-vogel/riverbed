@@ -50,8 +50,8 @@ const page = await ctx.newPage()
 await otpLogin(page, email)
 // A user-owned folder with the feed inside it (so the folder shows with a count).
 const folderId = (await ctx.request.post(`${BASE}/api/folders`, { data: { name: 'Tech' } }).then((r) => r.json()))?.doc?.id
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, folder: folderId, mode: 'triage' } })
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feed2, mode: 'triage' } }) // ungrouped
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, folder: folderId } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: feed2 } }) // ungrouped
 const dismiss = async () => { const n = page.locator('[data-testid="passkey-prompt"] button:text-is("Not now")'); if (await n.count()) { await n.click(); await sleep(250) } }
 
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' }); await dismiss(); await sleep(400)

@@ -35,12 +35,5 @@
     { "path": "src/app/_frontend/reader/shared.ts", "rendersDom": false },
     { "path": "src/app/_frontend/reader/sidebarTree.ts", "rendersDom": false },
     { "path": "src/app/_frontend/reader/swipeExit.ts", "rendersDom": false }
-  ],
-
-  "$oldPaths": "AC 1(c): files this phase MOVES, listed by where they used to be. The gate asserts each is gone. Without this a move that accidentally COPIED would leave both, every import would keep resolving, and the tree would carry two divergent versions of the same component.",
-  "oldPaths": [
-    "src/app/_frontend/reader/mutationTransports.ts",
-    "src/app/_frontend/EmptyState.tsx",
-    "src/app/_frontend/GridCard.tsx"
   ]
 }

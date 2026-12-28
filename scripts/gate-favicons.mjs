@@ -97,7 +97,7 @@ if (!adminToken) {
   // revalidation for thirty days, so this gate needs that collection empty before
   // it can assert on a resolution at all. `domains` is one of the four the
   // taxonomy marks `crossRun`, and the sweep empties them. (riverbed#152.)
-  await emptyCrossRunState({ mongoUrl: MONGO })
+  await emptyCrossRunState()
   // The BACK-LINK is a different fact. `feed.domain` lives on `feeds`, which
   // holds real subscriptions and is nobody's cross-run state, so a dangling
   // pointer to a row the sweep took would make the resolver a no-op.

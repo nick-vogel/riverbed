@@ -581,13 +581,6 @@ const FIXTURE_HOST_RULES = [
   // `r/gate\d` matches all six and no real subreddit anyone subscribes to.
   // The host alternation is a suffix match on `reddit.com`, never a substring,
   // so `notreddit.com/r/gate1757…` does not match.
-  //
-  // ONE SUBREDDIT FIXTURE IN THE REPOSITORY IS UNSTAMPED AND IS THEREFORE OUT OF
-  // REACH, deliberately: `gate-reddit-migration.mjs` writes `r/gatesub`. It was
-  // not in the measurement because it never leaks, inserting straight into Mongo
-  // and deleting its own rows in a `finally`. Dropping the digit to cover it
-  // would buy nothing and would put `r/gatekeeping` inside the rule, which is
-  // the trade this whole module exists to refuse.
   String.raw`(?:[^/?#@]*\.)?reddit\.com/r/gate\d`,
 ]
 

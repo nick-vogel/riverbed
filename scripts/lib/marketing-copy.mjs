@@ -8,8 +8,8 @@
 // the proving gate quietly not checking it, and a reworded placeholder marker
 // would leave the proving gate's precondition quietly matching nothing.
 //
-// IT OPENS NO CONNECTION AND READS NO ENVIRONMENT. `pageBySlug` is given the
-// caller's own `api` function, so the lane resolution stays where it belongs.
+// IT OPENS NO CONNECTION AND READS NO ENVIRONMENT. `pageResponse` is given
+// the caller's own `api` function, so the lane resolution stays where it belongs.
 
 /** The slugs `gate-content.mjs` rewrites, and therefore owes a restore for. */
 export const MARKETING_SLUGS = Object.freeze(['home', 'privacy', 'faq'])
@@ -33,15 +33,6 @@ export const pageResponse = async (api, token, slug) => {
   const r = await api('GET', `/marketing-pages?where[slug][equals]=${slug}&depth=0&limit=1`, { token })
   return { status: r.status, doc: r.json?.docs?.[0] ?? null }
 }
-
-/**
- * The document, or null where there is none.
- *
- * A CALLER THAT WILL ACT ON `null` MUST USE `pageResponse` INSTEAD. This form
- * cannot tell "no such page" from "the read failed", and a restore that deletes
- * on the first reading would destroy a real page the moment a GET timed out.
- */
-export const pageBySlug = async (api, token, slug) => (await pageResponse(api, token, slug)).doc
 
 /** Whether a page document holds the placeholder copy rather than the approved copy. */
 export const holdsPlaceholder = (doc) => JSON.stringify(doc?.layout ?? []).includes(PLACEHOLDER_COPY)

@@ -128,30 +128,14 @@ const api = async (method, path, { token, body } = {}) => {
   return { status: res.status, json }
 }
 
-// An add can fail for a reason that has nothing to do with the cap: the app
-// fetches the publisher live, and this gate hits the same host three times in
-// about ten seconds. A transient failure there was reported as a hard FAIL and
-// made "gate-post-limit green" non-reproducible (one spurious failure in two
-// runs). Retry once, then let the caller's assertion speak.
-//
 // ⚠ THIS WAITS FOR THE BACKGROUND JOB, and every assertion in this file depends
 // on that. The seeding IS the thing under test here, and seeding now happens
 // inside the `addFeed` job rather than inside the request, so `itemsForFeed(...)`
 // called straight after a bare enqueue counts whatever the job has managed to
 // insert so far — usually zero. A cap assertion against a partially-seeded feed
 // is not a weaker test, it is a different and meaningless one.
-//
-// `ok` from the helper means the `feed-adds` doc reached `done`, so the retry
-// below still triggers on exactly what it used to: an add that did not work.
-const addFeedWithRetry = async (token, body) => {
-  const call = headerCall(BASE, { Authorization: `JWT ${token}` })
-  let res = await addFeedAndWait(call, body.url, { postLimit: body.postLimit })
-  if (!res.ok) {
-    await new Promise((r) => setTimeout(r, 3000))
-    res = await addFeedAndWait(call, body.url, { postLimit: body.postLimit })
-  }
-  return res
-}
+const addFeed = (token, body) =>
+  addFeedAndWait(headerCall(BASE, { Authorization: `JWT ${token}` }), body.url, { postLimit: body.postLimit })
 
 const appPost = async (path, token, body) => {
   const res = await fetch(`${BASE}${path}`, {
@@ -166,16 +150,6 @@ const appPost = async (path, token, body) => {
     /* non-JSON */
   }
   return { status: res.status, json }
-}
-
-// Like appPost but never throws, for the pairing probe that runs before the
-// server is known to be the right one.
-const appPostSafe = async (path, token, body) => {
-  try {
-    return await appPost(path, token, body)
-  } catch {
-    return null
-  }
 }
 
 const adminLogin = async (creds) => (await api('POST', '/users/login', { body: creds })).json?.token ?? null
@@ -221,7 +195,6 @@ const purgeFeed = async (matcher) => {
     await db.collection('subscriptions').deleteMany({ feed: f._id })
     await db.collection('feeds').deleteOne({ _id: f._id })
   }
-  return feeds.length
 }
 
 const itemsForFeed = async (matcher) => {
@@ -236,7 +209,7 @@ console.log(`(fixture A serves ${FIXTURE_ITEM_COUNT} entries)`)
 
 await purgeFeed(/large-a/)
 {
-  const added = await addFeedWithRetry(adminToken, { url: ARS, postLimit: 10 })
+  const added = await addFeed(adminToken, { url: ARS, postLimit: 10 })
   assert(added.ok, `single-URL add succeeds (${added.status}${added.error ? `: ${added.error}` : ''})`)
   const n = await itemsForFeed(/large-a/)
   assert(n === 10, `single-URL add with postLimit 10 seeds exactly 10 of ${FIXTURE_ITEM_COUNT} entries (got ${n})`)
@@ -292,7 +265,7 @@ const forceFullRefetch = async (matcher) => {
 
 {
   await purgeFeed(/large-a/)
-  await addFeedWithRetry(adminToken, { url: ARS, postLimit: 10 })
+  await addFeed(adminToken, { url: ARS, postLimit: 10 })
   const beforePoll = await feedUnreadCount(adminToken, /large-a/)
   assert(beforePoll === 10, `reader shows 10 immediately after a capped add (got ${beforePoll})`)
 
@@ -343,7 +316,7 @@ const forceFullRefetch = async (matcher) => {
   // Re-subscribing to a feed that ALREADY exists: nothing is seeded, so the
   // limit can only come from the subscriber's own floor.
   await db.collection('subscriptions').deleteMany({ feed: feedDoc._id })
-  const readd = await addFeedWithRetry(adminToken, { url: ARS, postLimit: 10 })
+  const readd = await addFeed(adminToken, { url: ARS, postLimit: 10 })
   assert(readd.ok, `re-subscribing to an existing feed succeeds (${readd.status}${readd.error ? `: ${readd.error}` : ''})`)
   const reusedRows = await itemsForFeed(/large-a/)
   const reusedVisible = await feedUnreadCount(adminToken, /large-a/)
@@ -381,7 +354,7 @@ console.log(`(fixture B serves ${FIXTURE_ITEM_COUNT} entries)`)
 
 await purgeFeed(/large-b/)
 {
-  const added = await addFeedWithRetry(adminToken, { url: DF })
+  const added = await addFeed(adminToken, { url: DF })
   assert(added.ok, `add with NO postLimit succeeds (${added.status}${added.error ? `: ${added.error}` : ''})`)
   const n = await itemsForFeed(/large-b/)
   assert(n === 25, `omitting postLimit falls back to the default of 25 (got ${n} of ${FIXTURE_ITEM_COUNT})`)
@@ -395,7 +368,7 @@ await purgeFeed(/large-b/)
 // why FIXTURE_ITEM_COUNT (40) is deliberately larger than 25.
 {
   await purgeFeed(/large-b/)
-  const added = await addFeedWithRetry(adminToken, { url: DF, postLimit: 10000 })
+  const added = await addFeed(adminToken, { url: DF, postLimit: 10000 })
   assert(added.ok, `add with an out-of-range postLimit still succeeds (${added.status}${added.error ? `: ${added.error}` : ''})`)
   const n = await itemsForFeed(/large-b/)
   assert(n === 25, `postLimit 10000 is clamped to the default, not honoured (got ${n} of ${FIXTURE_ITEM_COUNT})`)

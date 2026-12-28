@@ -72,8 +72,7 @@ const browser = await chromium.launch({ headless: true })
   assert(await video.getAttribute('autoplay') !== null, 'hero video has autoplay')
   assert(await video.getAttribute('muted') !== null, 'hero video has muted')
   assert(await video.getAttribute('loop') !== null, 'hero video has loop')
-  const playsinline = (await video.getAttribute('playsinline')) !== null || (await video.getAttribute('playsInline')) !== null
-  assert(playsinline, 'hero video has playsinline')
+  assert(await video.getAttribute('playsinline') !== null, 'hero video has playsinline')
   // Poster is a CSS background-image on the wrapping container, not the
   // native <video poster> attribute — deliberately, so it doesn't register
   // as an LCP candidate (see the LCP assertion below and the component's
