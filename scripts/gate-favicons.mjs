@@ -227,8 +227,9 @@ const drawn = await page.evaluate(
 )
 assert(drawn[0].glyph && drawn[0].images === 0, `(a) the feed WITH a favicon renders the neutral glyph and no image (${JSON.stringify(drawn[0])})`)
 assert(drawn[1].glyph && drawn[1].images === 0, `(d) the feed without one renders the same glyph and no image (${JSON.stringify(drawn[1])})`)
-// Decoded by the browser, in isolation. This is what the sidebar's own <img> used to prove, that the stored
-// bytes are a picture a browser can draw and not merely bytes with an image magic.
+// Decoded by the browser, in isolation. This is what the sidebar's own <img> used
+// to prove, that the stored bytes are a picture a browser can draw and not merely
+// bytes with an image magic.
 const decodedWidth = await page.evaluate(async (src) => {
   const img = new Image()
   img.src = src

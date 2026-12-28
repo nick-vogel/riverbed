@@ -97,7 +97,7 @@ const addItems = async (feed, prefix, n) => {
     })
   }
 }
-// River feed with enough items to cross a virtualizer window; a small triage feed.
+// River feed with enough items to cross a virtualizer window; a short second feed.
 const riverFeed = await makeFeed('river', 'River Outlet')
 const triageFeed = await makeFeed('triage', 'Triage Outlet')
 await addItems(riverFeed, 'river', 20)
