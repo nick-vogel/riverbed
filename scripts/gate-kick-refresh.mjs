@@ -74,7 +74,10 @@ const kick = (cookie, body = {}) =>
 const stamp = Date.now()
 const dir = `/gate-kick-${stamp}`
 const fixture = await serveFeedFixtures({
-  [`${dir}/shared.xml`]: atomFeed({ id: 'gate-kick-shared', title: 'Gate Kick Shared' }),
+  // Late, so the first kick's outcome is still `pending` when it is read below. Without
+  // it, only the app's 2-second spacing per host holds the job, and a slow machine can
+  // use that up before the kick.
+  [`${dir}/shared.xml`]: { body: atomFeed({ id: 'gate-kick-shared', title: 'Gate Kick Shared' }), delayMs: 1000 },
   [`${dir}/b-only.xml`]: atomFeed({ id: 'gate-kick-b-only', title: 'Gate Kick B Only' }),
 })
 const cleanupRun = onExitCleanupFixtures({

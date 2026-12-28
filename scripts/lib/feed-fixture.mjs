@@ -8,6 +8,7 @@
 //
 // The port is whatever the system hands out, so two lanes can run at once.
 import { createServer } from 'node:http'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const ATOM = 'application/atom+xml; charset=utf-8'
 const HTML = 'text/html; charset=utf-8'
@@ -36,19 +37,22 @@ export const pageNaming = (feedPath) =>
   `<!doctype html><html><head><title>Fixture page</title><link rel="alternate" type="application/atom+xml" href="${feedPath}"></head><body></body></html>`
 
 /**
- * Serve `routes` (a pathname to its body) on 127.0.0.1. An unknown path is a 404.
+ * Serve `routes` (a pathname to its body, or to `{ body, delayMs }` for a publisher
+ * that answers late) on 127.0.0.1. An unknown path is a 404.
  *
  * Every answer carries an ETag, and a request that sends it back gets a 304, as a
  * real publisher does.
  */
 export const serveFeedFixtures = async (routes) => {
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://fixture')
-    const body = routes[pathname]
-    if (body === undefined) {
+    const route = routes[pathname]
+    if (route === undefined) {
       res.writeHead(404).end()
       return
     }
+    const { body, delayMs = 0 } = typeof route === 'string' ? { body: route } : route
+    if (delayMs > 0) await sleep(delayMs)
     const etag = `"${pathname}"`
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag }).end()
