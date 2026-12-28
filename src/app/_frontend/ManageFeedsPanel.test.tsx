@@ -177,6 +177,7 @@ describe('an action on a feed', () => {
   const actions = {
     rename: () => {
       fireEvent.click(screen.getByRole('button', { name: 'Rename The Verge' }))
+      fireEvent.change(screen.getByDisplayValue('The Verge'), { target: { value: 'Tech news' } })
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     },
     move: () => fireEvent.change(screen.getByRole('combobox', { name: 'Move The Verge' }), { target: { value: 'folder-1' } }),
@@ -185,7 +186,6 @@ describe('an action on a feed', () => {
   }
 
   it.each([
-    ['rename', 'dropped', drop, 'Rename did not save. Try again.'],
     ['move', 'dropped', drop, 'Move did not save. Try again.'],
     ['unsubscribe', 'dropped', drop, 'Unsubscribe did not complete. Try again.'],
     ['refresh', 'dropped', drop, 'Refresh did not complete.'],
@@ -197,6 +197,23 @@ describe('an action on a feed', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(message)
     await waitFor(() => expect(refreshButton().disabled).toBe(false))
     expect(refreshButton().textContent).toBe('Refresh')
+  })
+
+  it.each([
+    ['dropped', drop],
+    ['refused', badGateway],
+  ])('keeps the typed name in the field when a rename is %s, and closes it once saved', async (_how, answer) => {
+    const server = await openWith(answer)
+    actions.rename()
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Rename did not save. Try again.')
+    expect(screen.getByDisplayValue('Tech news')).toBeTruthy()
+
+    server.answer = works
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByDisplayValue('Tech news')).toBeNull())
+    expect(server.requests).toEqual(Array(2).fill('PATCH /api/subscriptions/sub-1 {"title":"Tech news"}'))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   const messages = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status')].map((el) => el.textContent)

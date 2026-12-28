@@ -107,9 +107,12 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   const rename = async (subId: string, title: string) => {
     clearMessages()
     const ok = await renameSubscription(subId, title).catch(() => false)
-    if (!ok) setError('Rename did not save. Try again.')
+    if (!ok) {
+      setError('Rename did not save. Try again.')
+      return
+    }
     setRenamingId(null)
-    if (ok) await reload()
+    await reload()
   }
 
   const move = async (subId: string, folderId: string | null) => {
