@@ -3,7 +3,7 @@
 // Manage feeds names a feed in words beside the reader's neutral glyph, even when
 // the publisher's favicon is stored (riverbed#8).
 
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderDom } from '../../test/renderDom'
@@ -234,5 +234,51 @@ describe('an action on a feed', () => {
 
     fireEvent.keyDown(field, { key: 'Enter' })
     await waitFor(() => expect(server.requests).toEqual(['PATCH /api/subscriptions/sub-1 {"title":"にほん"}']))
+  })
+})
+
+// The stub cuts a list the way Payload does: 10 when no limit is named, all of them
+// for 0. WHAT THIS CANNOT OBSERVE: that the real route answers 0 that way. No gate
+// covers it. riverbed#45 checked it by hand with 205 feeds against a real Mongo.
+describe('a long list', () => {
+  const openWith = async (docs: Record<string, unknown[]>) => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      const { pathname, searchParams } = new URL(url, 'http://localhost')
+      const all = docs[pathname]
+      if (!all) return Response.json({ ok: true, folders: [], items: [] })
+      const limit = Number(searchParams.get('limit') ?? 10)
+      const start = limit * (Number(searchParams.get('page') ?? 1) - 1)
+      return Response.json({ docs: limit === 0 ? all : all.slice(start, start + limit), totalDocs: all.length })
+    })
+    renderDom(<ManageFeedsPanel />, 1280)
+    await screen.findByText(/feeds? across/)
+  }
+  const feedIn = (n: number, folder: unknown) => ({
+    id: `sub-${n}`,
+    feed: { id: `feed-${n}`, title: `Feed ${n}`, url: `https://feed-${n}.invalid/rss` },
+    folder,
+  })
+  const group = (name: string) => screen.getByText(name).parentElement!
+
+  const upTo = <T,>(count: number, make: (n: number) => T) => Array.from({ length: count }, (_, i) => make(i + 1))
+
+  it('lists every feed past 200', async () => {
+    await openWith({ '/api/folders': [], '/api/subscriptions': upTo(201, (n) => feedIn(n, null)) })
+
+    expect(screen.getByText('201 feeds across 0 folders')).toBeTruthy()
+    expect(screen.getByText('Feed 201')).toBeTruthy()
+  })
+
+  it('lists a feed under its folder when the folder is past the 200th', async () => {
+    const folders = upTo(201, (n) => ({ id: `folder-${n}`, name: `Folder ${n}` }))
+    await openWith({ '/api/folders': folders, '/api/subscriptions': [feedIn(1, folders[200])] })
+
+    expect(within(group('Folder 201 · 1')).getByText('Feed 1')).toBeTruthy()
+  })
+
+  it('lists a feed at the top level when its folder is unknown', async () => {
+    await openWith({ '/api/folders': [], '/api/subscriptions': [feedIn(1, 'gone')] })
+
+    expect(within(group('Top level · 1')).getByText('Feed 1')).toBeTruthy()
   })
 })

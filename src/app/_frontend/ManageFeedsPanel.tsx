@@ -55,8 +55,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     setLoadFailed(false)
     try {
       const [subsRes, foldersRes, unreadJson] = await Promise.all([
-        fetch('/api/subscriptions?limit=200&depth=2&sort=-createdAt', { credentials: 'include' }),
-        fetch('/api/folders?limit=200&sort=name', { credentials: 'include' }),
+        // `limit=0` is every row. This list has no paging, so a cap would hide feeds.
+        fetch('/api/subscriptions?limit=0&depth=2&sort=-createdAt', { credentials: 'include' }),
+        fetch('/api/folders?limit=0&sort=name', { credentials: 'include' }),
         fetch('/app-reader/unread', { credentials: 'include' })
           .then((res) => (res.ok ? res.json() : null))
           .catch(() => null),
@@ -163,8 +164,15 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
 
   const folderName = (folderId: string | null) => folders.find((f) => f.id === folderId)?.name ?? 'Top level'
 
+  const folderIds = new Set(folders.map((f) => f.id))
+  /** The folder a feed is listed in. A feed whose folder is unknown is at the top level. */
+  const listedFolderOf = (s: Sub) => {
+    const id = folderIdOf(s)
+    return id !== null && folderIds.has(id) ? id : null
+  }
+
   const subRow = (s: Sub) => {
-    const folderId = folderIdOf(s)
+    const folderId = listedFolderOf(s)
     const feedId = String(s.feed?.id)
     const throttledNotice = throttledNoticeFor(s.feed)
     return (
@@ -290,7 +298,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     body = (
       <>
         {groupIds.map((gid) => {
-          const rows = visible.filter((s) => folderIdOf(s) === gid)
+          const rows = visible.filter((s) => listedFolderOf(s) === gid)
           if (rows.length === 0) return null
           return (
             <div key={gid ?? '__top_level__'} data-testid="manage-folder-group">
