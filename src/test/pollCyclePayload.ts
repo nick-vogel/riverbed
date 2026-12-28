@@ -10,8 +10,9 @@ import type { Payload } from 'payload'
  * `node scripts/gate-poll.mjs` runs real cycles and reads the feed docs back, for
  * plain feeds. No gate covers a 429 (`pollFeedsRateLimit.test.ts` has the manual
  * step), the Reddit slot, or a subscribed feed that is not due yet. By hand, run a
- * cycle over a due subreddit and see `nextDueAt` land on its next daily slot, then
- * set `nextDueAt` an hour ahead, run another, and see `lastPolledAt` stay put.
+ * cycle over a due subreddit that answers 200, and see `nextDueAt` equal
+ * `nextSlotOccurrence` for its id. Then clear its `feedFetchClaims` row, set
+ * `nextDueAt` an hour ahead, run another, and see `lastPolledAt` stay put.
  */
 
 type Doc = Record<string, unknown>

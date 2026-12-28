@@ -31,9 +31,11 @@ import { fetchAndPersistFeed, runPollCycle } from './pollFeeds'
 // a model is not the thing: this repository has no test database, so "omitted"
 // versus "written as null" comes out the way this file says Mongo behaves.
 // `node scripts/gate-poll.mjs` runs real cycles, but none of its feeds answers 429,
-// so no gate covers this yet. By hand, run a cycle over a subscribed feed whose host
-// answers 429, and see `rateLimitedAt` set and `consecutiveFailures` stay put. A
-// minute later, refresh that feed, and see `rateLimitedAt` keep the same value.
+// so no gate covers this yet. By hand, use a due, subscribed feed that is not on
+// Reddit (a refresh skips Reddit), with `consecutiveFailures` at 3 and a host that
+// answers 429. Run a cycle, and see `rateLimitedAt` set and the count still 3. Clear
+// its `feedFetchClaims` row, refresh it, and see `lastManualRefreshAt` move and
+// `rateLimitedAt` not.
 
 const SEEDED = '2026-08-01T00:00:00.000Z'
 
