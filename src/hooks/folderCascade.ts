@@ -36,7 +36,7 @@ export const nullifySubscriptionsOnFolderDelete: CollectionBeforeDeleteHook = as
     {
       target: `folder ${id}`,
       failed: 'feed subscription(s) could not be moved out',
-      aftermath: 'The folder was NOT deleted. Feeds moved out before this step stay at the top level. Retry the delete.',
+      aftermath: 'The folder was NOT deleted. Feeds that could be moved are now at the top level. Retry the delete.',
     },
   )
 }

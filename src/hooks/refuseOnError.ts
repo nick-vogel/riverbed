@@ -19,8 +19,8 @@ import { APIError } from 'payload'
  *
  * **Refusing does not roll back** the rows already changed, because there is no
  * transaction to roll back (see the header of `feedCascade.ts`). Each caller says in
- * `aftermath` what is left, because an admin who reads "nothing was deleted" and
- * moves on is exactly who a shorter message would mislead.
+ * `aftermath` what is left. That text is for the server's log: a 500 `APIError` is not
+ * public, so the response says only "Something went wrong."
  */
 export async function refuseOnError(
   op: Promise<BulkOperationResult<CollectionSlug, SelectType>>,
