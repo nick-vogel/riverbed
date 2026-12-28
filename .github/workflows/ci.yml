@@ -63,7 +63,7 @@ permissions:
   contents: read
 
 jobs:
-  # FIVE JOBS SIDE BY SIDE, THEN ONE GATE. This was a single job that ran every
+  # SIX JOBS SIDE BY SIDE, THEN ONE GATE. This was a single job that ran every
   # step in a row. Nothing below needs another job's output, so each one gets its
   # own runner and the run takes as long as its slowest job. The runners are free:
   # the repository is public. `checks` at the end of this file is the gate, and
@@ -165,10 +165,12 @@ jobs:
       # The gates in this job need no server, no database and no browser. They read
       # source, git or build output only, so they cost seconds, and they catch
       # failures that are silent, which no human reviewer detects. The CI
-      # gates that need a server or a database run in the `app` job below. See each
-      # script's own header.
+      # gates that need a server or a database run in the `app` and `request` jobs
+      # below. See each script's own header.
       - name: Analytics inlined
         run: node scripts/gate-analytics-inlined.mjs
+      - name: Remotion stays out of the bundle
+        run: node scripts/gate-video-shared-fixture.mjs
       # The reader's module boundary (AC 1, AC 3, AC 4(a), AC 27). Browserless,
       # database-free and server-free: it shells out to measure-module-graph.mjs
       # and asserts the manifest against the measured import graph.
@@ -212,7 +214,9 @@ jobs:
       - name: Em-dash oracle proves its own diff
         run: node scripts/gate-emdash-oracle.mjs
 
-  # Every step that needs Mongo, Mailpit or a running dev server.
+  # The steps that need Mongo, Mailpit or a running dev server. `request`, after this
+  # job, reuses its env and its first five steps through the YAML anchors (`&name`),
+  # so a change to one of them changes both jobs.
   app:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
@@ -230,7 +234,7 @@ jobs:
     # `-p riverbed` makes it `riverbed-mailpit-1`, which is what this checkout
     # derives, because a checkout with a `.git` DIRECTORY and this project's name is
     # the main checkout wherever it sits.
-    env:
+    env: &app-env
       # ⚠ `BASE_URL`, `MAILPIT_URL` AND `MONGODB_URL` ARE ALL OR NONE, and CI is not
       # exempt. `scripts/lib/lane.mjs` refuses a part-set environment, because a
       # named database with a derived server is the wiring that wiped a lane's
@@ -251,8 +255,13 @@ jobs:
       BETTER_AUTH_SECRET: ci-only-ba-secret
       SMTP_HOST: localhost
       SMTP_PORT: 1025
+      # For the `request` gates: they serve their feeds from loopback, and
+      # `gate-poll.mjs` calls the cron route.
+      ALLOW_LOOPBACK_FETCH: 1
+      CRON_SECRET: ci-only-cron-secret
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # ONE description of Mongo and Mailpit, shared with every developer's lane.
       # `-p riverbed` names the compose project explicitly rather than letting it
       # fall out of the checkout directory, so the Mailpit container is
@@ -263,7 +272,8 @@ jobs:
       # In the BACKGROUND, because the image pull takes about as long as the install
       # below and neither needs the other. A background command cannot fail its step,
       # so its exit status goes to a file and "Wait for Mongo and Mailpit" reads it.
-      - name: Start Mongo and Mailpit
+      - &start-services
+        name: Start Mongo and Mailpit
         run: |
           # The hosted runner ships a Docker Hub credential. On 2026-12-16 that
           # credential was rejected ("authentication required - incorrect username
@@ -278,10 +288,12 @@ jobs:
             docker compose -f docker-compose.dev.yml -p riverbed up -d
             echo "$?" > "$RUNNER_TEMP/compose-status"
           ) > "$RUNNER_TEMP/compose.log" 2>&1 < /dev/null &
-      - uses: ./.github/actions/setup
+      - &setup
+        uses: ./.github/actions/setup
       # BEFORE the wait below, on purpose. /login reads no database, so the server can
       # start compiling while the images are still being pulled.
-      - name: Boot dev server
+      - &boot-server
+        name: Boot dev server
         run: |
           # Probe /login, NOT /. The homepage is database-driven since the UI
           # overhaul (src/app/_frontend/index.tsx loads the `home` marketing
@@ -290,8 +302,8 @@ jobs:
           # step could never pass. /login has no loader and no content
           # dependency, so it answers the question this step actually asks: is
           # the server up and serving? Homepage RENDERING stays covered by
-          # gate-pages-render.mjs and gate-content.mjs, which seed the pages
-          # themselves.
+          # gate-pages-render.mjs in `request` and gate-content.mjs below, which
+          # seed the pages themselves.
           # The launcher, NOT `pnpm dev`: that script runs through the env
           # wrapper, and CI holds no age key (eng-pipeline#51, #53). The job env
           # above names every value the server needs.
@@ -307,7 +319,8 @@ jobs:
           # showed the last request's downstream 503, which hid the cause.
           cat /tmp/dev.log >&2
           exit 1
-      - name: Wait for Mongo and Mailpit
+      - &wait-for-services
+        name: Wait for Mongo and Mailpit
         run: |
           for _ in $(seq 1 600); do
             if [ -s "$RUNNER_TEMP/compose-status" ]; then break; fi
@@ -387,6 +400,31 @@ jobs:
       - name: A loopback or real-host fixture is purged, and a real feed is not
         run: node scripts/gate-fixture-widening.mjs
 
+  # The gates that need the server, Mongo and Mailpit but no browser. The list is
+  # `REQUEST_GATES` in scripts/lib/gate-suites.mjs, and `pnpm gate:request` runs all
+  # of it. They share one database and one set of rate limits, so they run one after
+  # the other, and three runners each take a third to keep the run short.
+  request:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # A red third must not cancel the others: each one covers different gates.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env: *app-env
+    steps:
+      - *checkout
+      - *start-services
+      - *setup
+      - *boot-server
+      - *wait-for-services
+      - name: Seed the public pages
+        run: node scripts/seed-marketing-copy.mjs
+      - name: Request-only gates
+        run: node scripts/gate-request-suite.mjs --shard=${{ matrix.shard }}/3
+
   # THE ONE REQUIRED CHECK, AND ITS NAME IS LOAD-BEARING. The ruleset on `main`
   # requires a check called `checks`, and release.yml refuses to build a tag whose
   # commit has no successful `checks` run. Keeping the name on this job keeps both
@@ -412,7 +450,7 @@ jobs:
   # the moment it was readied.
   checks:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'checks (draft)' || 'checks' }}
-    needs: [typecheck, lint, unit, build, app]
+    needs: [typecheck, lint, unit, build, app, request]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 5
