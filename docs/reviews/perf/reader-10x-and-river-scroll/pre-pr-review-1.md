@@ -37,6 +37,8 @@
 - **Scope switch in the reader list:** remount `ReaderVirtualList` per scope with a React `key`, and let the saved offset be consumed once at mount. It extends commit `befd193` ("Scope saved virtualizer scroll offset so feed switches start at top").
 - **Per-host spacing:** keep the reservation that this branch introduced, but record every slot rather than only the latest, so an interactive caller takes the first free gap and an abandoned slot is released.
 - **Stand-ins read the query:** extend `src/lib/__fixtures__/payloadStandIn.ts`, which already throws on operators it does not model, rather than writing per-file fakes.
+- **Clearing the saved offset (remediation, replaces "consumed once at mount" above):** the page clears it in an effect keyed on `listScopeKey`, because a scope with no rows mounts no list that could clear it. The scope tag on the offset stays: it covers a feed picked from the Outbox, where the list renders before that effect runs.
+- **Poll double (remediation):** `pollFeedsConcurrency.test.ts` evaluates its `where` through the exported `matchesWhere` of `payloadStandIn.ts`, rather than checking clauses by hand.
 
 ## Confirmed Issues
 
@@ -384,3 +386,30 @@ Of the 135 tests in the 13 files, 77 fail at `38903d7a` and 58 pass. 38 of those
 ## Verdict
 
 **Not ready.** Findings 1 to 4 must be fixed before PR 27 leaves draft: two behaviours that break the brief, and two gaps that let the suite pass over a broken query or route option. Findings 5 to 11 are LOW and can follow, though finding 5 is one line and delivers part of requirement 1. Requirements 5 and 7 are met. Requirement 1 holds for the answers, requirement 2 except for finding 7, requirement 3 except for findings 1 and 9, requirement 4 except for findings 2 and 6, and requirement 6 except for finding 8.
+
+## Remediation: 2026-12-28
+
+Scope: findings 1 to 4. Findings 5 to 11 are LOW and were deferred. The full suite (141 files, 1880 tests at the last code commit), `tsc --noEmit` and eslint on the changed files passed before each code commit. No `scripts/gate-*.mjs`, browser or device was run.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `463b7e7`, rework `9917219` | red then green: `npx vitest run src/app/_frontend/readerRetirementRender.test.tsx`, and `feed-switch` in `repro/` (4 pass) | 3 lines kept, 2 reworded | half-fixed, then fixed after the rework |
+| 2 (MEDIUM) | `d468296`, rework `738d10c` | red then green: `npx vitest run src/lib/feedFetcherRedditBudget.test.ts`, and `reddit-interactive` in `repro/` (2 pass) | 5 lines new, the block above `politeWait` and 4 timing claims reworded | fixed |
+| 3 (MEDIUM) | `6442963` | the brief's mutation (`where: {}`) passed before and fails 6 of 9 tests now. 11 other query mutants also fail | test headers only | proved by execution |
+| 4 (MEDIUM) | `2a28343` | without `gcTime`, without `shouldReload`, and with `stampGroup` replacing the slots, one test fails each time | test headers only | proved by execution |
+| 5 to 11 (LOW) | not worked | | | deferred |
+
+- **Beyond the brief for finding 1:** the keyed remount would have left the `?retirementTrace=1` scroll witness on the detached list, so its effect now depends on `listScopeKey`.
+- **`repro/` now:** 7 of 9 pass. The 2 that fail are findings 6 and 8, which were not worked.
+
+### Known regressions, deferred
+None introduced.
+
+### Open, not worked
+- The scroll witness still stays on a detached list after Outbox and back, and never attaches when a feed's rows arrive after the switch. Both also happen at the parent of `463b7e7`. It affects only a page opened with `?retirementTrace=1`.
+- `src/lib/boundedExtraction.test.ts:357` still says `politeWait` holds an attempt "for up to PER_HOST_SPACING_MS". A queued caller can wait longer.
+- `src/lib/boundedExtraction.ts:9-14`: the 42 seconds assumes a 5 second fetch timeout. The save path uses the 10 second default, so the reviewer puts the worst case near 72 seconds, by reading and not by running it.
+
+### Rework briefs
+- **Finding 1.** Achieve: a scope change starts at the top even when the scope in between shows no list. Preserve: Outbox and back to the same scope returns to the row, and retirement bursts keep visible rows mounted. Proof: the two "by way of" cases in `readerRetirementRender.test.tsx`, red before and green after.
+- **Finding 2.** Achieve: comments that no longer give the wait a fixed bound. Preserve: no code change. Proof: `git show 738d10c` changes comment lines only.
