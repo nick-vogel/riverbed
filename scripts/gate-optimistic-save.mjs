@@ -349,9 +349,6 @@ try {
   // surface that wrote any of them — or that reopened the prompt — would clobber
   // a draft belonging to a different item.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   const rowIds = await page.locator('[data-testid="unread-item"]').evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-item-id')),
@@ -591,9 +588,6 @@ try {
     beaconsSince(fromFailure, 'save_created') === 0,
     `AC 14: a FAILED save fires zero save_created (got ${beaconsSince(fromFailure, 'save_created')})`,
   )
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   // CASE E — AC 15. The Outbox badge counts the in-flight save WITHOUT a
   // synthetic row in `outbox`, and never dips on the way to the reconciled count.
@@ -795,9 +789,6 @@ try {
   // the newer one: the recovery affordance itself destroys the capture it exists
   // to protect.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
   const itemG = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
   assert(Boolean(itemG), 'Case F1: a target row is present')
 
@@ -838,9 +829,6 @@ try {
   // product limitation, recorded rather than worked around, and it is why this
   // case tests the reachable direction only.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
   const itemH = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
   assert(Boolean(itemH) && itemH !== itemG, 'Case F2: a fresh target row is present')
 
@@ -896,9 +884,6 @@ try {
   // a forced click reported success and issued no request at all. A toast whose
   // entire purpose is an action has to outrank the surface it appears over.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
   const itemI = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
   assert(Boolean(itemI), 'Case F3: a target row is present')
 
@@ -978,9 +963,6 @@ try {
   // zero toasts as often as four. This tests the same CSS rule against the same
   // real element, deterministically.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
   const itemL = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
   if (await openPrompt(itemL, 'Case F3c why-line.')) {
     await rowFor(itemL).locator('[data-testid="confirm-save"]').click()
@@ -1007,9 +989,6 @@ try {
       )
     }
   }
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
 
   // CASE H — the failure is reachable BY KEYBOARD while a sheet is open.
   //
@@ -1019,9 +998,6 @@ try {
   // z-index or pointer-events fixes. The sheet therefore renders its own copy
   // of the failure, inside the trap.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
   const itemM = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
   if (itemM) {
     // Confirm from the item's own sheet, and fail it.
@@ -1095,9 +1071,6 @@ try {
   // The deferred branch keeps the row, which is the only state in which a user
   // can confirm twice on one item.
   await openReader()
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('[data-sonner-toast]')) el.remove()
-  })
   const itemK = await page.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')
   const SECOND_DRAFT = 'Case G second draft, which must survive the refusal.'
   assert(Boolean(itemK), 'Case G: a target row is present')
