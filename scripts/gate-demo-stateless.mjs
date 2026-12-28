@@ -136,11 +136,8 @@ try {
   await page.locator('[data-testid="open-item"]').first().click()
   await page.waitForSelector('[data-testid="article-sheet"]')
   await sleep(300)
-  const hint = page.locator('[data-testid="dismiss-hint"]')
-  if (await hint.count()) {
-    await hint.click()
-    await sleep(300)
-  }
+  await page.click('[data-testid="dismiss-hint"]')
+  await sleep(300)
   await page.keyboard.press('Escape')
   await sleep(400)
 
