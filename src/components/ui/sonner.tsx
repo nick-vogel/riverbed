@@ -5,7 +5,6 @@ import {
   OctagonX,
   TriangleAlert,
 } from "lucide-react"
-import { useTheme } from "next-themes"
 import React from "react"
 import { Toaster as Sonner, toast, useSonner } from "sonner"
 
@@ -179,13 +178,10 @@ function TouchAutoDismiss() {
 }
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
-
   return (
     <>
       <TouchAutoDismiss />
       <Sonner
-        theme={theme as ToasterProps["theme"]}
         className="toaster group"
 
 
