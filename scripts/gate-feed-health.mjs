@@ -274,7 +274,7 @@ for (const [feed, folder] of [
   [silentId, null],
 ]) {
   await ctx.request.post(`${BASE}/api/subscriptions`, {
-    data: { feed, mode: 'triage', ...(folder ? { folder } : {}) },
+    data: { feed, ...(folder ? { folder } : {}) },
   })
 }
 
@@ -427,7 +427,6 @@ assert(
 //     containing a marked feed shows nothing, which is the no-rollup rule.
 // The folder and `All` cases are the inverse transitions: without them a build
 // that always drew the mark would pass the positive case alone.
-await openReader()
 
 const strip = page.locator('[data-testid="scope-strip"]')
 const stripLabel = page.locator('[data-testid="scope-strip-label"]')
@@ -535,9 +534,7 @@ assert(
 //     writes no counter;
 //   * the feed has to actually SERVE, or the poll fails and the counter climbs.
 // The fixture serves, so a successful poll is what resets the counter to 0.
-const deadKeys = [deadId, ...(ObjectId.isValid(deadId) ? [new ObjectId(deadId)] : [])]
-const feedDoc = await db.collection('feeds').findOne({ _id: { $in: deadKeys.filter((k) => typeof k !== 'string') } })
-const feedKey = feedDoc?._id ?? deadId
+const feedKey = new ObjectId(deadId)
 await db.collection('feedFetchClaims').deleteMany({ feed: String(feedKey) })
 // ⚠ BACKDATE THROUGH THE API, NOT THROUGH MONGO. A direct `updateOne` writing an
 // ISO STRING into a Date field passes silently and then never matches the due
@@ -602,7 +599,7 @@ for (const theme of ['light', 'dark']) {
   await tpage.click('button:text-is("Sign in")')
   await tpage.waitForURL(`${BASE}/reader`, { timeout: 15000 })
   await applyTheme({ context: tctx, page: tpage, base: BASE, theme })
-  await tctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: blipId, mode: 'triage' } })
+  await tctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: blipId } })
   await tpage.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
   await sleep(1500)
 
@@ -614,7 +611,7 @@ for (const theme of ['light', 'dark']) {
   }
 
   const measured = await tpage.evaluate(
-    ({ contrastSrc, cascadeSrc, min }) => {
+    ({ contrastSrc, cascadeSrc }) => {
       const contrast = eval(contrastSrc)
       // Every probe is appended INSIDE whichever element carries `data-theme`,
       // and `readerTheme.mjs` is the one place that decides which one that is. A
@@ -661,10 +658,9 @@ for (const theme of ['light', 'dark']) {
         onAccent: contrast(markColor, accent),
         plainOnSidebar: contrast(plainWarning, sidebar),
         plainOnAccent: contrast(plainWarning, accent),
-        min,
       }
     },
-    { contrastSrc: CONTRAST_FN, cascadeSrc: CASCADE_HOST_SRC, min: NON_TEXT_CONTRAST_MIN },
+    { contrastSrc: CONTRAST_FN, cascadeSrc: CASCADE_HOST_SRC },
   )
   precondition(
     measured.onReaderRoot,

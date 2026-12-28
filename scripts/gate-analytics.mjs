@@ -400,7 +400,7 @@ await mongo.db().collection('authOtpCounters').deleteMany({})
 // That collection is one of the four the taxonomy marks `crossRun`, and the sweep
 // empties all four. The rule lives in the taxonomy, so no gate has to carry its
 // own copy of it. (riverbed#152.)
-await emptyCrossRunState({ mongoUrl: MONGO })
+await emptyCrossRunState()
 
 const stamp = Date.now()
 

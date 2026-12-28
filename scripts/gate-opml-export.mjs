@@ -95,11 +95,8 @@ const userIdOf = async (email) => (await usersCol.findOne({ email }))._id
 
 // Seed CURRENT-SCHEMA rows directly.
 //
-// NOTE for anyone extending this: do NOT copy gate-folders.mjs:130-138. That
-// block inserts `folder: 'LegacyFolder'` as a raw STRING on purpose, because it
-// is manufacturing pre-migration fixtures to prove migrate-folders.mjs converts
-// them. `Subscriptions.folder` is a RELATIONSHIP now, so it takes a Folder
-// document's ObjectId. Seeding the string here would bypass the folder
+// `Subscriptions.folder` is a RELATIONSHIP, so it takes a Folder document's
+// ObjectId. Seeding a folder name as a string here would bypass the folder
 // resolution this gate exists to prove.
 const seedFeed = async (label) => {
   const id = (

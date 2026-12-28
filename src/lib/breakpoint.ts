@@ -20,8 +20,8 @@
  * `--breakpoint-md` lives in an `@theme` block (not `@theme inline`), so
  * Tailwind emits it to `:root` and it is readable at runtime.
  *
- * Browser-only: reads `document` and `window`. Call from an effect, never
- * during render or on the server.
+ * Browser-only: reads `document` and `window`. Call from an effect or from a
+ * `useSyncExternalStore` client snapshot, never on the server.
  */
 
 /** Matches `--breakpoint-md` in `globals.css`. Only used if the token is unusable. */

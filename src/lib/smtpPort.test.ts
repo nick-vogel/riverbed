@@ -1,12 +1,12 @@
-import { readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
 // The scans' shared comment-stripper, so a mention of the hazard in prose is
 // never read as code. Shared with `scripts/lib/lane.test.mjs` rather than copied:
 // a detector that disagrees with its twin is the failure these scans catch.
-import { codeOf } from '../../scripts/lib/source-scan.mjs'
+import { codeOf, sourceFiles } from '../../scripts/lib/source-scan.mjs'
 
 import { resolveSmtpPort } from './smtpPort'
 
@@ -74,21 +74,9 @@ describe('resolveSmtpPort', () => {
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Every `.ts` and `.tsx` under `src/`, tests excluded. */
-const sourceFiles: { name: string; source: string }[] = []
-const collect = (dir: string) => {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      collect(full)
-      continue
-    }
-    if (!/\.tsx?$/.test(entry.name)) continue
-    if (/\.test\.tsx?$/.test(entry.name)) continue
-    sourceFiles.push({ name: full.slice(SRC.length + 1), source: readFileSync(full, 'utf8') })
-  }
-}
-collect(SRC)
-
+const appSources = sourceFiles(SRC)
+  .filter((path) => !/\.test\.tsx?$/.test(path))
+  .map((path) => ({ name: path.slice(SRC.length + 1), source: readFileSync(path, 'utf8') }))
 
 /** An inline default for the mail port, in either of the spellings that work. */
 const INLINE_SMTP_DEFAULT = /process\.env\.SMTP_PORT\s*(\|\||\?\?)/
@@ -97,7 +85,7 @@ describe('no app module carries an inline SMTP_PORT default', () => {
   // ANTI-VACUITY. A scan that examines an empty list passes by finding nothing,
   // and this whole block is worthless the day the collector stops matching.
   it('examines the app sources at all', () => {
-    expect(sourceFiles.length).toBeGreaterThanOrEqual(100)
+    expect(appSources.length).toBeGreaterThanOrEqual(100)
   })
 
   it('recognises the spellings that would reintroduce the hazard', () => {
@@ -112,7 +100,7 @@ describe('no app module carries an inline SMTP_PORT default', () => {
   })
 
   it('finds none under src/', () => {
-    const offenders = sourceFiles
+    const offenders = appSources
       .filter((f) => INLINE_SMTP_DEFAULT.test(codeOf(f.source)))
       .map((f) => f.name)
     expect(offenders).toEqual([])
@@ -121,7 +109,7 @@ describe('no app module carries an inline SMTP_PORT default', () => {
   // The mailer reaches the port through the resolver, and nowhere else. A second
   // reader of the variable is a second place the fallback can grow back.
   it('has the mailer take its port from the resolver', () => {
-    const mailer = codeOf(sourceFiles.find((f) => f.name === 'lib/mailer.ts')!.source)
+    const mailer = codeOf(appSources.find((f) => f.name === 'lib/mailer.ts')!.source)
     expect(mailer).toContain('resolveSmtpPort()')
     expect(mailer).not.toContain('process.env.SMTP_PORT')
     expect(mailer).not.toMatch(/\b1025\b/)
@@ -131,7 +119,7 @@ describe('no app module carries an inline SMTP_PORT default', () => {
   // the refusal fires whenever anything in the module graph touches the mailer,
   // including a build, rather than when mail is actually sent.
   it('builds the transport lazily, so the refusal fires on a send', () => {
-    const mailer = codeOf(sourceFiles.find((f) => f.name === 'lib/mailer.ts')!.source)
+    const mailer = codeOf(appSources.find((f) => f.name === 'lib/mailer.ts')!.source)
     expect(mailer).not.toMatch(/^const transport = nodemailer\.createTransport/m)
   })
 })

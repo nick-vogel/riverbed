@@ -1,0 +1,12 @@
+diff --git a/src/lib/pollFeeds.ts b/src/lib/pollFeeds.ts
+index 54924ef..3bd3f94 100644
+--- a/src/lib/pollFeeds.ts
++++ b/src/lib/pollFeeds.ts
+@@ -326,6 +326,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
+     // the time the next cycle runs.
+     if (result.throttled) {
+       summary.throttled += 1
++      summary.notModified += 1
+       continue
+     }
+ 

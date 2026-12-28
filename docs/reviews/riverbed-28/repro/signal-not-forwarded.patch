@@ -1,0 +1,12 @@
+diff --git a/scripts/lib/run-child.mjs b/scripts/lib/run-child.mjs
+index d09afba..843602a 100644
+--- a/scripts/lib/run-child.mjs
++++ b/scripts/lib/run-child.mjs
+@@ -25,7 +25,6 @@ export function runChild({ command, args, cwd, env, name, hint = '' }) {
+   child.on('error', cannotStart)
+   // Ctrl-C has to reach the child, or a gate mid-seed never runs its `finally`.
+   const forward = (signal) => child.kill(signal)
+-  for (const signal of FORWARDED) process.on(signal, forward)
+   child.on('exit', (code, signal) => {
+     if (signal) {
+       // Remove the forwarder first: while it listens, the re-raise below is

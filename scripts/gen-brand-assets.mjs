@@ -16,21 +16,21 @@ const W3 = 'M5 31 C12 25.5 18 25.5 22 29 C26 32.5 32 32.5 39 31 C32 36.5 26 36.5
 
 // A square tile: brand-blue ground, white water, ember bed. `frac` is the mark's share of the
 // canvas (smaller = more safe margin, for maskable). `radius` rounds the corners (favicon only).
-function tile(size, { bg = '#0E4D6E', water = '#FBFCFD', bed = '#E68A45', frac = 0.62, radius = 0 } = {}) {
+function tile(size, { frac = 0.62, radius = 0 } = {}) {
   const s = (size * frac) / 44
   const off = (size - 44 * s) / 2
-  const rect = radius ? `<rect width="${size}" height="${size}" rx="${radius}" fill="${bg}"/>` : `<rect width="${size}" height="${size}" fill="${bg}"/>`
+  const rect = radius ? `<rect width="${size}" height="${size}" rx="${radius}" fill="#0E4D6E"/>` : `<rect width="${size}" height="${size}" fill="#0E4D6E"/>`
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
 ${rect}
 <g transform="translate(${off} ${off}) scale(${s})">
-<path d="${W1}" fill="${water}"/><path d="${W2}" fill="${water}"/><path d="${W3}" fill="${bed}"/>
+<path d="${W1}" fill="#FBFCFD"/><path d="${W2}" fill="#FBFCFD"/><path d="${W3}" fill="#E68A45"/>
 </g></svg>`
 }
 
 // Open-air mark (no tile), for the OG card.
-function mark(size, { water = '#0E4D6E', bed = '#D5772C' } = {}) {
+function mark(size) {
   const s = size / 44
-  return `<g transform="scale(${s})"><path d="${W1}" fill="${water}"/><path d="${W2}" fill="${water}"/><path d="${W3}" fill="${bed}"/></g>`
+  return `<g transform="scale(${s})"><path d="${W1}" fill="#0E4D6E"/><path d="${W2}" fill="#0E4D6E"/><path d="${W3}" fill="#D5772C"/></g>`
 }
 
 // Monochrome silhouette for Safari's pinned-tab mask icon (Safari colors it via the link).
@@ -75,7 +75,7 @@ async function main() {
   // enhancement), ICO (legacy + Safari fallback). Safari desktop does not reliably render
   // SVG favicons, and iOS Home Screen uses apple-touch-icon (above), not the manifest.
   await writeFile(join(pub, 'favicon.svg'), tile(64, { frac: 0.66, radius: 14 }))
-  const fav16 = await png(tile(16, { frac: 0.7, radius: 3 }), join(pub, 'favicon-16.png'), 16)
+  await png(tile(16, { frac: 0.7, radius: 3 }), join(pub, 'favicon-16.png'), 16)
   const fav32 = await png(tile(32, { frac: 0.66, radius: 7 }), join(pub, 'favicon-32.png'), 32)
   // Safari pinned-tab mask icon (monochrome)
   await writeFile(join(pub, 'mask-icon.svg'), maskIcon())

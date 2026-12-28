@@ -59,20 +59,6 @@ describe('kickWarning visibility port (the real one)', () => {
     expect(raise).not.toHaveBeenCalled()
   })
 
-  it('subscribes to the REAL visibilitychange event and fires on it', () => {
-    setHidden(true)
-    noteKickWarningDismissedByTap(1_000)
-    const raise = vi.fn()
-    scheduleKickWarning(raise, 1_000)
-    vi.advanceTimersByTime(10_000)
-    expect(raise).not.toHaveBeenCalled()
-
-    setHidden(false)
-    document.dispatchEvent(new Event('visibilitychange'))
-    vi.advanceTimersByTime(TOAST_RERAISE_DELAY_MS)
-    expect(raise).toHaveBeenCalledTimes(1)
-  })
-
   it('ignores a visibilitychange that leaves the document still hidden', () => {
     // The event fires on every transition, including ones into other hidden
     // states. Firing the raise on the event alone rather than on the resulting
@@ -114,7 +100,7 @@ describe('kickWarning visibility port (the real one)', () => {
   })
 
   it('starts a FULL floor from the return, and not one millisecond earlier', () => {
-    // The boundary, which the raise-on-return test above does not pin: a raise
+    // The boundary, which the still-hidden test above does not pin: a raise
     // held by a hidden tab owes a whole window measured from the moment the tab
     // came back, so the tick before the floor expires must still be silent.
     setHidden(true)

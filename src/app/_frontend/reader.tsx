@@ -1289,13 +1289,6 @@ function ReaderPage() {
    * after an await, not as it was when the closure was created.
    */
   const tokenGenerationRef = useRef(0)
-  // The label field's PLACEHOLDER suggestion, not its value: the name is
-  // required, so pre-filling it would let the user accept a name they never
-  // read. Computed in an effect because `navigator` does not exist during SSR.
-  const [tokenLabelHint, setTokenLabelHint] = useState('')
-  useEffect(() => {
-    setTokenLabelHint(defaultTokenLabel(navigator.userAgent, new Date()))
-  }, [])
   const [templateBody, setTemplateBody] = useState('')
   const [templateFilenamePattern, setTemplateFilenamePattern] = useState('')
   const [templateId, setTemplateId] = useState<string | null>(null)
@@ -1324,9 +1317,8 @@ function ReaderPage() {
    * user's own template, and empty-and-disabled cannot be.
    */
   const [templateReadFailed, setTemplateReadFailed] = useState(false)
-  // Set by scripts/migrate-capture-templates.mjs on a customized template that
-  // predates {{content}}. Without this the migration would be a logging script:
-  // the user's template is left alone (correctly — it is their work) and they
+  // True for a customized template that predates {{content}}. The template is
+  // left alone because it is the user's own work, so without this nudge they
   // would never learn the token exists.
   const [contentTokenNudge, setContentTokenNudge] = useState(false)
 
@@ -5931,8 +5923,10 @@ function ReaderPage() {
                         // The suggestion is a PLACEHOLDER, never a value: a
                         // pre-filled name is one the user can accept without
                         // reading, which is how `(unlabeled)` tokens became
-                        // indistinguishable in the first place.
-                        placeholder={tokenLabelHint || 'Obsidian on my Mac'}
+                        // indistinguishable in the first place. `navigator` is
+                        // safe to read here: this dialog opens on a click, so it
+                        // is never server rendered.
+                        placeholder={defaultTokenLabel(navigator.userAgent, new Date())}
                         autoFocus
                         required
                         className={fieldClass}

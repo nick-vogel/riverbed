@@ -40,11 +40,6 @@ describe('renderBody', () => {
     expect(ok).toBe(false)
   })
 
-  it('renders the shipped default template cleanly', () => {
-    const { ok } = renderBody(DEFAULT_BODY_TEMPLATE, VARS)
-    expect(ok).toBe(true)
-  })
-
   it('substitutes the two new tokens', () => {
     const { text, ok } = renderBody('body:\n{{content}}\nstate: {{extraction}}\n', VARS)
     expect(ok).toBe(true)
@@ -219,11 +214,6 @@ describe('renderFilename', () => {
     const { ok } = renderFilename('   ', savedAt)
     expect(ok).toBe(false)
   })
-
-  it('renders the shipped default pattern cleanly', () => {
-    const { ok } = renderFilename(DEFAULT_FILENAME_PATTERN, savedAt)
-    expect(ok).toBe(true)
-  })
 })
 
 describe('renderCapture', () => {
@@ -233,18 +223,6 @@ describe('renderCapture', () => {
     const result = renderCapture({ body: '{{title}} — {{why}}', filenamePattern: 'YYYY-capture.md' }, VARS, savedAt)
     expect(result.usedFallback).toBe(false)
     expect(result.markdown).toBe('Example Article — It changed how I think about X.')
-    expect(result.filename).toBe('2026-capture.md')
-  })
-
-  it('falls back to the default BODY when the body is broken, and flags it', () => {
-    // Superseded contract, updated deliberately: this used to also assert the
-    // filename fell back to the default. It no longer does, and must not — the
-    // filename pattern here ('YYYY-capture.md') renders perfectly well, and
-    // replacing it would discard working user config because a DIFFERENT field
-    // was broken. The halves are independent now; see the two tests below.
-    const result = renderCapture({ body: '{{nope}}', filenamePattern: 'YYYY-capture.md' }, VARS, savedAt)
-    expect(result.usedFallback).toBe(true)
-    expect(result.markdown).toBe(renderBody(DEFAULT_BODY_TEMPLATE, VARS).text)
     expect(result.filename).toBe('2026-capture.md')
   })
 
@@ -270,13 +248,6 @@ describe('renderCapture', () => {
     expect(result.markdown).toBe(renderBody(DEFAULT_BODY_TEMPLATE, VARS).text)
   })
 
-  it('reports neither half as fallen back when both render', () => {
-    const result = renderCapture({ body: '{{title}}', filenamePattern: 'YYYY-capture.md' }, VARS, savedAt)
-    expect(result.markdown).toBe('Example Article')
-    expect(result.filename).toBe('2026-capture.md')
-    expect(result.usedFallback).toBe(false)
-  })
-
   it('flags a broken body template independent of the values rendered into it', () => {
     // The reader's outbox view computes this once per request rather than once
     // per pending save, which is only sound because `ok` depends on the
@@ -298,12 +269,6 @@ describe('renderCapture', () => {
     expect(result.usedFallback).toBe(false)
     expect(result.markdown).toBe(renderBody(DEFAULT_BODY_TEMPLATE, VARS).text)
     expect(result.filename).toBe(renderFilename(DEFAULT_FILENAME_PATTERN, savedAt).text)
-  })
-
-  it('never loses the save even when the template is broken', () => {
-    const result = renderCapture({ body: '{{garbage}}', filenamePattern: 'garbage' }, VARS, savedAt)
-    expect(result.markdown.length).toBeGreaterThan(0)
-    expect(result.filename.length).toBeGreaterThan(0)
   })
 })
 

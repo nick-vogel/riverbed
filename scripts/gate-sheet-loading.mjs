@@ -55,7 +55,7 @@ const browser = await chromium.launch({ headless: true })
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
 const page = await ctx.newPage()
 await otpLogin(page, email)
-await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed, mode: 'triage' } })
+await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })
 
 // Delay the extraction response so the skeleton is observable, then it swaps.
 let openHits = 0

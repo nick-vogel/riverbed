@@ -77,7 +77,7 @@ await sleep(1200)
 // Open the dialog once and reuse it. Every case is a different value in the
 // same field, which is also how a real user meets this: they paste, they read,
 // they change their mind.
-const addTrigger = page.locator('[data-testid="add-feed-button"], [data-testid="sidebar-add-feed"]').first()
+const addTrigger = page.locator('[data-testid="add-feed-button"]').first()
 if ((await addTrigger.count()) > 0) {
   await addTrigger.click()
 } else {
@@ -304,7 +304,7 @@ await page.route('**/app-feeds/add', async (route) => {
  */
 const openDialog = async () => {
   if (await page.locator('[data-testid="add-feed-dialog"]').isVisible().catch(() => false)) return
-  const trigger = page.locator('[data-testid="add-feed-button"], [data-testid="sidebar-add-feed"]').first()
+  const trigger = page.locator('[data-testid="add-feed-button"]').first()
   if ((await trigger.count()) > 0) await trigger.click()
   else await page.getByRole('button', { name: /add feed/i }).first().click()
   await page.waitForSelector('[data-testid="add-feed-dialog"]', { timeout: 10000 })

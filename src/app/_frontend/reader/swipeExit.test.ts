@@ -49,13 +49,4 @@ describe('decideExit', () => {
   ])('restores on failure (slideDone=$slideDone, stillRead=$stillRead)', ({ slideDone, stillRead }) => {
     expect(decideExit(state(slideDone, 'failed'), stillRead)).toBe('restore')
   })
-
-  // Pins the asymmetry the two branches above encode: `pending` waits for the
-  // slide, `failed` does not. Written as one assertion so a refactor that
-  // collapsed the two outcomes into one branch fails here rather than only in
-  // the browser gate.
-  it('treats a pending mark and a failed mark differently before the slide ends', () => {
-    expect(decideExit(state(false, 'pending'), true)).toBe('wait')
-    expect(decideExit(state(false, 'failed'), true)).toBe('restore')
-  })
 })

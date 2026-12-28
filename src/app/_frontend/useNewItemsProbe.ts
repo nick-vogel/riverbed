@@ -65,13 +65,31 @@ export function resetProbeAcceleration(): void {
   wake?.()
 }
 
-export type ProbeState = { hasNew: boolean; outcome: RefreshOutcome | null; outcomeJobId: string | null }
+type ProbeState = { hasNew: boolean; outcome: RefreshOutcome | null; outcomeJobId: string | null }
+
+/**
+ * What one probe asks: has anything arrived in this scope since this cursor.
+ *
+ * Both halves are needed. Two scopes can share a cursor, because All and the
+ * feed that holds the newest item have the same newest arrival.
+ */
+export type ProbeQuestion = { cursor: string | null; scope: ResolvedScope }
+
+const sameQuestion = (a: ProbeQuestion, b: ProbeQuestion): boolean =>
+  a.cursor === b.cursor && a.scope.feed === b.scope.feed && a.scope.folder === b.scope.folder
+
+/** The last probe answer, kept with the question `hasNew` answers. */
+export type ProbeAnswer = ProbeState & { question: ProbeQuestion | null }
+
+/** The dot: up only while the answer that raised it is about the current question. */
+export const dotIsUp = (answer: ProbeAnswer, current: ProbeQuestion): boolean =>
+  answer.hasNew && answer.question !== null && sameQuestion(answer.question, current)
 
 /** What the probe endpoint answers with, as far as this module cares. */
 export type ProbeResponse = { hasNew?: boolean; outcome?: RefreshOutcome; outcomeJobId?: string }
 
 /**
- * Fold one probe response into the dot's state.
+ * Fold one probe response into the stored answer.
  *
  * A pure function rather than four lines inside the fetch closure, because the
  * rule it encodes is a RACE and a race cannot be gated reliably from a browser:
@@ -81,29 +99,31 @@ export type ProbeResponse = { hasNew?: boolean; outcome?: RefreshOutcome; outcom
  * the vacuous-assertion failure this repo keeps re-finding. Here it is
  * deterministic.
  *
- * The rule: an answer about a cursor that has since been SUPERSEDED may not
- * raise the dot. `hasNew` means "something arrived after `issuedFor`", and once a
- * list read has advanced past `issuedFor` the user has already seen it — letting
- * that answer through puts the dot straight back after the read that cleared it,
- * which is the reappearance AC 10 forbids.
+ * The rule: an answer about a question that has since been SUPERSEDED may not
+ * raise the dot. `hasNew` means "something arrived in this scope after this
+ * cursor", and once a list read has advanced past the cursor the user has already
+ * seen it. Letting that answer through puts the dot straight back after the read
+ * that cleared it, which is the reappearance AC 10 forbids. A scope the reader has
+ * left is superseded in the same way, even when the new scope shares the cursor.
  *
  * It may not LOWER the dot either. A stale `hasNew: false` is equally about the
  * wrong question, and honouring it would clear a dot raised by a newer arrival.
- * So a superseded answer leaves `hasNew` exactly as it was.
+ * So a superseded answer leaves `hasNew` and its question exactly as they were.
  *
  * `outcome` is taken either way, because it is not cursor-derived: it reports a
  * kick, not an arrival, and delaying it a whole cadence for a reason that does
  * not apply to it would be a bug of its own.
  */
 export function nextProbeState(
-  prev: ProbeState,
+  prev: ProbeAnswer,
   res: ProbeResponse,
-  issuedFor: string | null,
-  currentCursor: string | null,
-): ProbeState {
-  const superseded = issuedFor !== currentCursor
+  issuedFor: ProbeQuestion,
+  current: ProbeQuestion,
+): ProbeAnswer {
+  const superseded = !sameQuestion(issuedFor, current)
   return {
     hasNew: superseded ? prev.hasNew : Boolean(res.hasNew),
+    question: superseded ? prev.question : issuedFor,
     outcome: res.outcome ?? null,
     // Carried through so the consumer can tell WHICH kick this describes. The
     // outcome row is permanent, so a status alone cannot distinguish "my kick
@@ -124,7 +144,12 @@ export function useNewItemsProbe(opts: {
   scope: ResolvedScope
 }): ProbeState {
   const { cursor, windowFloor, scope } = opts
-  const [state, setState] = useState<ProbeState>({ hasNew: false, outcome: null, outcomeJobId: null })
+  const [answer, setAnswer] = useState<ProbeAnswer>({
+    hasNew: false,
+    question: null,
+    outcome: null,
+    outcomeJobId: null,
+  })
 
   // Refs so the polling loop always reads the CURRENT cursor and scope without
   // being torn down and rebuilt on every change. Restarting the loop on each
@@ -145,12 +170,12 @@ export function useNewItemsProbe(opts: {
   floorRef.current = windowFloor
   scopeRef.current = { feed: scope.feed, folder: scope.folder }
 
-  // The dot clears the moment the list is re-read, and this is where that
-  // happens: a list read is the one seam that issues a NEW cursor, so a changed
-  // cursor IS "the user just read". `hasNew` was the answer about the previous
-  // cursor and is stale by construction, so it goes to false without waiting for
-  // the next probe to say so — otherwise the dot would sit there for up to a full
-  // cadence after the tap that was supposed to dismiss it.
+  // The dot clears the moment the list is re-read, and `dotIsUp` below is where
+  // that happens: a list read is the one seam that issues a NEW cursor, so a
+  // changed cursor IS "the user just read". The stored answer is about the previous
+  // cursor and is stale by construction, so the dot goes down in that same render
+  // without waiting for the next probe to say so. Otherwise it would sit there for
+  // up to a full cadence after the tap that was supposed to dismiss it.
   //
   // Keyed on the cursor rather than fired unconditionally from the read, because
   // not every read issues a new question. A read superseded by a newer one
@@ -167,13 +192,10 @@ export function useNewItemsProbe(opts: {
   // window, so there is no longer a dot in that case to preserve. See
   // `listWindowFloor` in `@/lib/unreadSummary`.
   //
-  // A scope change can move the cursor BACKWARDS (a narrow feed's newest
-  // `createdAt` is older than the river's), which also clears. That is safe
-  // rather than lossy because the probe's scope moves with it: the next probe
-  // asks the narrower question against the narrower cursor.
-  useEffect(() => {
-    setState((prev) => (prev.hasNew ? { ...prev, hasNew: false } : prev))
-  }, [cursor])
+  // A scope change clears it too, whether or not the cursor moves with it. That
+  // is safe rather than lossy because the probe's scope moves as well: the next
+  // probe asks about the new scope.
+  const hasNew = dotIsUp(answer, { cursor, scope })
 
   useEffect(() => {
     if (!cursor) return
@@ -184,7 +206,8 @@ export function useNewItemsProbe(opts: {
     const probeOnce = async () => {
       const current = cursorRef.current
       if (!current) return
-      const { feed: f, folder: d } = scopeRef.current
+      const askedScope = scopeRef.current
+      const { feed: f, folder: d } = askedScope
       const qs = new URLSearchParams({ cursor: current })
       // Sent only when the issuing read reported one. Omitted is meaningful to
       // the endpoint (the window held everything), so an absent floor must not
@@ -198,10 +221,12 @@ export function useNewItemsProbe(opts: {
         if (!res.ok || cancelled) return
         const json = (await res.json()) as ProbeResponse
         if (cancelled) return
-        // `cursorRef.current` is read HERE, after the await, so it carries any
-        // list read that landed while this probe was in flight. See
+        // The refs are read HERE, after the await, so they carry any list read
+        // or scope switch that landed while this probe was in flight. See
         // `nextProbeState` for what that comparison decides and why.
-        setState((prev) => nextProbeState(prev, json, current, cursorRef.current))
+        const asked = { cursor: current, scope: askedScope }
+        const now = { cursor: cursorRef.current, scope: scopeRef.current }
+        setAnswer((prev) => nextProbeState(prev, json, asked, now))
       } catch {
         // A failed probe is not an error state worth surfacing: the dot is an
         // ambient hint, and the next tick retries. Showing a failure here would
@@ -256,5 +281,5 @@ export function useNewItemsProbe(opts: {
     // but not a reason to restart it; the ref carries later changes.
   }, [Boolean(cursor)])
 
-  return state
+  return { hasNew, outcome: answer.outcome, outcomeJobId: answer.outcomeJobId }
 }

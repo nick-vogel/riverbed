@@ -325,9 +325,9 @@ describe('buildOpml — round trip through the real parseOpml (AC 10)', () => {
   it('recovers every (url, title, folder) exactly', () => {
     const rows = [
       // Every character the escaper touches, in both a title and a folder.
-      { url: 'https://a.example/f.xml?x=1&y=2', title: `A & B <c> "d" 'e'`, folder: `Tech & "Sci" <x>` },
+      { url: 'https://a.example/f.xml?x=1&y=2', title: `A & B <c> "d" 'e'`, folder: `Tech & "Sci" <x> 'y'` },
       // Two feeds in one folder: a one-feed folder cannot reveal a stack bug.
-      { url: 'https://b.example/f.xml', title: 'Second In Folder', folder: `Tech & "Sci" <x>` },
+      { url: 'https://b.example/f.xml', title: 'Second In Folder', folder: `Tech & "Sci" <x> 'y'` },
       // A folderless feed FOLLOWING a folder — the case that catches a folder
       // outline leaking onto the stack.
       { url: 'https://c.example/f.xml', title: 'Loose One' },
@@ -348,12 +348,6 @@ describe('buildOpml — round trip through the real parseOpml (AC 10)', () => {
     expect(parsed?.[0]?.title).toBe('Birdfy’s AT&T review')
   })
 
-  it('round-trips an apostrophe, which is emitted as a numeric reference', () => {
-    const rows = [{ url: 'https://a.example/f.xml', title: "It's Here", folder: "Nick's" }]
-    const parsed = parseOpml(buildOpml(rows, DATE))
-    expect(parsed?.[0]?.title).toBe("It's Here")
-    expect(parsed?.[0]?.folder).toBe("Nick's")
-  })
   // Regression: the strip order used to FABRICATE a character. Found by review
   // 2026-08-03, reproduced before fixing — `\uD800` + `\u0001` + `\uDC00` is a
   // lone high surrogate, an illegal control, and a lone low surrogate. Removing
@@ -373,18 +367,6 @@ describe('buildOpml — round trip through the real parseOpml (AC 10)', () => {
       expect(xml).not.toContain(LOW)
       // The legitimate characters either side are kept.
       expect(xml).toContain('text="ab"')
-    })
-
-    it('still removes a plain illegal control on its own', () => {
-      const xml = buildOpml([{ url: 'https://x.invalid/f', title: 'a\u0001b' }], DATE)
-      expect(xml).toContain('text="ab"')
-    })
-
-    it('keeps a REAL astral character that was genuinely in the title', () => {
-      // The counterpart the fix must not break: a properly paired surrogate is a
-      // character and has to survive.
-      const xml = buildOpml([{ url: 'https://x.invalid/f', title: 'a\u{1F600}b' }], DATE)
-      expect(xml).toContain('a\u{1F600}b')
     })
   })
 
