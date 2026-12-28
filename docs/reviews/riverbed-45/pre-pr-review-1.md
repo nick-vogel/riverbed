@@ -398,12 +398,21 @@ PR #46 is already open, so read this as "before merge".
 
 ## Remediation: 2026-12-28
 
-This table covers findings 1 to 3 only. The commits for findings 4 to 12 name their finding in the subject, and their rows are not written yet.
+All 12 findings are fixed, one commit each. LOW fixes were approved for this branch. Rows 4 to 12 were written after the fixes, from the commits and the fixer's report, and the re-check runs their tests.
 
 | Finding | Commit | Proof | Comments added | Verify verdict |
 | --- | --- | --- | --- | --- |
 | 1 (MEDIUM) | `f14d897` a rename that did not save threw away the typed name | red to green: `ManageFeedsPanel.test.tsx`, "keeps the typed name in the field when a rename is %s, and closes it once saved", dropped and refused | 0 | proved by execution |
 | 2 (MEDIUM) | `f8eb6e0` a late reply could put a removed passkey back in the list | red to green: `AccountPanel.test.tsx`, "does not bring a removed passkey back when an earlier reload answers last" | 0 | proved by execution |
 | 3 (MEDIUM) | `8c27aaa` a refresh that could not reach the feed said nothing | red to green: `ManageFeedsPanel.test.tsx`, the "unable to fetch the feed" row | 0 | proved by execution |
+| 4 (LOW) | `1b48a1f` a failed refresh of a Reddit feed showed two messages that disagree | `ManageFeedsPanel.test.tsx`, "says only that the refresh failed when the feed is on Reddit" | 0 | for the re-check |
+| 5 (LOW) | `9b6320a` Account said "No passkeys yet." before it had read them | `AccountPanel.test.tsx`, "with no word on passkeys until they are read" | 0 | for the re-check |
+| 6 (LOW) | `79ffd2d` importing an OPML file dropped the feed still being added | `AddFeedDialog.test.tsx`, "still adds the feed when Import is pressed while its folder is being made" | 0 | for the re-check |
+| 7 (LOW) | `818bfdb` a folder delete was refused when a feed in it was being unsubscribed | `folderCascade.test.ts`, 3 cases, and `repro/folder-delete-race.mjs` on a real Mongo: 8 of 12 deletes refused before, 0 of 12 after | 2 | race proved by execution |
+| 8 (LOW) | `8929ea4` one subscription that could not be updated blocked account deletion | `accountDelete.test.ts`, "removes subscriptions before folders". A whole deletion with a broken subscription was not run | 0 | for the re-check |
+| 9 (LOW) | `ff5edbc` the folder lookup had no test in which it fails | `addFeedActions.test.ts`, "findOrCreateFolder, when the create is refused". Two mutations now fail | 0 | proved by mutation |
+| 10 (LOW) | `320a194` two tests claimed more than they checked | `MarketingBlocks.test.tsx` and `ManageFeedsPanel.test.tsx`. Both mutations now fail | 1 | proved by mutation |
+| 11 (LOW) | `6e10d5c` the folder hook's comment gave the wrong reason for `overrideAccess` | comment only | 1, replaced | read |
+| 12 (LOW) | `9c824e4` comment hygiene in the cascade hooks | one comment and one log message | 1, replaced | read |
 
-Checked at `9c824e4`, which also holds the commits for findings 4 to 12: `pnpm typecheck`, `pnpm lint` and `pnpm exec vitest run` (133 files, 1812 tests) passed. So did nine gates on this lane's server, one at a time: `manage-feeds`, `reddit-refresh-notice`, `d-passkey`, `account-prefs`, `folders`, `folder-kebab`, `feeds-add`, `account-delete` and `waitlist`. The static gates `optimistic-sources`, `emdash-oracle`, `module-boundary` and `video-shared-fixture` passed too.
+Checked at `9c824e4`: `pnpm typecheck`, `pnpm lint` and `pnpm exec vitest run` (133 files, 1812 tests) passed. So did nine gates on this lane's server, one at a time: `manage-feeds`, `reddit-refresh-notice`, `d-passkey`, `account-prefs`, `folders`, `folder-kebab`, `feeds-add`, `account-delete` and `waitlist`. The static gates `optimistic-sources`, `emdash-oracle`, `module-boundary` and `video-shared-fixture` passed too.
