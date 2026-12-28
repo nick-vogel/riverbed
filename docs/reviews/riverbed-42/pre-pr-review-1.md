@@ -35,6 +35,8 @@
 
 - Waitlist: restore the check as it was, and hold it with a hydration test. Precedent for the test: `src/app/_frontend/demoTheme.test.tsx`. Reading the field's own value is finding 2, a behaviour change with its own issue.
 - The save call: `sendSave` and `resaveFromOutbox` stay two functions that share `jsonInit`. They read the reply differently on purpose (`src/app/_frontend/readerServerAdapter.ts`, comment above `resaveFromOutbox`), so merging them would change behaviour.
+- Waitlist test: the stubbed route refuses the email, because an accepted one also fires the `waitlist_submit` analytics event.
+- System theme: `getImplicitPreference` is the one place the theme module asks. The inline script keeps its own copy, because it runs before any module loads.
 
 ## Confirmed Issues
 
@@ -271,3 +273,25 @@ The branch adds no tests, so the base-checkout check does not apply. It removes 
 ## Verdict
 
 **Not ready.** Finding 1 has to be fixed, and the mailbox gates have to pass. Findings 3 to 7 are small and belong on this branch, because they finish what the issue asks for, but none of them blocks the PR. Finding 2 is a follow-up issue.
+
+## Remediation: 2026-12-28
+
+Scope for this round: findings 1, 3, 4, 5 and 7.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `7761979` the waitlist form sent an empty email when the field was filled before hydration | red to green: `pnpm exec vitest run src/components/MarketingBlocks.test.tsx`, and the repro | 0 in the component; the new test file has a header and one line on its stub | proved by execution |
+| 2 (MEDIUM) | none | none | 0 | skipped: a follow-up issue, because it changes what people see |
+| 3 (LOW) | `00d1c37` the theme module kept the branch that cannot run | the brief's grep finds nothing; theme tests pass | 0 | proved by execution, except `reader.tsx:3104`, left for after PR #27 |
+| 4 (LOW) | `c0383b4` two tests still covered removed code | both files pass; without `lastDismissAt = now` in `noteKickWarningDismissedByTap` the kept test fails | 0 (one reworded) | proved by execution |
+| 5 (LOW) | `e894500` the empty state held text and a fallback that no caller reached | the brief's grep finds nothing; typecheck and `gate-empty-states` pass | 0 | proved by execution |
+| 6 (LOW) | none | none | 0 | skipped: `reader.tsx` waits for PR #27 |
+| 7 (LOW) | `11d8cd3` a test comment quoted a call that moved | read against `ReaderToolbar.tsx:42` | 0 (one corrected) | not applicable |
+
+No verify agent ran: no fix is HIGH or CRITICAL, none touches a shared computation core, and each behaviour proof was executed.
+
+**Checks after the fixes:** typecheck, lint and the production build pass. `pnpm test` passes, 127 files and 1741 tests, on lane values rather than the secrets file.
+
+**Gates, one at a time on this lane's server:** 22 of 23 pass: every gate under "Before opening the PR" except `gate-fetch-status`, plus `gate-waitlist`, `gate-waitlist-anchor` and `gate-demo-chrome`.
+
+**Open: `gate-fetch-status` failed 2 of 2 runs.** Legs A to F pass. Leg G stops both times at the click on a row's Save button, because the row's text covers the button. Leg G is known to be flaky on main, but main was not run here, so this does not show that the branch is clear. The legs after that click did not run.
