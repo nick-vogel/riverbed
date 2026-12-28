@@ -12,11 +12,8 @@ import { subredditPlaceholderTitle } from './redditCanonical'
 // AC 17: ADDING A SUBREDDIT NEVER CONTACTS REDDIT.
 //
 // Kept in its own file rather than bolted onto `feedActions.test.ts` because
-// this one needs a very different fake payload: it has to observe what was
-// written, and to distinguish a NEW feed doc from a REUSED one. (The original
-// reason given here was that the other file is "about the HEARTBEAT contract".
-// That contract is gone, along with the heartbeat, but the fixture argument was
-// always the load-bearing half and it still holds.)
+// this one needs a different fake payload: one that can present an EXISTING feed
+// doc and a pool of items, to tell a NEW feed doc from a REUSED one.
 //
 // The network half is stubbed. See the `beforeEach` below for what arms it.
 vi.mock('./feedFetcher', async (importOriginal) => ({
