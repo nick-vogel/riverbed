@@ -5,15 +5,14 @@ import { toastStateKey } from '../../components/ui/touchAutoDismiss'
 type Mod = typeof import('./kickWarning')
 let KICK_WARNING_DURATION_MS: Mod['KICK_WARNING_DURATION_MS']
 let nextKickWarningDuration: Mod['nextKickWarningDuration']
-let kickWarningStanding: Mod['kickWarningStanding']
 let noteKickWarningClosed: Mod['noteKickWarningClosed']
 let noteKickWarningDismissedByTap: Mod['noteKickWarningDismissedByTap']
 let scheduleKickWarning: Mod['scheduleKickWarning']
 let TOAST_RERAISE_DELAY_MS: Mod['TOAST_RERAISE_DELAY_MS']
 
 describe('kickWarning', () => {
-  // The warning's window, its standing flag and its duration alternation are all
-  // module state that outlives any component. The fresh-module-instance idiom
+  // The warning's window and its duration alternation are both module
+  // state that outlives any component. The fresh-module-instance idiom
   // below is stated in full at the top of `src/lib/conversionCache.test.ts`.
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -21,7 +20,6 @@ describe('kickWarning', () => {
     ;({
       KICK_WARNING_DURATION_MS,
       nextKickWarningDuration,
-      kickWarningStanding,
       noteKickWarningClosed,
       noteKickWarningDismissedByTap,
       scheduleKickWarning,
@@ -45,7 +43,6 @@ describe('kickWarning', () => {
     const raise = vi.fn()
     expect(scheduleKickWarning(raise, 1_000)).toBe(0)
     expect(raise).toHaveBeenCalledTimes(1)
-    expect(kickWarningStanding()).toBe(true)
   })
 
   it('DELAYS a raise even when the tap dismissed nothing — the walkthrough bug', () => {
@@ -60,7 +57,7 @@ describe('kickWarning', () => {
     // Nick saw the symptom at the walkthrough; the browser gate measured the
     // warning living ~206ms instead of its 4s band. Every tap-clear issues a
     // dismiss, so every tap-clear has to open the window.
-    expect(noteKickWarningDismissedByTap(1_000)).toBe(false)
+    noteKickWarningDismissedByTap(1_000)
     const raise = vi.fn()
     expect(scheduleKickWarning(raise, 1_000)).toBe(400)
     expect(raise).not.toHaveBeenCalled()
@@ -68,19 +65,11 @@ describe('kickWarning', () => {
     expect(raise).toHaveBeenCalledTimes(1)
   })
 
-  it('still reports whether a warning actually stood, for callers that care', () => {
-    expect(noteKickWarningDismissedByTap(1_000)).toBe(false)
-    scheduleKickWarning(vi.fn(), 2_000)
-    vi.advanceTimersByTime(400)
-    expect(noteKickWarningDismissedByTap(3_000)).toBe(true)
-  })
-
   it('defers a raise that follows a tap which DID dismiss a standing warning', () => {
     const first = vi.fn()
     scheduleKickWarning(first, 1_000)
-    expect(kickWarningStanding()).toBe(true)
 
-    expect(noteKickWarningDismissedByTap(2_000)).toBe(true)
+    noteKickWarningDismissedByTap(2_000)
     const second = vi.fn()
     // This is the AC's verify case: a warning stood, the tap's enqueue failed.
     expect(scheduleKickWarning(second, 2_000)).toBe(400)
@@ -90,7 +79,6 @@ describe('kickWarning', () => {
     expect(second).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
     expect(second).toHaveBeenCalledTimes(1)
-    expect(kickWarningStanding()).toBe(true)
   })
 
   it('waits only the REMAINING window when the enqueue itself took time', () => {
@@ -129,7 +117,7 @@ describe('kickWarning', () => {
     // Mid-defer nothing is standing, but this tap still issues a dismiss whose
     // rAF is in flight, so the window restarts from HERE rather than from the
     // original dismiss at 2_000.
-    expect(noteKickWarningDismissedByTap(2_100)).toBe(false)
+    noteKickWarningDismissedByTap(2_100)
     const raise = vi.fn()
     expect(scheduleKickWarning(raise, 2_300)).toBe(200)
   })
@@ -181,18 +169,16 @@ describe('kickWarning', () => {
   it('treats an auto-close as opening the same window', () => {
     scheduleKickWarning(vi.fn(), 1_000)
     noteKickWarningClosed(4_000)
-    expect(kickWarningStanding()).toBe(false)
     const raise = vi.fn()
     expect(scheduleKickWarning(raise, 4_000)).toBe(400)
   })
 
-  it('reports nothing standing after a close, but the tap still opens the window', () => {
+  it('a tap after a close still opens the window', () => {
     scheduleKickWarning(vi.fn(), 1_000)
     noteKickWarningClosed(4_000)
-    // Nothing stands, so the tap reports false...
-    expect(noteKickWarningDismissedByTap(9_000)).toBe(false)
-    // ...and it STILL opens the window, because it still issued a dismiss whose
-    // rAF can flag a toast raised in the same frame. The close at 4_000 is long
+    noteKickWarningDismissedByTap(9_000)
+    // Nothing stands, and the tap STILL opens the window, because it still issued
+    // a dismiss whose rAF can flag a toast raised in the same frame. The close at 4_000 is long
     // gone; the tap at 9_000 is what the wait is measured from.
     const raise = vi.fn()
     expect(scheduleKickWarning(raise, 9_000)).toBe(400)
