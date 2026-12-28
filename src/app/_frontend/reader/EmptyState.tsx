@@ -22,12 +22,9 @@ interface EmptyAction {
 }
 interface EmptySoftLink {
   label: string
-  id?: string
 }
 interface EmptyStateProps {
   variant?: EmptyStateVariant
-  glyph?: Glyph
-  tone?: EmptyTone
   title?: string
   body?: string
   /** primary CTA button; all-caught-up intentionally has none */
@@ -36,8 +33,8 @@ interface EmptyStateProps {
   link?: EmptySoftLink | null
   /** tighter padding + smaller type for inline/panel use */
   compact?: boolean
-  onAction?: (id?: string) => void
-  onLink?: (id?: string) => void
+  onAction?: () => void
+  onLink?: () => void
 }
 
 const GLYPH_ICON: Record<Glyph, LucideIcon> = {
@@ -79,7 +76,7 @@ const PRESETS: Record<EmptyStateVariant, { glyph: Glyph; tone: EmptyTone; title:
     tone: 'muted',
     title: 'Nothing unread here',
     body: 'Every story in this feed has been read. Switch to All to see them again.',
-    link: { label: 'Show all stories', id: 'show-all' },
+    link: { label: 'Show all stories' },
   },
   'no-saved': {
     glyph: 'star',
@@ -111,8 +108,6 @@ const PRESETS: Record<EmptyStateVariant, { glyph: Glyph; tone: EmptyTone; title:
 export function EmptyState(props: EmptyStateProps) {
   const preset = PRESETS[props.variant ?? 'all-caught-up']
   const {
-    glyph = preset.glyph,
-    tone = preset.tone,
     title = preset.title,
     body = preset.body,
     action = preset.action ?? null,
@@ -122,8 +117,8 @@ export function EmptyState(props: EmptyStateProps) {
     onLink,
   } = props
 
-  const t = TONE[tone]
-  const Icon = GLYPH_ICON[glyph]
+  const t = TONE[preset.tone]
+  const Icon = GLYPH_ICON[preset.glyph]
 
   return (
     <div
@@ -159,7 +154,7 @@ export function EmptyState(props: EmptyStateProps) {
           type="button"
           data-testid="empty-action"
           data-action-id={action.id}
-          onClick={() => onAction?.(action.id)}
+          onClick={() => onAction?.()}
           className={`inline-flex items-center gap-2 whitespace-nowrap rounded-md font-semibold transition-[filter] hover:brightness-95 ${
             compact ? 'mt-3.5 px-4 py-2 text-[0.8rem]' : 'mt-[22px] px-5 py-2.5 text-sm'
           } ${
@@ -177,8 +172,7 @@ export function EmptyState(props: EmptyStateProps) {
         <button
           type="button"
           data-testid="empty-link"
-          data-link-id={link.id}
-          onClick={() => onLink?.(link.id)}
+          onClick={() => onLink?.()}
           className={`rounded-sm px-1.5 py-1 font-semibold text-primary hover:underline ${compact ? 'mt-3 text-[0.8rem]' : 'mt-[18px] text-sm'}`}
         >
           {link.label}

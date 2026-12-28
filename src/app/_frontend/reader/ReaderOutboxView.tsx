@@ -139,7 +139,7 @@ export function ReaderOutboxView({
             variant="no-saved"
             title="Your outbox is empty"
             body="Saved stories wait here until they sync to your vault. Nothing is waiting right now."
-            link={{ label: 'Back to unread', id: 'back-to-unread' }}
+            link={{ label: 'Back to unread' }}
             onLink={onBackToUnread}
           />
         ) : (

@@ -56,7 +56,7 @@ export function ReaderHistoryView({ history, selectedId, onOpen, onMarkUnread, o
           variant="no-unread"
           title="Nothing read yet"
           body="Stories you read land here, so you can find your way back to one. Go read something first."
-          link={{ label: 'Back to unread', id: 'back-to-unread' }}
+          link={{ label: 'Back to unread' }}
           onLink={onBackToUnread}
         />
       ) : (
