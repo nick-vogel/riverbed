@@ -148,8 +148,6 @@ export function subscribeThemePref(onChange: (pref: ThemePref) => void): () => v
   }
 }
 
-export const defaultTheme = 'light'
-
 export const getImplicitPreference = (): Theme | null => {
   const mediaQuery = '(prefers-color-scheme: dark)'
   const mql = window.matchMedia(mediaQuery)
