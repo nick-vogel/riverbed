@@ -26,7 +26,7 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { requireLane } from './lib/lane.mjs'
 

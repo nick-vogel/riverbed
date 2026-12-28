@@ -19,13 +19,6 @@ import { runFromRepoRoot } from './lib/repo-root.mjs'
 runFromRepoRoot()
 
 let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
 
 // Unit-style assertions (token substitution, filename grammar, fallback
 // behavior) live in src/lib/captureTemplate.test.ts — run via vitest here
