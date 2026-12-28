@@ -7,7 +7,7 @@
 // prompt is a stub too. WHAT THIS CANNOT OBSERVE: that the server stores or removes
 // a passkey. `scripts/gate-d-passkey.mjs` does that with a virtual authenticator.
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderDom } from '../../test/renderDom'
@@ -117,6 +117,25 @@ describe('changing a passkey', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.queryByText(LIST_FAILED)).toBeNull())
     expect(names()).toEqual(['Phone'])
+  })
+
+  it('does not bring a removed passkey back when an earlier reload answers last', async () => {
+    await open()
+    const held: ((answer: Response) => void)[] = []
+    answers['/auth/passkey/list-user-passkeys'] = () => new Promise((answer) => held.push(answer))
+    answers['/auth/passkey/delete-passkey'] = async () => Response.json({ status: true })
+    removeLaptop()
+    await waitFor(() => expect(held).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(held).toHaveLength(2))
+
+    await act(async () => {
+      held[1]!(Response.json([]))
+      await new Promise((done) => setTimeout(done, 50))
+      held[0]!(Response.json([{ id: 'key-2', name: 'Phone' }]))
+      await new Promise((done) => setTimeout(done, 50))
+    })
+    expect(names()).toEqual([])
   })
 
   it.each(broken)('reports an added passkey, and a reload that was %s on its own', async (_how, answer) => {

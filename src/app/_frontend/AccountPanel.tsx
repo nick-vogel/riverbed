@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import { authClient } from '../../lib/authClient'
 import { asVoidHandler } from '../../lib/asVoidHandler'
@@ -159,10 +159,13 @@ export function AccountPanel({
   const [prefs, setPrefs] = useState<PrefValues>(PREF_DEFAULTS)
   const [prefBusy, setPrefBusy] = useState<UserPrefField | null>(null)
 
+  const latestPasskeyRead = useRef(0)
   // Reports its own failure and never rejects, so a passkey change is judged on its
   // own answer. A failed read keeps the list that is on screen.
   const refreshPasskeys = async () => {
+    const read = ++latestPasskeyRead.current
     const res = await authClient.passkey.listUserPasskeys().catch(() => null)
+    if (read !== latestPasskeyRead.current) return
     const failed = !res || Boolean(res.error)
     setPasskeyListFailed(failed)
     if (!failed) setPasskeys(res.data ?? [])
