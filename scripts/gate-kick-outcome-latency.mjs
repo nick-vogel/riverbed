@@ -131,7 +131,6 @@ await mongo.connect()
 const db = mongo.db()
 await db.collection('rateLimit').deleteMany({})
 await db.collection('authOtpCounters').deleteMany({})
-await db.collection('feedFetchClaims').deleteMany({})
 
 const stamp = Date.now()
 const email = `gate-outcome-latency-${stamp}@riverbed.test`
