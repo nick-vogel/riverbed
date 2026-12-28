@@ -346,3 +346,21 @@ For item 3 of the issue, the failing-first tests are in `AddFeedDialog.test.tsx`
 ## Verdict
 
 **Not ready.** Findings 1, 2, 3 and 4 must be fixed before the PR opens. Finding 5 belongs with finding 2, because both change the same lines. Findings 6, 7 and 8 can ship as follow-ups.
+
+## Remediation — 2026-12-28
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `68e467d` Offer a folder in Add feed only while it is open | red→green: `pnpm exec vitest run src/app/_frontend/addFeedFolder.test.tsx` and repro "Finding 1" | 0 on the fix, 2 lines in the new test | proved by execution |
+| 2 (MEDIUM) and 5 (LOW) | `02c970d` Keep the feed list on screen when a reload fails | red→green: `pnpm exec vitest run src/app/_frontend/ManageFeedsPanel.test.tsx` and repros "Finding 2" and "Finding 5" | 0 | proved by execution |
+| 3 (MEDIUM) | `c4fa46b` Show the feeds when only the unread counts fail | red→green: `pnpm exec vitest run src/app/_frontend/ManageFeedsPanel.test.tsx` and repro "Finding 3" | 0 | proved by execution |
+| 4 (MEDIUM) | `6b3db7a` Move on when m un-reads a Recently read story on /demo | red→green: `pnpm exec vitest run src/app/_frontend/demoReading.test.tsx` and repro "Finding 4" | 2 trailing: the `void` reason, and one in the test | proved by execution |
+| 6, 7, 8 (LOW) | not worked | | | deferred by the remediation scope |
+
+After the last fix, `pnpm typecheck`, `pnpm lint` and `pnpm test` (125 files, 1,731 tests) pass, and so do repros 1 to 5. These gates passed live on this lane, one at a time: `gate-manage-feeds`, `gate-sidebar`, `gate-feeds-add`, `gate-demo-reading` and `gate-demo-shortcuts`. The review could not run the first two. Every result is from Node 26.3.0, below the `engines` range. No verify agent ran, because every worked finding is MEDIUM or LOW and was proved by execution.
+
+For finding 4, two of the new tests are controls that pass before the fix: a failed `m` stays on the story, and Mark unread on a row opens nothing. Each was seen to fail with its guard removed.
+
+### Known regressions, deferred
+
+None.
