@@ -5491,13 +5491,15 @@ function ReaderPage() {
       }
     }
     const mountedRows = () => list.querySelectorAll<HTMLElement>('[data-item-id]')
-    const report = (entries: IntersectionObserverEntry[]) => {
+    const report = (entries: IntersectionObserverEntry[], reshaping = false) => {
+      const listTop = list.getBoundingClientRect().top
       for (const entry of entries) {
         const id = (entry.target as HTMLElement).dataset.itemId
         if (!id) continue
         const bottom = entry.boundingClientRect.bottom - (entry.rootBounds?.top ?? 0)
         if (entry.isIntersecting) {
-          if (!seen.has(id)) seen.set(id, bottom + list.scrollTop)
+          const seenAt = reshaping || !entry.target.isConnected ? bottom : entry.target.getBoundingClientRect().bottom - listTop
+          if (!seen.has(id)) seen.set(id, seenAt + list.scrollTop)
           continue
         }
         const wasScrolledPast = bottom < 0 && (seen.get(id) ?? Infinity) < list.scrollTop
@@ -5532,7 +5534,7 @@ function ReaderPage() {
     // this is right by the time a row is judged. Reports still waiting are about the
     // old shape, so they are judged first, by the old places.
     const reshaped = new ResizeObserver(() => {
-      report(observer.takeRecords())
+      report(observer.takeRecords(), true)
       const before = [...seen]
       seen.clear()
       recordOnScreen(mountedRows())

@@ -828,6 +828,14 @@ describe('River and a list that moves by itself', () => {
     expect(marked).toEqual(['item-0', 'item-1', 'item-2', 'item-3', 'item-4', 'item-5', 'item-6'])
   })
 
+  it('marks the articles that came on screen and left it before the page heard of either', async () => {
+    await mountRiver('grid', 'river')
+    setScroll(CARD * 3)
+    observers.forEach((o) => o.see())
+    await scrollTo(CARD * 7 + 10)
+    expect(marked).toEqual(['item-0', 'item-1', 'item-2', 'item-3', 'item-4', 'item-5', 'item-6'])
+  })
+
   it('marks an article that the page moved back on screen for a moment, reported after it was passed', async () => {
     await mountRiver('grid', 'river')
     await scrollTo(CARD * 2 + 10)
