@@ -95,3 +95,29 @@ describe.each([
     expect(rows.size).toBe(total)
   })
 })
+
+describe('seed-blog-posts.mjs, with a post that was edited in the admin', () => {
+  beforeEach(() => rows.set('save-with-why', 'Edited in the admin'))
+
+  it('leaves it alone, says so, and creates the others', async () => {
+    const { status, out } = await run('seed-blog-posts.mjs')
+    expect(status).toBe(0)
+    expect(rows.get('save-with-why')).toBe('Edited in the admin')
+    expect([...rows.keys()].sort()).toEqual([...BLOG_SLUGS].sort())
+    expect(out).toMatch(/left alone\s+save-with-why/)
+  })
+
+  it('writes it, and only it, when its slug is named', async () => {
+    const { status } = await run('seed-blog-posts.mjs', 'save-with-why')
+    expect(status).toBe(0)
+    expect([...rows.keys()]).toEqual(['save-with-why'])
+    expect(rows.get('save-with-why')).not.toBe('Edited in the admin')
+  })
+
+  it('refuses a slug it does not know, and writes nothing', async () => {
+    const { status, out } = await run('seed-blog-posts.mjs', 'save-with-why', 'save-with-wy')
+    expect(status).toBe(1)
+    expect(out).toContain('unknown post(s): save-with-wy. Known: ')
+    expect([...rows]).toEqual([['save-with-why', 'Edited in the admin']])
+  })
+})
