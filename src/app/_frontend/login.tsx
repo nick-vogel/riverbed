@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import { MarketingLayout } from '../../components/MarketingLayout'
 import { authClient } from '../../lib/authClient'
@@ -44,6 +44,7 @@ function Login() {
   const [stage, setStage] = useState<Stage>('email')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const acted = useRef(false)
   const [registrationOpen, setRegistrationOpen] = useState(true)
 
   useEffect(() => {
@@ -61,7 +62,9 @@ function Login() {
     if (!linkError) return
     address.searchParams.delete('error')
     window.history.replaceState(window.history.state, '', address)
-    const explain = () => setError(signInLinkError(linkError))
+    const explain = () => {
+      if (!acted.current) setError(signInLinkError(linkError))
+    }
     // Somebody who is signed in does not need the link. No answer counts as signed out.
     fetch('/api/users/me', { credentials: 'include' })
       .then((r) => r.json())
@@ -73,6 +76,7 @@ function Login() {
   }, [])
 
   const sendMagicLink = async () => {
+    acted.current = true
     setBusy(true)
     setError(null)
     const r = await authPost('/sign-in/magic-link', {
@@ -86,6 +90,7 @@ function Login() {
   }
 
   const sendCode = async () => {
+    acted.current = true
     setBusy(true)
     setError(null)
     const r = await authPost('/email-otp/send-verification-otp', { email, type: 'sign-in' })
@@ -192,6 +197,7 @@ function Login() {
                   variant="ghost"
                   disabled={busy}
                   onClick={asVoidHandler(async () => {
+                    acted.current = true
                     setError(null)
                     // CAUGHT: the auth client answers an HTTP error as
                     // `res.error`, and a dropped request as a rejection. Both
