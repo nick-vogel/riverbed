@@ -214,7 +214,6 @@ describe('fetchAndDiscover', () => {
     ['href= inside another value', `<link ${FEED} title="the href=/wrong feed" href="/feed">`, '/feed'],
     ['an empty href, then a good link', `<link ${FEED} href=""><link ${FEED} href="/feed">`, '/feed'],
     ['a blank href, then a good link', `<link ${FEED} href=" "><link ${FEED} href="/feed">`, '/feed'],
-    ['a broken address, then a good link', `<link ${FEED} href="http://&#91;"><link ${FEED} href="/feed">`, '/feed'],
     ['a number code in the type', '<link rel="alternate" type="application/rss&#43;xml" href="/feed">', '/feed'],
     ['an address of 1,024 characters', `<link ${FEED} href="/${'a'.repeat(1_023)}">`, `/${'a'.repeat(1_023)}`],
     ['an address of 1,025 characters, then a good link', `<link ${FEED} href="/${'a'.repeat(1_024)}"><link ${FEED} href="/feed">`, '/feed'],
@@ -226,6 +225,7 @@ describe('fetchAndDiscover', () => {
     ['empty', 'href=""'],
     ['empty, no quotes', 'href='],
     ['broken', 'href="http://&#91;"'],
+    ['broken, then a good link', `href="http://&#91;"><link ${FEED} href="/feed"`],
     ['only on data-href', 'data-href="/wrong"'],
   ])('reports no feed link when the address is %s', async (_label, href) => {
     expect(await discoverIn(`<link ${FEED} ${href}>`)).toEqual({ error: 'no feed link found' })

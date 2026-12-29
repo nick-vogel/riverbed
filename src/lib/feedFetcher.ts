@@ -973,8 +973,10 @@ export const fetchAndDiscover = async (
       if (!/rel=["']?alternate["']?/i.test(tag)) continue
       if (!/application\/(rss|atom)\+xml/i.test(decodeEntities(tag))) continue
       const href = hrefOf(tag)
-      const feedUrl = href && href.length <= LINK_MAX && URL.parse(href, finalUrl)
-      if (feedUrl) return { feedUrl: feedUrl.toString() }
+      if (!href || href.length > LINK_MAX) continue
+      const feedUrl = URL.parse(href, finalUrl)
+      if (!feedUrl) break
+      return { feedUrl: feedUrl.toString() }
     }
     return { error: 'no feed link found' }
   } catch (err) {
