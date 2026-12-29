@@ -137,8 +137,8 @@ const CAP = 1_000_000
 const huge = await mkFixture('overcap', 'https://en.wikipedia.org/wiki/List_of_Latin_phrases_(full)')
 await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed: huge.feedId } })
 
-// JSDOM + Readability on a document this size is slow; the open route is
-// deliberately unbounded (unlike the save path), so give it real room.
+// JSDOM + Readability on a document this size is slow, and the open route bounds
+// the parse but not the fetch, so give it real room.
 const hugeRes = await ctx.request.post(`${BASE}/app-items/${huge.itemId}/open`, { timeout: 120_000 })
 assert(hugeRes.status() === 200, `an over-cap article opens: HTTP 200, not a throw (${hugeRes.status()})`)
 const hugeBody = hugeRes.ok() ? await hugeRes.json() : {}

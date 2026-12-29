@@ -85,10 +85,19 @@ Lists the token owner's **pending** entries (not yet acked). Ordered oldest firs
   your template never wrote. Your why-line and the article content keep their line breaks.
 - **`renderedMarkdown` is rendered WHEN YOU POLL, not when the save was made.** Change
   your capture template and the next poll returns already-pending entries in the new
-  format, with no need to re-save anything. Two polls of an unchanged outbox return
-  byte-identical bodies. If the article cannot be loaded at read time (it was deleted,
-  say) the entry falls back to the snapshot stored at save time, so an entry is never
-  dropped and never errors.
+  format, with no need to re-save anything. If the article cannot be loaded at read time
+  (it was deleted, say), or its conversion was stopped because it took too long, needed
+  too much memory or gave too long a result, the entry falls back to the snapshot stored
+  at save time, in the format it had then. The snapshot may not hold the article. If the
+  server is too busy to extract or convert an article at that moment, or the request for
+  the page has to wait too long for its turn at the site, the entry is left out of that
+  response, stays pending, and is tried again on a later poll. The same happens when the
+  site answers `429` or `503`, for at most 4 polls: on the 5th such answer the entry is
+  delivered without its article. A later poll delivers an entry with its article, or
+  without it when the article itself cannot be fetched, extracted or converted. So an entry is never dropped, a response can hold fewer entries
+  than are pending, and an empty list can be temporary: keep polling on your usual
+  schedule. Two polls of an unchanged outbox return byte-identical bodies, except for an
+  entry that one of them left out or served from its snapshot.
 - `suggestedFilename`, by contrast, is fixed **at save time and never changes**,
   which is what lets you treat it as an identity: the same entry always suggests the
   same filename, so re-polling cannot make you write one capture to two files. It
@@ -97,14 +106,18 @@ Lists the token owner's **pending** entries (not yet acked). Ordered oldest firs
   with no path separators).
 - `extraction` in the header reports what the body actually contains: `ok` (the article
   is here), `empty` (extraction worked but the page converted to nothing, e.g.
-  image-only), `failed` (the fetch or parse failed), `none` (never attempted, including
-  an entry with no URL). A capture is always delivered, with or without the article.
+  image-only), `failed` (the fetch or parse failed, or the conversion was stopped when the
+  save was made; in that last case `{{content}}` holds a line that says so and links to
+  the source, if your template uses it), `none` (never attempted, including an entry with
+  no URL). A capture is always delivered in the end, with or without the article.
 - **Ordering and paging:** oldest first, so writing entries in the order returned
-  preserves the order they were saved in. **A single response returns at most 50
+  preserves the order they were saved in, except that an entry left out of one response
+  arrives in a later one. **A single response returns at most 50
   entries.** Ack what you have and poll again to reach the rest, repeating until a
-  poll comes back empty. Every entry in a response is rendered at that moment, so
-  draining by paging never hands you a stale one; there is no tail served from an
-  older format.
+  poll comes back empty. That ends one round and does not prove that nothing is pending,
+  because an entry can have been left out. Every entry in a response is rendered at that
+  moment, apart from the snapshot case above, so draining by paging never hands you a
+  stale one just because it was far down the list.
 - Acked entries never reappear in this list.
 
 ### `POST /app-outbox/:id/ack`

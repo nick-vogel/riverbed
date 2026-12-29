@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { runArticleJob } from '../lib/articleWorker'
+import { fetchPageHtml } from '../lib/feedFetcher'
+
 // POST /app-save, on the branch that RE-SAVES an item the user already saved.
 //
 // The route's own header promises that a failed Saves write answers with a 500.
@@ -31,8 +34,9 @@ const update = vi.fn()
 const create = vi.fn()
 const find = vi.fn()
 const findByID = vi.fn()
+const updateOne = vi.fn()
 
-const payload = { update, create, find, findByID }
+const payload = { update, create, find, findByID, db: { updateOne } }
 const req = { marker: 'req' }
 const user = { id: 'u1' }
 
@@ -46,6 +50,17 @@ const applyItemStateAction = vi.fn(async (..._args: unknown[]) => ({ ok: true as
 vi.mock('./app-items.mark', () => ({
   applyItemStateAction: (...args: unknown[]) => applyItemStateAction(...args),
 }))
+
+// Spied, not stubbed: the real worker converts, except where a test needs it to fail.
+vi.mock('../lib/articleWorker', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/articleWorker')>()
+  return { ...actual, runArticleJob: vi.fn(actual.runArticleJob) }
+})
+
+vi.mock('../lib/feedFetcher', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/feedFetcher')>()
+  return { ...actual, fetchPageHtml: vi.fn() }
+})
 
 const ITEM = {
   id: 'i1',
@@ -75,6 +90,8 @@ const call = async (): Promise<Response> => {
 
 describe('POST /app-save — re-saving an item that already has a save', () => {
   beforeEach(() => {
+    // The conversion cache lives in its module.
+    vi.resetModules()
     vi.clearAllMocks()
     findByID.mockResolvedValue(ITEM)
     find.mockImplementation(async ({ collection }: { collection: string }) =>
@@ -120,5 +137,150 @@ describe('POST /app-save — re-saving an item that already has a save', () => {
     // with `overrideAccess: true` would let one user's re-save reach another
     // user's row by id.
     expect(update.mock.calls[0][0]).toMatchObject({ collection: 'saves', id: 'save-1', overrideAccess: false, req })
+  })
+
+  it('converts the article on the worker, and stores it', async () => {
+    await call()
+    expect(vi.mocked(runArticleJob).mock.calls.map(([job]) => job)).toEqual([
+      { kind: 'convert', html: ITEM.extractedHtml },
+    ])
+    expect(vi.mocked(runArticleJob).mock.calls[0][1].owner).toBe(user.id)
+    expect(update.mock.calls[0][0].data.renderedMarkdown).toContain('Body text.')
+  })
+
+  it('converts a stored article once, however many times it is saved', async () => {
+    await call()
+    await call()
+    expect(runArticleJob).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[1][0].data.renderedMarkdown).toContain('Body text.')
+  })
+
+  it.each([true, false])('still saves, and says in the note that the article is missing, when the conversion fails (retryable: %s)', async (retryable) => {
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'stopped', retryable })
+    const res = await call()
+
+    expect(res.status).toBe(200)
+    const { renderedMarkdown } = update.mock.calls[0][0].data
+    expect(renderedMarkdown).toContain('worth keeping')
+    expect(renderedMarkdown).not.toContain('Body text.')
+    expect(renderedMarkdown).toContain('extraction: failed')
+    expect(renderedMarkdown).toContain(`[This article could not be converted. Full article at ${ITEM.url}]`)
+  })
+})
+
+describe('POST /app-save: an article that could not be extracted at save time', () => {
+  const itemWrites = () =>
+    [...update.mock.calls, ...updateOne.mock.calls].filter(([args]) => args.collection === 'items').map(([args]) => args.data)
+
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    findByID.mockResolvedValue({ ...ITEM, extractionStatus: 'none', extractedHtml: null })
+    find.mockResolvedValue({ docs: [] })
+    create.mockImplementation(async ({ data }: { data: object }) => ({ ...data, id: 'save-1' }))
+    update.mockResolvedValue(EXISTING_SAVE)
+    vi.mocked(fetchPageHtml).mockResolvedValue({ html: 'the page', finalUrl: ITEM.url })
+  })
+
+  it('marks a new save for another try, and writes nothing to the shared item, when the server was busy', async () => {
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'busy', retryable: true })
+    expect((await call()).status).toBe(200)
+    expect(create.mock.calls[0][0].data.articlePending).toBe(true)
+    expect(itemWrites()).toEqual([])
+  })
+
+  it('marks the save, and writes nothing to the shared item, when the site refuses for now', async () => {
+    vi.mocked(fetchPageHtml).mockResolvedValue({ error: 'HTTP 503', status: 503 })
+    expect((await call()).status).toBe(200)
+    expect(create.mock.calls[0][0].data).toMatchObject({ articlePending: true, refusedPolls: 0 })
+    expect(itemWrites()).toEqual([])
+  })
+
+  it('marks a re-save the same way', async () => {
+    find.mockImplementation(async ({ collection }: { collection: string }) => ({
+      docs: collection === 'saves' ? [EXISTING_SAVE] : [],
+    }))
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'busy', retryable: true })
+    expect((await call()).status).toBe(200)
+    expect(update.mock.calls[0][0]).toMatchObject({ collection: 'saves', data: { articlePending: true } })
+  })
+
+  it('stores the failure and does not mark the save when the page itself cannot be extracted', async () => {
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'timed out', retryable: false })
+    expect((await call()).status).toBe(200)
+    expect(create.mock.calls[0][0].data.articlePending).toBe(false)
+    expect(itemWrites()).toEqual([expect.objectContaining({ extractionStatus: 'failed' })])
+  })
+
+  it('leaves its conversion where the outbox looks for it, under the time that was stored', async () => {
+    const extractedAt = '2026-01-03T00:00:00.000Z'
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'ok', output: '<p>The article.</p>' })
+    update.mockImplementation(async ({ data }: { data: object }) => ({ ...data, id: 'i1', extractedAt }))
+    await call()
+    const { getConvertedMarkdown } = await import('../lib/conversionCache')
+    vi.mocked(runArticleJob).mockClear()
+
+    expect(await getConvertedMarkdown('i1', extractedAt, '<p>The article.</p>', 'u1')).toContain('The article.')
+    expect(runArticleJob).not.toHaveBeenCalled()
+  })
+
+  it('marks the save when it has the article and could not store it on the item', async () => {
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'ok', output: '<p>The article.</p>' })
+    update.mockRejectedValue(new Error('database away'))
+    expect((await call()).status).toBe(200)
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      articlePending: false,
+      articleMarkdown: expect.stringContaining('The article.'),
+      renderedMarkdown: expect.stringContaining('The article.'),
+    })
+  })
+
+  it('does not mark a save when the page cannot be extracted and that could not be stored either', async () => {
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'timed out', retryable: false })
+    updateOne.mockRejectedValueOnce(new Error('database away'))
+    expect((await call()).status).toBe(200)
+    expect(create.mock.calls[0][0].data.articlePending).toBe(false)
+  })
+})
+
+describe('POST /app-save: a re-save of a save that holds its own article', () => {
+  const HELD = 'The article we hold.'
+  const saved = () => update.mock.calls.map(([args]) => args).find(({ collection }) => collection === 'saves')?.data
+  const itemHas = (more: object) => findByID.mockResolvedValue({ ...ITEM, ...more })
+
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    updateOne.mockReset()
+    find.mockImplementation(async ({ collection }: { collection: string }) => ({
+      docs: collection === 'saves' ? [{ ...EXISTING_SAVE, articleMarkdown: HELD }] : [],
+    }))
+    update.mockImplementation(async ({ data }: { data: object }) => ({ ...EXISTING_SAVE, ...data }))
+  })
+
+  it.each([
+    ['the page is gone', () => {
+      itemHas({ extractionStatus: 'none', extractedHtml: null })
+      vi.mocked(fetchPageHtml).mockResolvedValue({ error: 'HTTP 404', status: 404 })
+    }],
+    ['the stored article cannot be converted', () => {
+      itemHas({})
+      vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'timed out', retryable: false })
+    }],
+    ['the stored page converts to nothing', () => itemHas({ extractedHtml: '<img src="a.png">' })],
+  ])('keeps that article in the snapshot when %s', async (_name, arrange) => {
+    arrange()
+    expect((await call()).status).toBe(200)
+    expect(saved().renderedMarkdown).toContain(HELD)
+    expect(saved().renderedMarkdown).toContain('extraction: ok')
+    expect(saved().renderedMarkdown).toContain('worth keeping')
+    expect(saved().articleMarkdown).toBe(HELD)
+  })
+
+  it('puts the stored article in the snapshot when that one converts', async () => {
+    itemHas({})
+    await call()
+    expect(saved().renderedMarkdown).toContain('Body text.')
+    expect(saved().renderedMarkdown).not.toContain(HELD)
   })
 })

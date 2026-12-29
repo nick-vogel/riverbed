@@ -12,7 +12,7 @@ export const Route = createFileRoute('/app-items/$id/open')({
         const { authenticateAppRoute } = await import('../lib/appRouteAuth')
         const auth = await authenticateAppRoute(request)
         if (auth instanceof Response) return auth
-        const { payload, req } = auth
+        const { payload, user, req } = auth
 
         const item = await payload
           .findByID({ collection: 'items', id: params.id, depth: 0, overrideAccess: false, req })
@@ -27,7 +27,7 @@ export const Route = createFileRoute('/app-items/$id/open')({
         }
 
         const { extractArticle } = await import('../lib/extraction')
-        const result = await extractArticle(item.url)
+        const result = await extractArticle(item.url, String(user.id))
 
         // Routed through the shared helper rather than repeating the write
         // inline: it clamps to the field cap (an over-cap article used to throw
@@ -35,8 +35,12 @@ export const Route = createFileRoute('/app-items/$id/open')({
         // for the same reason it is right on the save path — the HTML is
         // already in memory and the response renders from it, so a cache miss
         // costs a re-fetch on some later open and nothing else.
+        //
+        // A busy server says nothing about the article, so that failure is not
+        // stored: the row is shared by every reader and may already hold a good copy.
         const { cacheExtractionResult, clampExtractedHtml } = await import('../lib/itemExtractionCache')
-        await cacheExtractionResult(payload, req, params.id, result, item.url)
+        const notNow = result.status === 'failed' && result.retryable
+        if (!notNow) await cacheExtractionResult(payload, req, params.id, result, item.url)
 
         return Response.json({
           ok: true,

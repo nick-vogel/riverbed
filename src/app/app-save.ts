@@ -63,15 +63,19 @@ export const Route = createFileRoute('/app-save')({
 
         // Extraction on demand, so a capture carries the article rather than
         // just a link to it. Bounded on the WHOLE attempt (~5s): a save must
-        // return promptly, and a miss is not permanent — the outbox renders
-        // the body at read time, so a later poll self-heals once the item has
-        // been extracted by any route.
+        // return promptly. When the server was too busy to try properly, the site
+        // refused for now, or the article could not be stored on the item, the save is
+        // marked and the outbox gets the article before it delivers.
         let extractedHtml = item.extractionStatus === 'ok' ? item.extractedHtml ?? null : null
         let extractionStatus: string | null | undefined = item.extractionStatus
+        let articlePending = false
+        let articleMarkdown: string | null = null
+        let storedArticle: { extractedAt?: string | null } | undefined = extractedHtml ? item : undefined
         if (!extractedHtml && item.url) {
           const { extractArticleBounded } = await import('../lib/boundedExtraction')
-          const result = await extractArticleBounded(item.url)
+          const result = await extractArticleBounded(item.url, String(user.id))
           extractionStatus = result.status === 'ok' ? 'ok' : 'failed'
+          articlePending = result.status === 'failed' && result.retryable
           if (result.status === 'ok') {
             // Clamped to what the item field can actually hold, and the SAME
             // clamped string is used for this request's conversion. If the
@@ -86,18 +90,70 @@ export const Route = createFileRoute('/app-save')({
           // the clamp rather than caught (an over-cap write used to be swallowed,
           // leaving the item with no HTML and costing every future poll its
           // article body); the guard covers everything else that can fail a
-          // write, where a later save re-caches.
-          await cacheExtractionResult(
-            payload,
-            req,
-            itemId,
-            result.status === 'ok' && extractedHtml ? { status: 'ok', html: extractedHtml } : { status: 'failed' },
-            item.url,
-          )
+          // write. The outbox renders from the item, so a lost article marks the save.
+          if (!articlePending) {
+            const { cached, stored } = await cacheExtractionResult(
+              payload,
+              req,
+              itemId,
+              result.status === 'ok' && extractedHtml ? { status: 'ok', html: extractedHtml } : { status: 'failed' },
+              item.url,
+            )
+            articlePending = result.status === 'ok' && !cached
+            storedArticle = stored
+          }
         }
 
-        const { convertArticleHtml, truncateRendered } = await import('../lib/articleToMarkdown')
-        const content = extractedHtml ? convertArticleHtml(extractedHtml) : ''
+        // On the worker, under the same limit as the extraction above and with a
+        // budget of its own. The outbox shares the conversion of an article that is
+        // stored; one that is not stored has no key for it. A conversion that is stopped
+        // does not fail the save. The note says that the article is missing, and
+        // `extractionStatus` changes for this snapshot only: the item stays `ok`, and a
+        // later poll converts it again when the conversion got no fair try.
+        const { conversionStoppedNote, truncateRendered } = await import('../lib/articleToMarkdown')
+        let content = ''
+        if (extractedHtml) {
+          const owner = String(user.id)
+          let converted: string | null | undefined
+          if (storedArticle) {
+            const { getConvertedMarkdown } = await import('../lib/conversionCache')
+            converted = await getConvertedMarkdown(String(item.id), storedArticle.extractedAt, extractedHtml, owner)
+          } else {
+            const { runArticleJob } = await import('../lib/articleWorker')
+            const { EXTRACTION_BUDGET_MS } = await import('../lib/boundedExtraction')
+            const job = await runArticleJob({ kind: 'convert', html: extractedHtml }, { owner, budgetMs: EXTRACTION_BUDGET_MS })
+            converted = job.status === 'ok' ? job.output : null
+          }
+          if (typeof converted === 'string') {
+            content = converted
+            if (!storedArticle && converted) {
+              articleMarkdown = truncateRendered(converted, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
+              articlePending = false
+            }
+          } else {
+            content = conversionStoppedNote(item.url ?? '')
+            extractionStatus = 'failed'
+          }
+        }
+
+        // Idempotency: unique (user, item) index on `saves`. A second save on
+        // an already-saved item UPDATES rather than duplicates — re-render
+        // with the new why, overwrite renderedMarkdown/why, leave ackedAt
+        // untouched (an already-acked entry must not be resurrected to
+        // "pending" by an edit — that would re-deliver an outbox entry a
+        // bridge client already drained).
+        const existingSave = await payload.find({
+          collection: 'saves',
+          where: { and: [{ user: { equals: user.id } }, { item: { equals: itemId } }] },
+          limit: 1,
+          overrideAccess: false,
+          req,
+        })
+        const heldArticle = existingSave.docs[0]?.articleMarkdown
+        if (heldArticle && (!content || extractionStatus === 'failed')) {
+          content = heldArticle
+          extractionStatus = 'ok'
+        }
 
         const { deriveExtractionState, renderCapture } = await import('../lib/captureTemplate')
         const { markdown, filename, usedFallback } = renderCapture(
@@ -126,20 +182,6 @@ export const Route = createFileRoute('/app-save')({
         // function, as the read-time render in GET /app-outbox.
         const rendered = truncateRendered(markdown, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
 
-        // Idempotency: unique (user, item) index on `saves`. A second save on
-        // an already-saved item UPDATES rather than duplicates — re-render
-        // with the new why, overwrite renderedMarkdown/why, leave ackedAt
-        // untouched (an already-acked entry must not be resurrected to
-        // "pending" by an edit — that would re-deliver an outbox entry a
-        // bridge client already drained).
-        const existingSave = await payload.find({
-          collection: 'saves',
-          where: { and: [{ user: { equals: user.id } }, { item: { equals: itemId } }] },
-          limit: 1,
-          overrideAccess: false,
-          req,
-        })
-
         // `suggestedFilename` is FROZEN at the first save and is the one field
         // an edit must not touch. It is rendered from `new Date()`, so
         // recomputing it on a re-save moves it by however long elapsed — and a
@@ -149,9 +191,12 @@ export const Route = createFileRoute('/app-save')({
         // the filename is not, which is why it stays save-time and frozen.
         // Both the create and the update write `renderedMarkdown` from this one
         // object, so the single truncation above covers both writes.
-        const keepFilename = (doc?: { suggestedFilename?: string | null }) => ({
+        const keepFilename = (doc?: { suggestedFilename?: string | null; articleMarkdown?: string | null }) => ({
           why,
           renderedMarkdown: rendered,
+          articlePending,
+          refusedPolls: 0,
+          articleMarkdown: articleMarkdown ?? doc?.articleMarkdown ?? null,
           suggestedFilename: doc?.suggestedFilename || filename,
         })
         const patch = keepFilename(existingSave.docs[0])

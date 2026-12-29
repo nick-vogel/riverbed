@@ -2,6 +2,8 @@ import type { Payload } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { addFeedForUser } from './feedActions'
+import { FEED_URL_MAX } from './feedUrlLimit'
+import * as hostPool from './hostPool'
 import { OPML_IMPORT_CONCURRENCY, runOpmlImport } from './opml'
 
 // An import adds feeds on different hosts at once, never two on one host, and
@@ -62,6 +64,7 @@ const mkPayload = (outlines: string[]) => {
 }
 
 beforeEach(() => {
+  vi.mocked(addFeedForUser).mockClear()
   active = []
   samples = []
   reqs = []
@@ -142,5 +145,30 @@ describe('runOpmlImport concurrency', () => {
 
     expect(db.importDoc).toMatchObject({ created: 1, skipped: 1 })
     expect(db.folderOf[urls[1]]).toBe('folder-1')
+  })
+})
+
+describe('runOpmlImport: an address has the length limit /app-feeds/add has', () => {
+  it('skips a longer one before anything reads it, and imports the rest', async () => {
+    const hostKeysOf = vi.spyOn(hostPool, 'hostKeysOf')
+    const tooLong = 'https://long.test/'.padEnd(FEED_URL_MAX + 1, 'a')
+    const longest = 'https://ok.test/'.padEnd(FEED_URL_MAX, 'a')
+    const db = mkPayload([outline(tooLong), outline(longest)])
+
+    await runOpmlImport(db.payload, 'i1')
+
+    expect(vi.mocked(addFeedForUser).mock.calls.map((call) => call[3])).toEqual([longest])
+    // Its host is not read either, because reading the host parses the address.
+    expect(hostKeysOf.mock.calls).toEqual([[longest]])
+    hostKeysOf.mockRestore()
+    expect(db.importDoc).toMatchObject({ status: 'done', created: 1, skipped: 1 })
+    const [row] = db.importDoc.report as Array<{ url: string; status: string; reason: string }>
+    expect(row).toMatchObject({
+      status: 'skipped',
+      reason: 'That feed address is too long. The limit is 2,048 characters.',
+    })
+    // The report is stored on the import, so it keeps the start of the address only.
+    expect(row.url.length).toBeLessThanOrEqual(FEED_URL_MAX)
+    expect(tooLong.startsWith(row.url)).toBe(true)
   })
 })
