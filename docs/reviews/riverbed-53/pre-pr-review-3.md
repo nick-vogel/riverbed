@@ -387,3 +387,13 @@ After the code commit: 145 files and 1994 tests pass, typecheck and lint pass. T
 ## Approach decisions
 
 - Which rows River has seen: recorded from the page's own geometry in a layout effect each time the observer is made, and the observer is made again after every list read. The layout effect is `useIsomorphicLayoutEffect` from `ReaderVirtualList.tsx`.
+
+## Remediation, second pass, 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 7 (LOW) | `35f896b` riverbed#53 pre-PR review 3 finding 7 | red→green: one test in `AddFeedDialog.test.tsx`. `adversarial-live.mjs` with `"Enter held"` sends 1 request in both browsers and the dialog stays open | 0 | proved by execution |
+
+Findings 2 to 6 stay open.
+
+**`reload-paths-live.mjs` can print a false `BROKEN` in WebKit** for the list with River on: `markedNotPassed: 1`. The list removes a row that left the screen, and when that happens before the script's next look, the script never sees the row pass. The case "list, river, 300 unread" was run 12 times on the code of this pass and 12 times with its two scroll changes taken out: 3 and 5 runs printed `BROKEN`. In all 8 the row was last seen 1 to 19 px from the top edge while the list moved 25 px a frame, so it was scrolled past and rightly marked.

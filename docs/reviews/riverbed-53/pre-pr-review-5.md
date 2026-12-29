@@ -186,3 +186,27 @@ With uneven wheel steps it did not happen in 6 runs in each browser. With the li
 ## Already on main
 
 **In the list, a jump of more than a few rows leaves the skipped articles unread. LOW.** The list keeps only the rows near the screen. After End, a held Page Down in the condensed list, or a very fast wheel, the rows that were on screen are gone before the browser reports them. `main` and this branch missed the same 97 of 174 with a fast wheel in the condensed list, in both browsers (1 run each). End missed 200 of 240 on the branch and 184 of 232 on the code before the fix (Chromium, 2 runs each). The articles only stay unread.
+
+## Remediation, 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (LOW) | `f54eee2` riverbed#53 pre-PR review 5 finding 1 | red→green: one test in `readerPage.test.tsx`, and `fast-scroll-live.mjs` | 0 | proved by execution |
+| 2 (LOW) | `1e76438` riverbed#53 pre-PR review 5 finding 2 | red→green: one test in `readerPage.test.tsx`, and the case "reloads while scrolling" | 0 | proved by execution |
+
+No verify agents ran: the brief for this pass ruled out subagents. The same pass closed findings of reviews 1, 2 and 3, each recorded in its own doc. `b08b68f` makes `gate-optimistic-sources` pass: the page tests wrote the mark route as text.
+
+### What was run on the final code
+
+- 145 files and 2012 tests, typecheck, lint and `gate-optimistic-sources` pass.
+- `fast-scroll-live.mjs`, 3 runs of each case: no card missed and none marked wrongly, in 8 cases in Chromium and 6 in WebKit. The exception is "reloads while scrolling", which does not judge missed articles: 7 of 162 were missed in each browser, and none was marked wrongly.
+- `shape-live.mjs`: 38 of 38 in each browser. `recheck-live.mjs`: 4 of 4 in each.
+- `reload-paths-live.mjs`: 8 of 8 in Chromium, 7 of 8 in WebKit. The eighth is a false alarm of the script, explained at the end of review 3.
+- Gates, one at a time, one run each: keyboard, mark-all, recently-read, feeds-add, sheet, article, grid, optimistic-mark, refresh-read, a11y. All pass.
+
+`BEFORE=1` and `FIXED=1` in `fast-scroll-live.mjs` rewrite the code from before this pass and no longer match it. The default run works.
+
+## Approach decisions
+
+- Where a card is recorded: its box and the scroll position are read at the same moment. During a change of shape the place the browser reported is used, because the box is already in the new shape.
+- What counts as on screen after a reload: at least a part of a pixel below the top edge.

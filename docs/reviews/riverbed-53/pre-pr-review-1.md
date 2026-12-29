@@ -419,3 +419,19 @@ After the last code commit: 145 files and 1985 tests pass, typecheck and lint pa
 
 - Two of the four paths in finding 4 are closed by finding 2's reload: the older reload that fails after a click on All, and the counts read that fails after one. Their repro cases print `ok` in Chromium and were not run in WebKit. The other two, and finding 5, still print `BROKEN`.
 - After 5 overtaken reads the notice says the list could not reload, although the newest read may have loaded it. "Try again" clears it.
+
+## Remediation, second pass, 2026-12-29
+
+Scope: findings 4 and 6, approved as LOW fixes. Findings 5 and 7 stay open.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 4 (LOW) | `8c95dd6` riverbed#53 pre-PR review 1 finding 4 | red→green: two tests in `readerPage.test.tsx`. The repro cases `"failure notice"` and `"counts fail after"` are `ok` in both browsers | 0 | proved by execution, except the case below |
+| 6 (LOW) | `0ef512d` riverbed#53 pre-PR review 1 finding 6 | red→green: two tests in `readerPage.test.tsx`. The repro with `"a letter typed"` is `ok` in both browsers | 1 line, on the new selector | proved by execution |
+
+**Finding 4 is closed without its new wording**, because this pass allowed no new words on screen. Two parts stay open:
+
+- When only the counts fail, the rows are on screen under a notice that says the list could not reload. The repro case `"only the counts fail"` still prints `BROKEN` in both browsers.
+- Refresh in one feed or folder brings the rows but no counts, so the notice stays there until All loads or the counts are read.
+
+The approach decision "The reload is limited and shared" no longer holds. Review 2 replaced it.

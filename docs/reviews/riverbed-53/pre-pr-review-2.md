@@ -210,3 +210,14 @@ PR #55 is already open, so read this as "before merge".
 ## Verdict
 
 **Ready with follow-ups.** Findings 1, 2 and 3 of review 1 are closed, and nothing MEDIUM or higher is open from this re-check. Both regressions are LOW. Finding 1 is the one to take before the merge if there is a pass left.
+
+## Remediation, 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (LOW) | `678a2a5` riverbed#53 pre-PR review 2 finding 1 | red→green: two tests in `readerPage.test.tsx`. `recheck-live.mjs` is `ok` in both browsers | 2 lines kept from the old comment: which read it waits for, and why the first is its own | proved by execution |
+| 2 (LOW) | `62bc32c` riverbed#53 pre-PR review 2 finding 2 | red→green: one test in `readerPage.test.tsx`. `recheck-live.mjs` is `ok` in both browsers | 0 | proved by execution |
+
+No verify agents ran: the brief for this pass ruled out subagents.
+
+`0ef512d` (finding 6 of review 1) now covers finding 2, so it took the dialog roles out of the arrow selector again. The test of finding 2 still guards it.
