@@ -209,7 +209,7 @@ export const COLLECTIONS = Object.freeze({
     slug: 'posts',
     versions: true,
     reason: 'restored',
-    note: '`gate-analytics.mjs` DISCOVERS an existing published post rather than creating one, so a fresh lane needs `node scripts/seed-blog-posts.mjs` first. The seed upserts by slug, so the repair for a mutated post is to re-run it.',
+    note: '`gate-analytics.mjs` DISCOVERS an existing published post rather than creating one, so a fresh lane needs `node scripts/seed-blog-posts.mjs` first. The seed leaves a post that exists alone, so the repair for a mutated post is to re-run it with that slug.',
   },
 
   // --- state that crosses runs with no fixture-shaped key -------------------
@@ -629,7 +629,7 @@ export const KEPT_ADMIN_EMAIL = 'matrix-admin@riverbed.test'
 
 const FIXTURE_USER_EMAIL = [/@riverbed\.test$/i]
 const FIXTURE_PAGE_SLUG = [/^(gate-|matrix-)/, /^privacy-\d+$/, /^draft-only-test$/]
-const FIXTURE_WAITLIST_EMAIL = [/gate-/i, /@example\.com$/i, /riverbed\.test/i]
+const FIXTURE_WAITLIST_EMAIL = [/^gate-/i, /@example\.com$/i, /@(?:[^@]+\.)?riverbed\.test$/i]
 
 const matchesAny = (patterns, value) => typeof value === 'string' && patterns.some((p) => p.test(value))
 

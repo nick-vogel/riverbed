@@ -1,0 +1,87 @@
+--- a/scripts/seed-blog-posts.mjs
++++ b/scripts/seed-blog-posts.mjs
+@@ -520,10 +520,18 @@
+ }
+ 
+ const targets = requested.length ? POSTS.filter((post) => requested.includes(post.slug)) : POSTS
++const attempt = (...args) =>
++  api(...args).catch((error) => ({ status: error.cause?.code ?? error.message, json: null }))
+ const failed = []
+ const leftAlone = []
+ for (const post of targets) {
+-  const existing = (await api('GET', `/posts?where[slug][equals]=${post.slug}&limit=1&depth=0`, { token })).json?.docs?.[0]
++  const found = await attempt('GET', `/posts?where[slug][equals]=${post.slug}&limit=1&depth=0`, { token })
++  if (!Array.isArray(found.json?.docs)) {
++    console.log(`not looked up  ${post.slug} (lookup ${found.status})`)
++    failed.push(`${post.slug} (lookup ${found.status})`)
++    continue
++  }
++  const existing = found.json.docs[0]
+   if (existing && !requested.length) {
+     console.log(`left alone  ${post.slug} (exists)`)
+     leftAlone.push(post.slug)
+@@ -531,10 +539,14 @@
+   }
+   const payloadBody = { ...post, _status: 'published' }
+   const r = existing
+-    ? await api('PATCH', `/posts/${existing.id}`, { token, body: payloadBody })
+-    : await api('POST', '/posts', { token, body: payloadBody })
+-  console.log(`${existing ? 'updated' : 'created'}  ${post.slug} (${r.status})`)
+-  if (r.status >= 400) failed.push(`${post.slug} (${r.status})`)
++    ? await attempt('PATCH', `/posts/${existing.id}`, { token, body: payloadBody })
++    : await attempt('POST', '/posts', { token, body: payloadBody })
++  if (r.json?.doc) {
++    console.log(`${existing ? 'updated' : 'created'}  ${post.slug} (${r.status})`)
++  } else {
++    console.log(`failed  ${post.slug} (${r.status}) ${JSON.stringify(r.json?.errors ?? '')}`)
++    failed.push(`${post.slug} (${r.status})`)
++  }
+ }
+ const writes = targets.length - leftAlone.length
+ if (failed.length) {
+--- a/scripts/seed-marketing-copy.mjs
++++ b/scripts/seed-marketing-copy.mjs
+@@ -107,10 +107,8 @@
+   }
+ }
+ 
+-const idFor = async (slug) => {
+-  const r = await api('GET', `/marketing-pages?where[slug][equals]=${slug}&depth=0&limit=1`, { token })
+-  return r.json?.docs?.[0]?.id ?? null
+-}
++const attempt = (...args) =>
++  api(...args).catch((error) => ({ status: error.cause?.code ?? error.message, json: null }))
+ 
+ // Rebuilt 2026-08-05 on the SB7 section sequence, on Nick's instruction to follow
+ // StoryBrand to a tee. Section order below is the wireframe: header, problem, guide
+@@ -373,19 +371,25 @@
+ const targets = requested.length ? requested.map((s) => [s, ALL[s]]) : Object.entries(ALL)
+ const failed = []
+ for (const [slug, data] of targets) {
+-  const id = await idFor(slug)
++  const found = await attempt('GET', `/marketing-pages?where[slug][equals]=${slug}&depth=0&limit=1`, { token })
++  if (!Array.isArray(found.json?.docs)) {
++    console.log(`${slug} -> lookup ${found.status}`)
++    failed.push(`${slug} (lookup ${found.status})`)
++    continue
++  }
++  const id = found.json.docs[0]?.id
+   const { title, ...rest } = data
+   if (id) {
+-    const r = await api('PATCH', `/marketing-pages/${id}`, { token, body: { ...rest, _status: 'published' } })
++    const r = await attempt('PATCH', `/marketing-pages/${id}`, { token, body: { ...rest, _status: 'published' } })
+     console.log(`${slug} (${id}) -> PATCH ${r.status} ${r.json?.doc?._status ?? (r.json?.errors ? JSON.stringify(r.json.errors) : '')}`)
+-    if (r.status >= 400) failed.push(`${slug} (${r.status})`)
++    if (!r.json?.doc) failed.push(`${slug} (${r.status})`)
+   } else {
+-    const r = await api('POST', '/marketing-pages', {
++    const r = await attempt('POST', '/marketing-pages', {
+       token,
+       body: { title: title || 'Riverbed', slug, ...rest, _status: 'published' },
+     })
+     console.log(`${slug} (new) -> POST ${r.status} ${r.json?.doc?._status ?? (r.json?.errors ? JSON.stringify(r.json.errors) : '')}`)
+-    if (r.status >= 400) failed.push(`${slug} (${r.status})`)
++    if (!r.json?.doc) failed.push(`${slug} (${r.status})`)
+   }
+ }
+ if (failed.length) {

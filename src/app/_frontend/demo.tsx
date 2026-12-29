@@ -1344,6 +1344,8 @@ export function DemoBody() {
         }
         return
       }
+      // The keys below act on the unread list, which the other views do not show.
+      if (view !== 'unread') return
       if (e.key === 'j' || e.key === 'k') {
         e.preventDefault()
         const next = list[Math.min(Math.max(index + (e.key === 'j' ? 1 : -1), 0), list.length - 1)]
@@ -1369,7 +1371,7 @@ export function DemoBody() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [items, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed])
+  }, [items, selectedId, openItem, savingItemId, startSave, stateById, mark, shortcutsSuppressed, view])
 
   const activeView: ActiveView = { kind: 'shared', view }
 

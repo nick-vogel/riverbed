@@ -371,18 +371,25 @@ const features = {
 // deliberately change, check whether the DB is ahead of this script.**
 const ALL = { home, privacy, faq, features }
 const targets = requested.length ? requested.map((s) => [s, ALL[s]]) : Object.entries(ALL)
+const failed = []
 for (const [slug, data] of targets) {
   const id = await idFor(slug)
   const { title, ...rest } = data
   if (id) {
     const r = await api('PATCH', `/marketing-pages/${id}`, { token, body: { ...rest, _status: 'published' } })
     console.log(`${slug} (${id}) -> PATCH ${r.status} ${r.json?.doc?._status ?? (r.json?.errors ? JSON.stringify(r.json.errors) : '')}`)
+    if (r.status >= 400) failed.push(`${slug} (${r.status})`)
   } else {
     const r = await api('POST', '/marketing-pages', {
       token,
       body: { title: title || 'Riverbed', slug, ...rest, _status: 'published' },
     })
     console.log(`${slug} (new) -> POST ${r.status} ${r.json?.doc?._status ?? (r.json?.errors ? JSON.stringify(r.json.errors) : '')}`)
+    if (r.status >= 400) failed.push(`${slug} (${r.status})`)
   }
+}
+if (failed.length) {
+  console.error(`seed-marketing-copy: ${failed.length} of ${targets.length} writes failed: ${failed.join(', ')}`)
+  process.exit(1)
 }
 console.log('done')

@@ -444,14 +444,19 @@ console.log('=== state that crosses runs, emptied ENTIRELY ===')
 // the set a reader wants a count of after a purge. Naming them again here would
 // be the same fact written twice inside one script. The ORDER is the taxonomy's
 // declaration order, which is why it is not the order of the plan above.
+//
+// `survivors` and not a live read, so the dry run counts and names what `--apply` leaves.
 console.log('\n=== what remains ===')
 const remaining = [...rootBySlug.values(), ...ownerScoped.filter((c) => c.reachableVia).map((c) => c.name)]
 for (const coll of remaining) {
   if (!present.has(coll)) continue
-  console.log(`  ${coll.padEnd(20)} ${String(await db.collection(coll).countDocuments()).padStart(6)}`)
+  console.log(`  ${coll.padEnd(20)} ${String((await survivors(coll)).length).padStart(6)}`)
 }
 console.log('  users kept:')
-for (const u of await db.collection(USERS).find({}, { projection: { email: 1 } }).toArray()) console.log(`     - ${u.email}`)
+const keptUsers = new Set((await survivors(USERS)).map(String))
+for (const u of await db.collection(USERS).find({}, { projection: { email: 1 } }).toArray()) {
+  if (keptUsers.has(String(u._id))) console.log(`     - ${u.email}`)
+}
 
 // **WHAT THIS RUN KEPT, NAMED.**
 //
