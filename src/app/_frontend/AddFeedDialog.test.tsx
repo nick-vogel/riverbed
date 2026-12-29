@@ -71,6 +71,15 @@ describe('opening the Add feed dialog', () => {
     expect(urlField().value).toBe('')
   })
 
+  it('sends the address for a press of Enter, and not for a key still held from the button that opened it', () => {
+    const onAddFeed = vi.fn()
+    render(<AddFeedDialog open onOpenChange={() => {}} folders={FOLDERS} onAddFeed={onAddFeed} onImportOpml={() => {}} initialUrl="https://failed.example" />)
+    fireEvent.keyDown(urlField(), { key: 'Enter', repeat: true })
+    expect(onAddFeed).not.toHaveBeenCalled()
+    fireEvent.keyDown(urlField(), { key: 'Enter' })
+    expect(onAddFeed).toHaveBeenCalledTimes(1)
+  })
+
   it('starts fresh when reopened before the closing animation ends', () => {
     keepMountedWhileClosing()
     const postLimit = () => screen.getByTestId<HTMLSelectElement>('post-limit-url').value

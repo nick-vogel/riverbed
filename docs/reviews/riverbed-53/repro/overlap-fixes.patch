@@ -1,0 +1,150 @@
+--- a/src/app/_frontend/reader.tsx
++++ b/src/app/_frontend/reader.tsx
+@@ -326,6 +326,7 @@
+ const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+ /** What covers the list. The list's shortcuts are off while focus is in one. */
+ const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role^="menu"]'
++const OPEN_OVERLAY_SELECTOR = ':is([role="dialog"], [role="alertdialog"], [role="menu"])[data-state="open"]:not([data-testid="article-sheet"])'
+ 
+ /*
+  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
+@@ -1826,7 +1827,6 @@
+     setFolders(sorted)
+     foldersRef.current = sorted
+     setTotalUnread(page.totalUnread ?? 0)
+-    dismissStaleListNotices()
+   }
+ 
+   // Waits for whichever list read is newest. The first is always its own: one already
+@@ -1844,7 +1844,9 @@
+           await loadCounts()
+           countsLoaded = true
+         }
+-        if (!overtaken()) return
++        if (overtaken()) continue
++        dismissStaleListNotices()
++        return
+       } catch (err) {
+         if (overtaken()) continue
+         if (read === own) throw err
+@@ -5616,7 +5618,7 @@
+       // Radix puts focus on a button inside the sheet, and the arrows page from
+       // there on purpose.
+       const target = !openItem && t instanceof Element ? t : null
+-      if (target?.closest(OVERLAY_SELECTOR)) return
++      if (target?.closest(OVERLAY_SELECTOR) || document.querySelector(OPEN_OVERLAY_SELECTOR)) return
+       const onControl = Boolean(target?.closest(CONTROL_SELECTOR))
+       if (onControl && e.key === 'Enter') return
+       if (target?.closest(ARROW_CONTROL_SELECTOR) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+--- a/src/app/_frontend/reader/ReaderArticleSheet.tsx
++++ b/src/app/_frontend/reader/ReaderArticleSheet.tsx
+@@ -270,6 +270,7 @@
+       }}
+       onCloseAutoFocus={(e) => {
+         e.preventDefault()
++        if (document.querySelector('[role="dialog"][data-state="open"]')) return
+         const list = scrollRef.current
+         // preventScroll so returning focus to a row never nudges the
+         // list's scroll position (AC 26: scroll is preserved on close).
+--- a/src/app/_frontend/readerPage.test.tsx
++++ b/src/app/_frontend/readerPage.test.tsx
+@@ -331,6 +331,20 @@
+     expect(document.querySelector('[data-item-id="item-0"]')?.getAttribute('aria-selected')).toBe('true')
+   })
+ 
++  it('do nothing to the row behind an open dialog that has lost the focus', async () => {
++    await mountReader()
++    await press('j')
++    await click(screen.getByRole('button', { name: 'Add feed' }))
++    ;(document.activeElement as HTMLElement).blur()
++    expect(document.activeElement).toBe(document.body)
++    requests = []
++    for (const key of ['m', 's', 'o', 'j', 'ArrowRight', 'Enter']) await press(key)
++    expect(requests.filter((r) => r.startsWith('/app-items/'))).toEqual([])
++    expect(screen.queryByTestId('why-input')).toBeNull()
++    expect(sheet()).toBeNull()
++    expect(document.querySelector('[data-item-id="item-0"]')?.getAttribute('aria-selected')).toBe('true')
++  })
++
+   it.each([
+     ['j', 'item-2'],
+     ['k', 'item-0'],
+@@ -484,6 +498,35 @@
+     expect(notices()).not.toContain(NOT_RELOADED)
+   })
+ 
++  it('stays when counts asked for earlier arrive over a list that did not load', async () => {
++    const other = { feedId: 'feed-2', subscriptionId: 'sub-2', feedTitle: 'Second', feedUrl: 'https://second.invalid/f', unreadCount: COUNT }
++    const [folder] = unreadTree()
++    const page = { ...unreadPage(), folders: [{ ...folder, feeds: [...folder.feeds, other] }], totalUnread: COUNT * 2 }
++    routes['/app-reader/unread'] = (url) => Response.json(url.search ? unreadAnswer(url) : page)
++    routes['/app-items/mark-all'] = (_url, init) =>
++      Response.json(String(init?.body).includes('undo') ? { restored: 3 } : { ok: true, markedIds: ['item-0', 'item-1', 'item-2'] })
++    await mountReader({ feed: null, folder: null }, { unread: page })
++    await click(screen.getByText('Outlet', { selector: '[data-testid="feed-row"] *' }))
++    await click(screen.getByRole('button', { name: 'Mark all read' }))
++    const undo = screen.getByRole('button', { name: 'Undo' })
++    await click(screen.getByText('Second', { selector: '[data-testid="feed-row"] *' }))
++    let sendCounts = (_: Response) => {}
++    routes['/app-reader/unread'] = (url) =>
++      url.search ? Response.json(unreadAnswer(url)) : new Promise<Response>((resolve) => (sendCounts = resolve))
++    await click(undo)
++    await advance(50)
++
++    routes['/app-items/mark-all'] = refused
++    routes['/app-reader/unread'] = refused
++    await click(screen.getByRole('button', { name: 'Mark all read' }))
++    await advance(500)
++    expect(notices()).toContain(NOT_RELOADED)
++    sendCounts(Response.json(page))
++    await advance(500)
++    expect(rows()).toEqual([])
++    expect(notices()).toContain(NOT_RELOADED)
++  })
++
+   it('goes when an Undo in one feed brings the list and the counts', async () => {
+     routes['/app-items/mark-all'] = (_url, init) =>
+       Response.json(String(init?.body).includes('undo') ? { restored: 3 } : { ok: true, markedIds: ['item-0', 'item-1', 'item-2'] })
+@@ -684,6 +727,42 @@
+     expect(addressField()?.value).toBe(address)
+     expect(notices()).toEqual([])
+   })
++
++  it('keeps the focus in the dialog when the article it was pressed over closes', async () => {
++    vi.spyOn(console, 'error').mockImplementation(() => {})
++    // jsdom has no CSS.escape, and Radix uses it when an animation ends.
++    vi.stubGlobal('CSS', { escape: (name: string) => name })
++    const real = window.getComputedStyle.bind(window)
++    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
++      const style = real(el, pseudo)
++      if (el.getAttribute('data-testid') !== 'article-sheet') return style
++      return new Proxy(style, {
++        get(target, prop) {
++          if (prop === 'animationName') return el.getAttribute('data-state') === 'closed' ? 'exit' : 'enter'
++          const value: unknown = Reflect.get(target, prop)
++          return typeof value === 'function' ? value.bind(target) : value
++        },
++      })
++    })
++    routes['/app-feeds/add'] = () => Response.json({ ok: false, error: 'That site is down.' }, { status: 503 })
++    await mountReader()
++    await press('j')
++    await click(screen.getByRole('button', { name: 'Add feed' }))
++    fireEvent.change(screen.getByTestId('add-url'), { target: { value: 'https://down.invalid/f' } })
++    await click(screen.getByTestId('add-button'))
++    await advance(500)
++    await press('Enter')
++    const article = sheet()!
++    const retry = screen.getByText('Try again')
++    fireEvent.pointerDown(retry)
++    await click(retry)
++    await advance(100)
++    expect(article.getAttribute('data-state')).toBe('closed')
++    fireEvent(article, Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'exit' }))
++    await advance(100)
++    expect(sheet()).toBeNull()
++    expect(document.activeElement).toBe(screen.getByTestId('add-url'))
++  })
+ })
+ 
+ // The browser half (real geometry, and WebKit reporting before the page's effects

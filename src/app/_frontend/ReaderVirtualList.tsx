@@ -18,7 +18,7 @@ import { ReaderItemList } from './reader/ReaderItemList'
 
 // Avoid React's SSR `useLayoutEffect` warning during `/reader` server renders
 // while keeping synchronous layout-effect timing in the browser.
-const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect
+export const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect
 
 /**
  * What the page still needs from the virtualizer: the exact row offsets, the

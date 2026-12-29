@@ -1,5 +1,7 @@
-// Test setup, applied to every file. It does exactly one thing, and only in the
-// files that opted into a DOM.
+// Test setup, applied to every file. It does two things, and only in the files
+// that opted into a DOM: it re-exposes localStorage, and it gives jsdom the
+// `ResizeObserver` it lacks. The second never reports: a test that needs a size
+// change stubs its own (see `readerPage.test.tsx`).
 //
 // ⚠ WHY THIS EXISTS: under `environment: 'jsdom'`, `window.localStorage` is
 // `undefined` in this project while jsdom's own `Storage` instance is alive and
@@ -29,5 +31,13 @@ if (typeof window !== 'undefined' && !window.localStorage) {
       configurable: true,
       writable: false,
     })
+  }
+}
+
+if (typeof window !== 'undefined' && !window.ResizeObserver) {
+  window.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
   }
 }
