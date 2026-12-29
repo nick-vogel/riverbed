@@ -730,3 +730,41 @@ describe('fetchFeed: an Atom date that cannot be read', () => {
     expect(new Set(result.items!.map((item) => item.guidHash)).size).toBe(2)
   })
 })
+
+// xml2js hands back an object, not text, for an element that has attributes or
+// children and no text of its own.
+describe('fetchFeed: an element with attributes and no text', () => {
+  it.each(['<guid isPermaLink="false"></guid>', '<guid isPermaLink="false"/>'])(
+    'an empty guid falls back to the link, and the other items are stored (%s)',
+    async (guid) => {
+      const result = await fetchBody(
+        rss(`
+          <item>${guid}<link>https://odd.example/1</link><title>Empty guid</title></item>
+          <item><guid>g2</guid><link>https://odd.example/2</link><title>Good</title></item>`),
+      )
+
+      expect(result).toMatchObject({ status: 200 })
+      expect(result.items).toEqual([
+        // The hash of `link:https://odd.example/1`, as for an item with no guid at all.
+        expect.objectContaining({
+          title: 'Empty guid',
+          url: 'https://odd.example/1',
+          guid: undefined,
+          guidHash: '4f75bb41e45a120295a46125d2359578ca00c9ce6db4cabe73d6493e936f17d7',
+        }),
+        expect.objectContaining({ title: 'Good', guid: 'g2' }),
+      ])
+    },
+  )
+
+  it('is read as absent in the other fields too, which Payload would refuse as an object', async () => {
+    const result = await fetchBody(
+      rss(`
+        <item><guid>g1</guid><title type="html"/><link rel="x"/><author><name>Ann</name></author></item>
+        <item><title type="html"/><pubDate tz="x"/></item>`),
+    )
+
+    expect(result.items).toHaveLength(2)
+    for (const { title, url, author } of result.items!) expect([title, url, author]).toEqual([undefined, undefined, undefined])
+  })
+})

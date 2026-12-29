@@ -682,6 +682,11 @@ const shortenSummary = (text: string | undefined): string | undefined => {
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
 }
 
+// xml2js gives an element with attributes and no text as an object: an empty
+// `<guid isPermaLink="false"/>` is one. Hashing it throws, and Payload refuses it in a
+// text field, so it reads as absent.
+const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+
 type AtomEntry = Record<string, unknown[] | undefined>
 type AtomItem = { pubDate?: string }
 
@@ -808,26 +813,21 @@ export const fetchFeed = async (
         error: err instanceof Error ? err.message : String(err),
       }
     }
-    type RawItem = {
-      guid?: string
-      link?: string
-      title?: string
-      isoDate?: string
-      pubDate?: string
-      creator?: string
-      author?: string
-      contentSnippet?: string
-      summary?: string
-    }
-    const items: ParsedItem[] = ((parsed.items ?? []) as RawItem[]).map((it) => ({
-      guidHash: itemGuidHash({ guid: it.guid, link: it.link, title: it.title, isoDate: it.isoDate, pubDate: it.pubDate }),
-      guid: it.guid,
-      url: it.link,
-      title: it.title,
-      author: it.creator ?? it.author,
-      summary: shortenSummary(it.contentSnippet ?? it.summary),
-      publishedAt: it.isoDate,
-    }))
+    const items: ParsedItem[] = ((parsed.items ?? []) as Record<string, unknown>[]).map((it) => {
+      const guid = textOf(it.guid)
+      const link = textOf(it.link)
+      const title = textOf(it.title)
+      const isoDate = textOf(it.isoDate)
+      return {
+        guidHash: itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) }),
+        guid,
+        url: link,
+        title,
+        author: textOf(it.creator) ?? textOf(it.author),
+        summary: shortenSummary(textOf(it.contentSnippet) ?? textOf(it.summary)),
+        publishedAt: isoDate,
+      }
+    })
 
     return {
       status: res.status,
