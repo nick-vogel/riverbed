@@ -319,6 +319,10 @@ const GRID_TEMPLATE = `repeat(auto-fill, minmax(max(${GRID_MIN_COL}px, calc((100
  */
 const KICK_WAIT_CEILING_MS = 100_000
 
+/** Controls that use Enter or the arrow keys themselves. A row, its title and the list are none of these. */
+const CONTROL_SELECTOR =
+  'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+
 /*
  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
  * toast now (AC 34 as amended 2026-08-02), so its transience is the toast's
@@ -5493,6 +5497,11 @@ function ReaderPage() {
       // Cmd, Ctrl and Alt make it the browser's shortcut (Save, Back). Shift does
       // not: the letters below are matched in either case.
       if (e.metaKey || e.ctrlKey || e.altKey) return
+      // Enter and the arrows belong to a focused control. Not while an article is
+      // open: Radix puts focus on a button inside the sheet, and the arrows page
+      // from there on purpose.
+      const onControl = !openItem && t instanceof Element && t.closest(CONTROL_SELECTOR) !== null
+      if (onControl && ['Enter', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return
       // reader-v4: keyboard nav operates on the ACTIVE list — the reading list in
       // the unread/feed/folder views, the Recently Read list in the history view
       // (which previously had no keyboard nav at all).
@@ -5503,6 +5512,12 @@ function ReaderPage() {
         const clamped = Math.max(0, Math.min(items.length - 1, idx))
         const next = items[clamped]
         setSelectedId(next.id)
+        // j or k pressed on a control hands the keyboard back to the list, so the
+        // Enter that follows opens the row and does not press the control again.
+        if (onControl) {
+          const list = inHistory ? document.querySelector<HTMLElement>('[data-testid="history-list"]') : scrollRef.current
+          list?.focus({ preventScroll: true })
+        }
         // Grid + Recently Read are plain (not virtualized), so scroll the element
         // into view directly; the list drives the virtualizer. Item-by-item.
         if (inHistory) document.querySelector(`[data-testid="history-item"][data-item-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
