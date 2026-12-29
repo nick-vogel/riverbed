@@ -1,0 +1,34 @@
+diff --git a/scripts/lib/run-child.mjs b/scripts/lib/run-child.mjs
+index 83a18d8..aaeb0ba 100644
+--- a/scripts/lib/run-child.mjs
++++ b/scripts/lib/run-child.mjs
+@@ -19,8 +19,6 @@ export function runChild({ command, args, cwd, env, name, hint = '' }) {
+   // Listen before the spawn: the child runs before `spawn` returns, and a signal in
+   // that gap would end this process and leave the child running. A listener only
+   // runs after this function has returned, so `child` is set by then.
+-  const forward = (signal) => child.kill(signal)
+-  for (const signal of FORWARDED) process.on(signal, forward)
+   // Node emits ENOENT (and a few others) as an 'error' event, but throws any
+   // other spawn error at once: ENOTDIR, for one, when a file sits on PATH.
+   try {
+@@ -29,6 +27,8 @@ export function runChild({ command, args, cwd, env, name, hint = '' }) {
+     cannotStart(error)
+   }
+   child.on('error', cannotStart)
++  const forward = (signal) => child.kill(signal)
++  for (const signal of FORWARDED) process.on(signal, forward)
+   child.on('exit', (code, signal) => {
+     if (signal) {
+       // Remove the forwarder first: while it listens, the re-raise below is
+diff --git a/scripts/lib/run-child.test.mjs b/scripts/lib/run-child.test.mjs
+index 2fc438e..2c8b44f 100644
+--- a/scripts/lib/run-child.test.mjs
++++ b/scripts/lib/run-child.test.mjs
+@@ -64,6 +64,7 @@ syncBuiltinESMExports()
+     )
+     const child = spawn(process.execPath, ['--import', slowSpawn, file], { stdio: ['ignore', 'pipe', 'ignore'] })
+     await once(child.stdout, 'data')
++    await new Promise((resolve) => setTimeout(resolve, 400))
+     child.kill('SIGINT')
+     const [code, signal] = await once(child, 'close')
+     expect({ code, signal }).toEqual({ code: null, signal: 'SIGINT' })
