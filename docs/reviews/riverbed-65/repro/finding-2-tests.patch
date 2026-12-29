@@ -1,0 +1,55 @@
+--- a/scripts/lib/seed-scripts.test.mjs
++++ b/scripts/lib/seed-scripts.test.mjs
+@@ -32,10 +32,16 @@
+ let rows
+ /** Slugs whose write is refused with a 400. */
+ let refused
++/** Slugs whose lookup is refused with a 500. */
++let unreadable
++/** Slugs whose write gets no answer, because the connection closes. */
++let dropped
+ 
+ beforeEach(async () => {
+   rows = new Map()
+   refused = new Set()
++  unreadable = new Set()
++  dropped = new Set()
+   server = createServer(async (req, res) => {
+     let text = ''
+     for await (const chunk of req) text += chunk
+@@ -46,9 +52,11 @@
+     if (url.pathname === '/api/users/login') return answer(200, { token: 'token' })
+     if (req.method === 'GET') {
+       const slug = url.searchParams.get('where[slug][equals]')
++      if (unreadable.has(slug)) return answer(500, { errors: [{ message: 'no lookup' }] })
+       return answer(200, { docs: rows.has(slug) ? [{ id: slug }] : [] })
+     }
+     const slug = req.method === 'PATCH' ? url.pathname.split('/').at(-1) : body.slug
++    if (dropped.has(slug)) return req.socket.destroy()
+     if (refused.has(slug)) return answer(400, { errors: [{ message: 'refused by the test' }] })
+     rows.set(slug, body.title)
+     answer(200, { doc: { _status: 'published' } })
+@@ -94,6 +102,23 @@
+     expect((await run(script)).status).toBe(0)
+     expect(rows.size).toBe(total)
+   })
++
++  it('names a lookup that was refused, and writes nothing for it', async () => {
++    unreadable.add(slug)
++    const { status, out } = await run(script)
++    expect(status).toBe(1)
++    expect(out).toContain(`1 of ${total} writes failed: ${slug} (lookup 500)`)
++    expect(rows.has(slug)).toBe(false)
++    expect(rows.size).toBe(total - 1)
++  })
++
++  it('names a write whose connection dropped, and still writes the others', async () => {
++    dropped.add(slug)
++    const { status, out } = await run(script)
++    expect(status).toBe(1)
++    expect(out).toContain(`1 of ${total} writes failed: ${slug} (`)
++    expect(rows.size).toBe(total - 1)
++  })
+ })
+ 
+ describe('seed-blog-posts.mjs, with a post that was edited in the admin', () => {
