@@ -5,8 +5,8 @@ import path from 'path'
 import { anyone } from '../access/anyone'
 import { isAdmin } from '../access/roles'
 
-// One doc per registrable domain (eTLD+1). Holds the site's favicon as a
-// first-party upload, so every feed on the same domain shares a single icon and
+// One doc per site (`siteKey` in lib/faviconResolver.ts). Holds the site's favicon as a
+// first-party upload, so every feed on the same site shares a single icon and
 // nothing is fetched or stored twice (AC 24). Writes are system/admin only (the
 // resolver runs with overrideAccess); read is public so the sidebar <img> loads
 // it same-origin. Deliberately no Sharp variants: a 16-32px favicon must not be
@@ -59,7 +59,7 @@ export const Domains: CollectionConfig = {
       required: true,
       unique: true,
       index: true,
-      admin: { description: 'Registrable domain (eTLD+1) — the favicon dedup key.' },
+      admin: { description: 'The site this icon belongs to: example.com for an ordinary site, blog.github.io for a blog on a shared host.' },
     },
     {
       name: 'sourceUrl',

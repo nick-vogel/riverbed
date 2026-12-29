@@ -1,6 +1,6 @@
 import type { Payload, Where } from 'payload'
 
-import { getDomain } from 'tldts'
+import { parse } from 'tldts'
 
 // The GENERATED type, not a hand-rolled restatement of the same fields. The
 // local `DomainDoc` that sat here listed six of them and was cast to in four
@@ -16,8 +16,8 @@ import { relId } from './relId'
 import { subscribedFeedIds } from './subscribedFeedIds'
 
 // Favicon resolution + domain-keyed dedup (AC 24). One Domains upload doc per
-// registrable domain (eTLD+1) holds the site's favicon; every feed on that
-// domain references it, so nothing is fetched or stored twice. All Payload
+// site (`siteKey` below) holds the site's favicon; every feed on that
+// site references it, so nothing is fetched or stored twice. All Payload
 // writes run in system context (overrideAccess) — this is never the reader's req.
 
 const TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days; a domain is eligible to revalidate once this old.
@@ -40,12 +40,46 @@ const sniffImageMime = (buf: Buffer): string | null => {
   return null
 }
 
-const registrableDomain = (url: string): string | null => {
+// Blog hosts that give each blog a subdomain and are not on the Public Suffix List
+// tldts ships. The list has `blogspot.com` but none of Blogspot's country addresses.
+const SHARED_HOSTS = /^(substack|tumblr|wordpress)\.com$|^blogspot\./
+
+/**
+ * The site a URL belongs to, which is what one icon is stored under.
+ *
+ * On an ordinary site that is the registrable domain, so `www.example.com` and
+ * `feeds.example.com` share `example.com`. On a shared host it is the blog's own
+ * subdomain. The host itself, with or without `www.`, keeps its own name.
+ */
+export const siteKey = (url: string): string | null => {
+  let hostname: string
   try {
-    return getDomain(new URL(url).hostname) ?? null
+    hostname = new URL(url).hostname
   } catch {
     return null
   }
+  const icann = parse(hostname)
+  if (!icann.domain || !icann.hostname) return null
+  // `allowPrivateDomains` turns on the part of the list where shared hosts register
+  // themselves (github.io, netlify.app, pages.dev). `isPrivate` says it matched there.
+  const listed = parse(hostname, { allowPrivateDomains: true })
+  const sharedHost = SHARED_HOSTS.test(icann.domain) ? icann.domain : listed.isPrivate ? listed.publicSuffix : null
+  if (!sharedHost) return icann.domain
+
+  const blog = icann.hostname.slice(0, -sharedHost.length).split('.').at(-2)
+  return blog && blog !== 'www' ? `${blog}.${sharedHost}` : sharedHost
+}
+
+/**
+ * Whether a feed is linked to an icon that belongs to its shared host rather than to
+ * its own blog, given the key of the record it is linked to. Used by
+ * `scripts/repair-favicon-links.ts`.
+ */
+export const hasSharedHostIcon = (feed: Pick<Feed, 'siteUrl' | 'url'>, recordKey: string): boolean => {
+  const key = siteKey(feed.siteUrl || feed.url)
+  if (!key || key === recordKey) return false
+  // The second half finds a feed whose site has moved off the shared host since.
+  return key.endsWith(`.${recordKey}`) || siteKey(`https://blog.${recordKey}`) !== recordKey
 }
 
 const ICON_HREF_MAX = 1_024
@@ -112,8 +146,8 @@ const resolveIcon = async (siteUrl: string, scope: FetchScope): Promise<Resolved
   return null
 }
 
-// Ensure the feed's registrable domain has a favicon record and the feed points
-// at it. Find-or-create (dedup by eTLD+1); if the record exists, link the feed
+// Ensure the feed's site has a favicon record and the feed points
+// at it. Find-or-create (dedup by `siteKey`); if the record exists, link the feed
 // and let a stale one revalidate. NEVER throws — a favicon result can never
 // fail a subscribe/refresh. A background try that links no icon is stamped on the
 // feed, which is what sends it to the back of the line in `resolveMissingFavicons`.
@@ -139,7 +173,7 @@ export const resolveFeedFavicon = async (
   let linked = false
   try {
     const siteUrl = feed.siteUrl || feed.url
-    const domainKey = registrableDomain(siteUrl)
+    const domainKey = siteKey(siteUrl)
     if (!domainKey) return
 
     const existing = await payload.find({

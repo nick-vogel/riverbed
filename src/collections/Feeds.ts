@@ -133,7 +133,7 @@ export const Feeds: CollectionConfig = {
       name: 'domain',
       type: 'relationship',
       relationTo: 'domains',
-      admin: { description: 'The registrable-domain favicon record, shared across every feed on the same eTLD+1.' },
+      admin: { description: 'The favicon record of this feed\'s site, shared by every feed on that site. Blogs on a shared host such as github.io each have their own.' },
     },
     {
       name: 'faviconTriedAt',
