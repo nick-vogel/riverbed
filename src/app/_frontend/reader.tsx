@@ -1802,6 +1802,37 @@ function ReaderPage() {
     }
   }
 
+  // The sidebar counts alone, for a scoped view: its own list read carries none.
+  const loadCounts = async () => {
+    const page = await fetchUnread({ feed: null, folder: null })
+    if (!page?.folders) throw new Error('the unread counts did not arrive')
+    const sorted = sortFolders(page.folders)
+    setFolders(sorted)
+    foldersRef.current = sorted
+    setTotalUnread(page.totalUnread ?? 0)
+  }
+
+  // A mark-all with no usable answer: the server may have marked everything or
+  // nothing, so the rows and the counts are read again rather than put back. The
+  // notice stays until a reload works, because until then the screen is wrong.
+  // `loadingId` is a loading toast to take over; without one it raises its own.
+  const reloadAfterFailedMarkAll = async (loadingId?: string | number) => {
+    const id = toast.loading('Something went wrong with Mark all read. Reloading the list…', { id: loadingId })
+    try {
+      const applied = await loadUnread()
+      // Only an unscoped read that was applied has brought the counts with it.
+      if (!applied || selectedFeedRef.current || selectedFolderRef.current) await loadCounts()
+      toast.error('Something went wrong with Mark all read. The list now shows what is still unread.', { id, duration: 5000 })
+    } catch (err) {
+      console.error('reload after a failed mark-all failed', err)
+      toast.error('Something went wrong with Mark all read, and the list could not reload.', {
+        id,
+        duration: Infinity,
+        action: { label: 'Try again', onClick: asVoidHandler(() => reloadAfterFailedMarkAll()) },
+      })
+    }
+  }
+
   // Mark-all-as-read for the current scope (AC 17), immediate-with-undo variant:
   // clear the scope in the UI right away (drop its items, zero its counts) and
   // offer a 6-second Undo toast, mirroring River's auto-read+undo. The server
@@ -1846,17 +1877,25 @@ function ReaderPage() {
     }
     if (openItem && inScope.has(openItem.feedId)) setOpenItem(null)
     const markPromise = sendMarkAll(scopeBody)
-    toast(`Marked ${count} item${count === 1 ? '' : 's'} as read`, {
+    // A null answer is handled once, below the toast, whether or not Undo was
+    // pressed: Undo only hands over its loading toast.
+    let failed = false
+    let undoToastId: string | number | undefined
+    const markedToastId = toast(`Marked ${count} item${count === 1 ? '' : 's'} as read`, {
       duration: 6000,
       action: {
         label: 'Undo',
         onClick: asVoidHandler(async () => {
+          // Pressed while the notice was already on its way out.
+          if (failed) return
           // Undo restores the batch then reloads the scope, which can take a
           // couple seconds on a big feed — show a loading toast so it's not a
           // dead pause after the click.
           const loadingId = toast.loading('Restoring…')
+          undoToastId = loadingId
           const res = await markPromise
-          const ids = Array.isArray(res?.markedIds) ? res.markedIds : []
+          if (!res) return
+          const ids = Array.isArray(res.markedIds) ? res.markedIds : []
 
           // THREE OUTCOMES, and collapsing the last two into "Restored" is how
           // this told users their items were back when they were not.
@@ -1867,11 +1906,10 @@ function ReaderPage() {
           // have committed the mark. There is no id list to replay, so Undo
           // sends nothing at all; reporting success there is a guess, and the
           // optimistic clear has already emptied the view.
-          //  * res === null            → unknown, nothing sent
+          //  * res === null            → unknown, nothing sent, returned above
           //  * res with markedIds: []  → the server marked nothing, so there is
           //                              genuinely nothing to restore
           //  * ids.length > 0          → a real undo request, judged on its reply
-          const outcomeUnknown = !res
           let restored = true
           if (ids.length > 0) {
             // Both halves matter, and the adapter preserves both. The route
@@ -1899,13 +1937,16 @@ function ReaderPage() {
             redrawFailed = true
             return null
           })
-          if (outcomeUnknown) toast.error('Could not confirm the undo, refresh to check', { id: loadingId, duration: 4000 })
-          else if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
+          if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
           else if (redrawFailed) toast.success('Restored. Refresh to see them.', { id: loadingId, duration: 3000 })
           else toast.success('Restored', { id: loadingId, duration: 1500 })
         }),
       },
     })
+    if (await markPromise) return
+    failed = true
+    toast.dismiss(markedToastId)
+    await reloadAfterFailedMarkAll(undoToastId)
   }
 
   /**

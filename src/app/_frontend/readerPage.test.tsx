@@ -61,6 +61,8 @@ const unreadTree = () => [
   },
 ]
 const unreadPage = () => ({ items: unreadItems(), folders: unreadTree(), totalUnread: COUNT, cursor: null, windowFloor: null })
+/** `/app-reader/unread` as the route answers it: a scoped read carries no counts. */
+const unreadAnswer = (url: URL) => (url.search ? { items: unreadItems(), cursor: null, windowFloor: null } : unreadPage())
 
 type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>
 let routes: Record<string, Handler>
@@ -79,7 +81,7 @@ const click = async (el: HTMLElement) => {
   await advance(50)
 }
 
-const mountReader = async () => {
+const mountReader = async (scope: { feed: string | null; folder: string | null } = { feed: null, folder: null }) => {
   fixture.loader = {
     themeOverride: 'light',
     layout: 'list',
@@ -87,7 +89,7 @@ const mountReader = async () => {
     defaultMode: 'triage',
     unread: unreadPage(),
     allFolders: [],
-    scope: { feed: null, folder: null },
+    scope,
     cursor: null,
     windowFloor: null,
   }
@@ -97,6 +99,9 @@ const mountReader = async () => {
   await advance(100)
 }
 
+const rows = () => screen.queryAllByTestId('unread-item').map((el) => el.dataset.itemId)
+const notices = () =>
+  [...document.querySelectorAll('[data-sonner-toast]:not([data-removed="true"])')].map((el) => el.querySelector('[data-title]')?.textContent)
 const selected = () => screen.queryAllByTestId('unread-item').find((el) => el.getAttribute('aria-selected') === 'true')?.dataset.itemId
 const sheet = () => screen.queryByTestId('article-sheet')
 const openId = () => sheet()?.dataset.itemId ?? null
@@ -106,7 +111,7 @@ beforeEach(() => {
   routes = {
     '/api/users/me': () =>
       Response.json({ user: { id: 'u1', theme: 'light', defaultMode: 'triage', layout: 'list', density: 'comfortable' } }),
-    '/app-reader/unread': () => Response.json(unreadPage()),
+    '/app-reader/unread': (url) => Response.json(unreadAnswer(url)),
     '/app-reader/outbox': () => Response.json({ saves: [] }),
     '/api/folders': () => Response.json({ docs: [] }),
   }
@@ -320,4 +325,78 @@ describe('the shortcuts in a view with no article list', () => {
       expect(screen.queryByTestId('why-input')).not.toBeNull()
     },
   )
+})
+
+describe('a Mark all read that fails', () => {
+  /** Mark all read, with the request held until the test fails it. */
+  const markAllThenFail = async (scope?: { feed: string | null; folder: string | null }) => {
+    let answer = (_: Response) => {}
+    routes['/app-items/mark-all'] = () => new Promise<Response>((resolve) => (answer = resolve))
+    await mountReader(scope)
+    await click(screen.getByRole('button', { name: 'Mark all read' }))
+    expect(rows()).toEqual([])
+    expect(notices()).toEqual(['Marked 3 items as read'])
+    requests = []
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    return { undo, fail: () => answer(Response.json({ ok: false }, { status: 500 })) }
+  }
+  const unreadReads = () => requests.filter((r) => r.startsWith('/app-reader/unread'))
+  const ALL_ROWS = ['item-0', 'item-1', 'item-2']
+  const FAILED = 'Something went wrong with Mark all read. The list now shows what is still unread.'
+  const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it.each([
+    ['All', { feed: null, folder: null }, 1],
+    ['one feed', { feed: FEED, folder: null }, 2],
+  ])('says so and brings the rows and the counts back, in %s', async (_name, scope, reads) => {
+    const { fail } = await markAllThenFail(scope)
+    expect(screen.queryByTestId('all-unread-count')).toBeNull()
+
+    fail()
+    await advance(500)
+    expect(rows()).toEqual(ALL_ROWS)
+    expect(screen.getByTestId('all-unread-count').textContent).toBe('3')
+    expect(notices()).toEqual([FAILED])
+    expect(unreadReads()).toHaveLength(reads)
+  })
+
+  it.each(['before', 'after'])('reloads once and says it once when Undo is pressed just %s the failure', async (when) => {
+    const { undo, fail } = await markAllThenFail()
+    if (when === 'before') fireEvent.click(undo)
+    fail()
+    if (when === 'after') {
+      // The answer has landed and the old notice is still on screen.
+      await advance(0)
+      expect(undo.isConnected).toBe(true)
+      fireEvent.click(undo)
+    }
+    await advance(500)
+    expect(rows()).toEqual(ALL_ROWS)
+    expect(notices()).toEqual([FAILED])
+    expect(unreadReads()).toHaveLength(1)
+    expect(requests.filter((r) => r === '/app-items/mark-all')).toEqual([])
+  })
+
+  it('keeps saying so when the reload fails too, until a retry works', async () => {
+    const { fail } = await markAllThenFail()
+    const working = routes['/app-reader/unread']
+    routes['/app-reader/unread'] = () => Response.json({}, { status: 500 })
+    fail()
+    await advance(60_000)
+    expect(notices()).toEqual([NOT_RELOADED])
+
+    await click(screen.getByRole('button', { name: 'Try again' }))
+    await advance(500)
+    expect(notices()).toEqual([NOT_RELOADED])
+
+    routes['/app-reader/unread'] = working
+    await click(screen.getByRole('button', { name: 'Try again' }))
+    await advance(500)
+    expect(rows()).toEqual(ALL_ROWS)
+    expect(notices()).toEqual([FAILED])
+  })
 })
