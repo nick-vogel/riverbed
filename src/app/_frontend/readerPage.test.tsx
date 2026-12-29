@@ -420,7 +420,6 @@ describe('a reload after Mark all read that another list read overtakes', () => 
   const ONE_FEED = { feed: FEED, folder: null }
   const ALL_ROWS = ['item-0', 'item-1', 'item-2']
   const FAILED = 'Something went wrong with Mark all read. The list now shows what is still unread.'
-  const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
   const refused = () => Response.json({}, { status: 500 })
   const unreadReads = () => requests.filter((r) => r.startsWith('/app-reader/unread'))
   const openFeed = () => click(screen.getByTestId('feed-row'))
@@ -485,20 +484,33 @@ describe('a reload after Mark all read that another list read overtakes', () => 
     expect(notices()).toEqual([FAILED])
   })
 
-  it('gives up and offers Try again when every read is overtaken', async () => {
+  it('waits for the newer reads, however many there are', async () => {
     await mountReader(ONE_FEED)
     const { waiting, answerAll } = holdReads()
     await failMarkAll()
     for (let i = 0; i < 10; i++) {
       await (i % 2 === 0 ? openAll() : openFeed())
+      expect(waiting).toHaveLength(1 + Number(i === 0))
       await answerAll()
     }
-    expect(waiting).toHaveLength(0)
-    expect(notices()).toEqual([NOT_RELOADED])
-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeNull()
+    for (let i = 0; i < 2; i++) await answerAll()
+    expect(rows()).toEqual(ALL_ROWS)
+    expect(notices()).toEqual([FAILED])
   })
 
-  it('shares one reload between an Undo and a failure, and reads once more for the second', async () => {
+  it('leaves Refresh its own answer', async () => {
+    await mountReader(ONE_FEED)
+    const { waiting, answerAll } = holdReads()
+    await failMarkAll()
+    await click(screen.getByTestId('refresh-scope'))
+    waiting.shift()!(false)
+    await advance(50)
+    for (let i = 0; i < 3; i++) await answerAll()
+    expect(notices()).toContain('3 new items')
+    expect(notices()).toContain(FAILED)
+  })
+
+  it('reads once for an Undo and once more for a failure, and answers both', async () => {
     await mountReader(ONE_FEED)
     routes['/app-items/mark-all'] = () => Response.json({ ok: true, markedIds: ALL_ROWS })
     await click(screen.getByRole('button', { name: 'Mark all read' }))

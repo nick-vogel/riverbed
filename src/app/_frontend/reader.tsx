@@ -319,9 +319,6 @@ const GRID_TEMPLATE = `repeat(auto-fill, minmax(max(${GRID_MIN_COL}px, calc((100
  */
 const KICK_WAIT_CEILING_MS = 100_000
 
-/** While a feed is added a list read starts every 2 seconds, and on a slow connection each one overtakes a reload. */
-const RELOAD_MAX_READS = 5
-
 /** Controls that use Enter themselves. A row, its title and the list are none of these. */
 const CONTROL_SELECTOR =
   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
@@ -737,7 +734,7 @@ function ReaderPage() {
   foldersRef.current = folders
   const loadSeqRef = useRef(0)
   const [listReads, setListReads] = useState(0)
-  const reloadRef = useRef<{ readsLeft: number; done: Promise<void> } | null>(null)
+  const newestReadRef = useRef<Promise<UnreadItem[] | null>>(Promise.resolve(null))
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
   const [loaded, setLoaded] = useState(Boolean(initialUnread))
@@ -1442,7 +1439,7 @@ function ReaderPage() {
     // The URL is built inside the adapter now; the SEQUENCING stays here,
     // because `loadSeqRef` is this component's state and the fixture adapter
     // must not have to reimplement it.
-    return fetchUnread({ feed, folder })
+    const read = fetchUnread({ feed, folder })
       .then((j): UnreadItem[] | null => {
         // Drop a stale response: a newer load (e.g. a quick scope switch) has
         // already started, so this one must not clobber its items.
@@ -1482,6 +1479,8 @@ function ReaderPage() {
         setLoaded(true)
         return fresh
       })
+    newestReadRef.current = read
+    return read
   }
 
   /**
@@ -1820,41 +1819,28 @@ function ReaderPage() {
     setTotalUnread(page.totalUnread ?? 0)
   }
 
-  // Reads until a read that no newer one overtook has brought the rows and the
-  // counts. Every caller shares one run, because two at once would overtake each
-  // other's reads in turn. A caller that joins has the run read again: the read
-  // under way may be older than the change that caller made on the server.
-  const reloadListAndCounts = (): Promise<void> => {
-    const running = reloadRef.current
-    if (running) {
-      loadSeqRef.current += 1
-      running.readsLeft = RELOAD_MAX_READS
-      return running.done
-    }
-    const run = { readsLeft: RELOAD_MAX_READS, done: Promise.resolve() }
-    reloadRef.current = run
-    const reload = async () => {
+  // Waits for whichever list read is newest. The first is always its own: one already
+  // under way may be older than the change the caller made on the server.
+  const reloadListAndCounts = async (): Promise<void> => {
+    let own = loadUnread()
+    let countsLoaded = false
+    for (;;) {
+      const read = newestReadRef.current
+      const overtaken = () => read !== newestReadRef.current
       try {
-        while (run.readsLeft > 0) {
-          run.readsLeft -= 1
-          const read = loadUnread()
-          const seq = loadSeqRef.current
-          try {
-            const applied = await read
-            // An unscoped read has brought the counts with it.
-            if (applied && (selectedFeedRef.current || selectedFolderRef.current)) await loadCounts()
-          } catch (err) {
-            if (seq === loadSeqRef.current) throw err
-          }
-          if (seq === loadSeqRef.current) return
+        await read
+        if (overtaken()) continue
+        if (!countsLoaded && (selectedFeedRef.current || selectedFolderRef.current)) {
+          await loadCounts()
+          countsLoaded = true
         }
-        throw new Error('newer list reads overtook every reload')
-      } finally {
-        reloadRef.current = null
+        if (!overtaken()) return
+      } catch (err) {
+        if (overtaken()) continue
+        if (read === own) throw err
+        own = loadUnread()
       }
     }
-    run.done = reload()
-    return run.done
   }
 
   // A mark-all with no usable answer: the server may have marked everything or
