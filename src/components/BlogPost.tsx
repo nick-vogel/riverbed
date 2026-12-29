@@ -3,6 +3,7 @@ import React from 'react'
 
 import { postJsonLd, type PostLink, type RenderedPost } from '../functions/post.functions'
 import { BlogCover } from './BlogCover'
+import { JsonLd } from './JsonLd'
 
 // The /blog/$slug post page (UI-overhaul Phase 4, AC 17): category, serif title,
 // byline with a subtle RSS link, the motif cover, the full body (lexical → HTML,
@@ -12,7 +13,7 @@ import { BlogCover } from './BlogCover'
 export function BlogPost({ post, prev, next }: { post: RenderedPost; prev?: PostLink | null; next?: PostLink | null }) {
   return (
     <article data-testid="blog-post" className="mx-auto w-full max-w-2xl px-6 pt-10 pb-24 font-sans sm:pt-12">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(postJsonLd(post)) }} />
+      <JsonLd data={postJsonLd(post)} />
       <a
         href="/blog"
         data-testid="blog-back-link"
