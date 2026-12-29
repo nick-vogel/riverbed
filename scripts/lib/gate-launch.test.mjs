@@ -76,6 +76,21 @@ describe('gateArgv', () => {
     expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-poll', 'gate-dot', 'env'] })).toThrow(/not a gate/)
   })
 
+  it.each(['scripts/gate-dot.mjs', 'scripts/gate-dot', '../gate-dot', 'gate-dot.js', 'other.mjs'])(
+    'refuses %s as a second gate, rather than handing it to the first one',
+    (second) => {
+      expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-poll', second] })).toThrow(/not a gate/)
+    },
+  )
+
+  it('leaves a flag that names a gate to the gate, as its own argument', () => {
+    expect(gateArgv({ root, execPath: NODE, argv: ['gate-poll', '--case=gate-dot'] })).toEqual([
+      NODE,
+      join(root, 'scripts', 'gate-poll.mjs'),
+      '--case=gate-dot',
+    ])
+  })
+
   it('refuses a flag beside several gates, which could be meant for any of them', () => {
     expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-poll', 'gate-dot', '--list'] })).toThrow(/--list cannot go with several gates/)
   })

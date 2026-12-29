@@ -17,6 +17,8 @@ const GATE_NAME = /^gate-[a-z0-9-]+$/
 
 const bareName = (arg) => (arg.endsWith('.mjs') ? arg.slice(0, -4) : arg)
 
+const looksLikeGate = (arg) => !arg.startsWith('-') && (/(?:^|\/)gate-/.test(arg) || arg.endsWith('.mjs'))
+
 /** The path of the gate called `name`. Throws on anything that is not an existing gate. */
 export function gateFile({ root, name: arg }) {
   const name = bareName(arg)
@@ -39,7 +41,7 @@ export function gateArgv({ root, execPath, argv }) {
   }
   const [first, ...rest] = argv
   const file = gateFile({ root, name: first })
-  if (!rest.some((arg) => GATE_NAME.test(bareName(arg)))) return [execPath, file, ...rest]
+  if (!rest.some(looksLikeGate)) return [execPath, file, ...rest]
   const flag = rest.find((arg) => arg.startsWith('-'))
   if (flag) throw new Error(`${flag} cannot go with several gates. Run the gate that takes it on its own.`)
   for (const name of rest) gateFile({ root, name })
