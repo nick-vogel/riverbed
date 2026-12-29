@@ -8,6 +8,7 @@
 // fail, which is the defect class this repo keeps re-finding.
 import { chromium } from 'playwright'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { pageClock } from './lib/page-clock.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
@@ -21,12 +22,9 @@ const MONGO = mongoUrl()
 // open produced six failures that were pure artifacts. The same mechanism can
 // manufacture a false PASS just as easily, which is worse.
 //
-// The page's clock is what makes the run short. `page.clock` replaces the page's
-// own `Date` and timers, so the app's 120 and 90 seconds and the waits here pass
-// on ONE clock and cannot come apart. About 20 minutes of page time still go by.
-//
-// Page time stands still while a probe is in flight, so this gate does not cover
-// an answer slow enough to overlap the next probe.
+// The page's own clock is what makes the run short (`lib/page-clock.mjs`). The app's
+// 120 and 90 seconds and the waits here pass on ONE clock and cannot come apart.
+// About 20 minutes of page time still go by.
 const MIN = 360_000 // 6 minutes, per AC 8
 const ACCEL_WINDOW = 90_000 // must match ACCEL_WINDOW_MS in useNewItemsProbe
 
@@ -70,54 +68,11 @@ await ctx.addInitScript(() => {
 
 const page = await ctx.newPage()
 
-// How far `advance` has moved the page's clock, in ms. Probe times are on this clock.
-// Below zero until the clock stops, so a probe from the page load is in no window.
-let pageTime = -1
-let inFlight = 0
-
 // Count ONLY probe requests. The reader also runs a 4-second outbox interval
 // when that view is open, so an unscoped request count is flaky by construction.
+// Each is recorded at its time on the page's clock.
 const probeHits = []
-page.on('request', (r) => {
-  if (r.url().includes('/app-reader/probe')) {
-    inFlight += 1
-    probeHits.push(pageTime)
-  }
-})
-
 const since = (t0) => probeHits.filter((t) => t >= t0).length
-
-const settled = (r) => {
-  if (r.url().includes('/app-reader/probe')) inFlight -= 1
-}
-page.on('requestfinished', settled)
-page.on('requestfailed', settled)
-
-const STEP_MS = 500
-const ANSWER_LIMIT_MS = 10_000
-
-/**
- * Move the page's clock on by `ms`, and let every probe it fires finish before the
- * next step: the app sets its next timer only once the answer is in.
- */
-const advance = async (ms) => {
-  for (let left = ms; left > 0; left -= STEP_MS) {
-    const step = Math.min(STEP_MS, left)
-    await page.clock.runFor(step)
-    await page.evaluate(() => 0)
-    const waitingSince = Date.now()
-    while (inFlight > 0) {
-      if (Date.now() - waitingSince > ANSWER_LIMIT_MS) {
-        console.error(`FAIL: a probe got no answer within ${ANSWER_LIMIT_MS / 1000}s, ${pageTime / 1000}s into the page's clock`)
-        await browser.close()
-        process.exit(1)
-      }
-      await sleep(5)
-    }
-    await page.evaluate(() => 0)
-    pageTime += step
-  }
-}
 
 // Riverbed is passwordless: `/login` offers a magic link, an email code and a
 // passkey, and no password field at all. So this signs in the way the app
@@ -141,12 +96,15 @@ const otpLogin = async (email) => {
 }
 
 await otpLogin(`gate-probe-poll-${Date.now()}@riverbed.test`)
-await page.clock.install()
+const clock = await pageClock(page, { path: '/app-reader/probe' })
+const { advance } = clock
+page.on('request', (r) => {
+  if (r.url().includes('/app-reader/probe')) probeHits.push(clock.elapsed())
+})
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(1000)
 // Stopped here. From now on page time moves only through `advance`.
-await page.clock.pauseAt(new Date(Date.now() + 1000))
-pageTime = 0
+await clock.hold()
 
 // The seam must exist, or every acceleration assertion below passes vacuously
 // by never triggering anything.
@@ -162,7 +120,7 @@ pageTime = 0
 // And the loop must actually be running, or a count of 0 would "pass" the
 // hidden-tab assertion for the wrong reason.
 {
-  const t0 = pageTime
+  const t0 = clock.elapsed()
   await page.evaluate(() => window.__riverbedAccelerateProbe())
   await advance(7000)
   assert(since(t0) >= 1, 'the polling loop is live (a probe fires under acceleration)')
@@ -173,7 +131,7 @@ pageTime = 0
 // Steady cadence, VISIBLE
 {
   await page.evaluate(() => window.__riverbedResetProbeAcceleration?.())
-  const t0 = pageTime
+  const t0 = clock.elapsed()
   await advance(MIN)
   const n = since(t0)
   // A 2-minute cadence over 6 minutes is 3, and the boundary can land either
@@ -185,7 +143,7 @@ pageTime = 0
 // Steady cadence, HIDDEN — the poll must NOT stop
 {
   await page.evaluate(() => window.__setHidden(true))
-  const t0 = pageTime
+  const t0 = clock.elapsed()
   await advance(MIN)
   const n = since(t0)
   // The band's lower bound IS "polling continues while hidden" — the dot being
@@ -198,7 +156,7 @@ pageTime = 0
 
 // One immediate check on becoming visible
 {
-  const t0 = pageTime
+  const t0 = clock.elapsed()
   await page.evaluate(() => window.__setHidden(false))
   await advance(2500)
   assert(since(t0) >= 1, 'a probe fires within ~2s of the page becoming visible')
@@ -208,7 +166,7 @@ pageTime = 0
 {
   await page.evaluate(() => window.__riverbedResetProbeAcceleration?.())
   await advance(1000)
-  const t0 = pageTime
+  const t0 = clock.elapsed()
   await page.evaluate(() => window.__riverbedAccelerateProbe())
   await advance(ACCEL_WINDOW)
   const n = since(t0)
@@ -217,7 +175,7 @@ pageTime = 0
 
   // ...and it ENDS on time, with no outcome ever arriving. This is the bound
   // that stops a lost kick polling fast forever.
-  const t1 = pageTime
+  const t1 = clock.elapsed()
   await advance(30_000)
   const after = since(t1)
   assert(after <= 2, `cadence returns to steady after the window closes: ${after} requests in the next 30s (expected 0-1)`)
@@ -237,12 +195,12 @@ pageTime = 0
   // Sample the stretch AFTER the first window would have closed. If the
   // implementation ignored the second trigger, this is silent.
   await advance(ACCEL_WINDOW / 2 + 5_000) // now ~95s from the first trigger
-  const t2 = pageTime
+  const t2 = clock.elapsed()
   await advance(25_000) // ~95s -> ~120s, still inside the extended window
   const n = since(t2)
   assert(n >= 5, `a repeat trigger EXTENDS the window: ${n} requests in the 25s after the first window would have closed (expected ~8)`)
 
-  const t3 = pageTime
+  const t3 = clock.elapsed()
   await advance(45_000) // past ~135s, the extended deadline
   const tail = since(t3)
   assert(tail <= 6, `the extended window still ends: ${tail} requests in the 45s after it (expected few)`)
@@ -266,7 +224,7 @@ pageTime = 0
 // liveness one, so a build stuck in acceleration fails here too. It was 3 for
 // one commit, which was a band looser than its own message claimed.
 {
-  const t4 = pageTime
+  const t4 = clock.elapsed()
   await advance(160_000)
   const resumed = since(t4)
   assert(

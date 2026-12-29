@@ -5,19 +5,17 @@
 // `gate-probe.mjs` already covers the endpoint's answers; this covers what the
 // reader does with them.
 //
-// Runs about three minutes. Most of that is ONE deliberate wait: AC 9 says the
-// dot appears "within one cadence" of a server-side insert, and the steady
-// cadence is two minutes in the source. Shortening that wait would desynchronise
-// the gate from the implementation — the same mistake `gate-probe-poll.mjs`
-// records making, where a shortened window produced six failures that were pure
-// artifacts and could just as easily have produced a false pass. So the cadence
-// assertion runs at the real cadence. The assertions that are NOT about cadence
-// (clear, no-reappearance, reappear-on-new) use the dev acceleration seam, which
-// makes them stronger rather than weaker: five probes in fifteen seconds is more
-// evidence than one probe in two minutes.
+// AC 9 says the dot appears "within one cadence" of a server-side insert, and the
+// steady cadence is two minutes in the source. The gate covers those two minutes, and
+// every other stretch of polling, on the page's own clock (`lib/page-clock.mjs`), so
+// the real cadence is asserted without a real wait. The assertions that are NOT about
+// cadence (clear, no-reappearance, reappear-on-new) use the dev acceleration seam,
+// which makes them stronger rather than weaker: five probes in fifteen seconds of page
+// time is more evidence than one probe in two minutes.
 import { MongoClient, ObjectId } from 'mongodb'
 import { chromium } from 'playwright'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { pageClock } from './lib/page-clock.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
@@ -26,12 +24,13 @@ const ADMIN = {
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
 }
 
-// Must match STEADY_MS in useNewItemsProbe.ts. Read the comment above before
-// changing it: this is the one duration the gate is not free to shorten.
+// Must match STEADY_MS in useNewItemsProbe.ts. The clock makes this wait short, so
+// there is never a reason to lower the number.
 const STEADY_MS = 120_000
-// Slack for the request itself plus React's paint. Generous on purpose — the
-// assertion is "within one cadence", not "at exactly one cadence".
-const CADENCE_SLACK_MS = 20_000
+// Slack for React's paint and the one-second steps the gate looks in. The assertion is
+// "within one cadence", not "at exactly one cadence". A slow machine needs no more than
+// this, because page time stands still while a probe is in flight.
+const CADENCE_SLACK_MS = 5_000
 
 let failures = 0
 const assert = (cond, m) => {
@@ -262,6 +261,14 @@ const bail = async (label, err) => {
 process.on('unhandledRejection', (e) => void bail('gate-dot aborted (unhandled rejection)', e))
 process.on('uncaughtException', (e) => void bail('gate-dot aborted (uncaught exception)', e))
 
+const clock = await pageClock(page, { path: '/app-reader/probe' })
+/** Let the page poll through `ms` of its own time. */
+const poll = async (ms) => {
+  await clock.hold()
+  await clock.advance(ms)
+  await clock.release()
+}
+
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(1500)
 
@@ -292,7 +299,7 @@ assert(refreshPresent, 'the Refresh control is present (the dot has somewhere to
 {
   const t0 = Date.now()
   await page.evaluate(() => window.__riverbedAccelerateProbe())
-  await sleep(8000)
+  await poll(8000)
   assert(probesSince(t0) >= 1, `baseline: at least one probe actually ran (${probesSince(t0)})`)
   assert(!(await dot.isVisible()), 'no dot when nothing has arrived since the read')
   assert((await namedRefresh.count()) === 0, 'the Refresh control carries no new-items name when there is no dot')
@@ -303,17 +310,15 @@ assert(refreshPresent, 'the Refresh control is present (the dot has somewhere to
 // cadence; see the header.
 {
   await sleep(500)
-  const insertedAt = Date.now()
   assert(await addItem('arrival-1'), 'fixture: arrival-1 inserted server-side')
-  console.log(`waiting up to ${(STEADY_MS + CADENCE_SLACK_MS) / 1000}s for the dot at the real steady cadence…`)
+  console.log(`waiting up to ${(STEADY_MS + CADENCE_SLACK_MS) / 1000}s of page time for the dot at the real steady cadence…`)
   let appeared = null
-  while (Date.now() - insertedAt < STEADY_MS + CADENCE_SLACK_MS) {
-    if (await dot.isVisible()) {
-      appeared = Date.now()
-      break
-    }
-    await sleep(1000)
+  await clock.hold()
+  for (let waited = 0; waited < STEADY_MS + CADENCE_SLACK_MS && appeared === null; waited += 1000) {
+    await clock.advance(1000)
+    if (await dot.isVisible()) appeared = waited + 1000
   }
+  await clock.release()
   // The message is the SAME either way, on purpose. An earlier version said
   // "the dot appeared 119s after…" on success and something else on failure,
   // which made the mutation harness unable to match one assertion across both
@@ -321,7 +326,7 @@ assert(refreshPresent, 'the Refresh control is present (the dot has somewhere to
   assert(
     appeared !== null,
     `AC 9: the dot appears within one cadence of a server-side insert ` +
-      `(${appeared === null ? `never appeared in ${(STEADY_MS + CADENCE_SLACK_MS) / 1000}s` : `${Math.round((appeared - insertedAt) / 1000)}s`})`,
+      `(${appeared === null ? `never appeared in ${(STEADY_MS + CADENCE_SLACK_MS) / 1000}s` : `${appeared / 1000}s`})`,
   )
 }
 
@@ -398,7 +403,7 @@ assert((await namedRefresh.count()) === 1, 'AC 9: the dot carries an accessible 
 {
   const t0 = Date.now()
   await page.evaluate(() => window.__riverbedAccelerateProbe())
-  await sleep(15_000)
+  await poll(15_000)
   const probes = probesSince(t0)
   assert(probes >= 3, `AC 10: the poll was live throughout the no-reappearance window (${probes} probes)`)
   assert(!(await dot.isVisible()), `AC 10: the dot does not reappear on its own (${probes} probes, no dot)`)
@@ -410,7 +415,7 @@ assert((await namedRefresh.count()) === 1, 'AC 9: the dot carries an accessible 
   assert(await addItem('arrival-2'), 'fixture: arrival-2 inserted server-side')
   let back = false
   for (let i = 0; i < 20 && !back; i += 1) {
-    await sleep(1000)
+    await poll(1000)
     back = await dot.isVisible()
   }
   assert(back, 'positive control: a SECOND arrival raises the dot again, so the clear was not permanent')
@@ -476,7 +481,7 @@ assert((await namedRefresh.count()) === 1, 'AC 9: the dot carries an accessible 
   // And the dot stays down across several real probes, not just one tick.
   const t0 = Date.now()
   await page.evaluate(() => window.__riverbedAccelerateProbe())
-  await sleep(15_000)
+  await poll(15_000)
   const probes = probesSince(t0)
   assert(probes >= 3, `AC 10: the poll was live while checking the read case (${probes} probes)`)
   assert(
@@ -488,7 +493,7 @@ assert((await namedRefresh.count()) === 1, 'AC 9: the dot carries an accessible 
   assert(await addItem('arrival-3'), 'fixture: arrival-3 inserted server-side')
   let raised = false
   for (let i = 0; i < 20 && !raised; i += 1) {
-    await sleep(1000)
+    await poll(1000)
     raised = await dot.isVisible()
   }
   assert(raised, 'positive control: an arrival AFTER a read still raises the dot')
@@ -608,7 +613,7 @@ const WINDOW_ITEMS = 505
 
   const t0 = Date.now()
   await page.evaluate(() => window.__riverbedAccelerateProbe())
-  await sleep(15_000)
+  await poll(15_000)
   const probes = probesSince(t0)
   assert(probes >= 3, `AC 9: the poll was live while checking the out-of-window arrivals (${probes} probes)`)
   // THE ASSERTION, now covering BOTH out-of-window shapes at once — the undated
@@ -635,7 +640,7 @@ const WINDOW_ITEMS = 505
   })
   let raisedInWindow = false
   for (let i = 0; i < 25 && !raisedInWindow; i += 1) {
-    await sleep(1000)
+    await poll(1000)
     raisedInWindow = await dot.isVisible()
   }
   assert(raisedInWindow, 'positive control: an arrival INSIDE the window still raises the dot')
@@ -673,10 +678,15 @@ const WINDOW_ITEMS = 505
   }
   assert(blocked > 0, `control: the list endpoint really was blocked for this check (${blocked} aborted)`)
   assert(recovered, 'AC 11: a failed read re-enables the Refresh control instead of wedging it')
-  assert(
-    await page.getByText('Could not refresh, try again').isVisible(),
-    'AC 11: and it says so, rather than leaving the loading toast spinning',
-  )
+  // The toast can paint a few milliseconds after the button comes back, so this waits
+  // for it instead of looking once.
+  const said = await page
+    .getByText('Could not refresh, try again')
+    .first()
+    .waitFor({ state: 'visible', timeout: 2000 })
+    .then(() => true)
+    .catch(() => false)
+  assert(said, 'AC 11: and it says so, rather than leaving the loading toast spinning')
 
   await ctx.unroute('**/app-reader/unread*')
 
