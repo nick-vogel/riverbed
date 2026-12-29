@@ -319,6 +319,9 @@ const GRID_TEMPLATE = `repeat(auto-fill, minmax(max(${GRID_MIN_COL}px, calc((100
  */
 const KICK_WAIT_CEILING_MS = 100_000
 
+/** While a feed is added a list read starts every 2 seconds, and on a slow connection each one overtakes a reload. */
+const RELOAD_MAX_READS = 5
+
 /** Controls that use Enter themselves. A row, its title and the list are none of these. */
 const CONTROL_SELECTOR =
   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
@@ -733,6 +736,7 @@ function ReaderPage() {
   const foldersRef = useRef<FolderRow[]>(folders)
   foldersRef.current = folders
   const loadSeqRef = useRef(0)
+  const reloadRef = useRef<{ readsLeft: number; done: Promise<void> } | null>(null)
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
   const [loaded, setLoaded] = useState(Boolean(initialUnread))
@@ -1814,6 +1818,43 @@ function ReaderPage() {
     setTotalUnread(page.totalUnread ?? 0)
   }
 
+  // Reads until a read that no newer one overtook has brought the rows and the
+  // counts. Every caller shares one run, because two at once would overtake each
+  // other's reads in turn. A caller that joins has the run read again: the read
+  // under way may be older than the change that caller made on the server.
+  const reloadListAndCounts = (): Promise<void> => {
+    const running = reloadRef.current
+    if (running) {
+      loadSeqRef.current += 1
+      running.readsLeft = RELOAD_MAX_READS
+      return running.done
+    }
+    const run = { readsLeft: RELOAD_MAX_READS, done: Promise.resolve() }
+    reloadRef.current = run
+    const reload = async () => {
+      try {
+        while (run.readsLeft > 0) {
+          run.readsLeft -= 1
+          const read = loadUnread()
+          const seq = loadSeqRef.current
+          try {
+            const applied = await read
+            // An unscoped read has brought the counts with it.
+            if (applied && (selectedFeedRef.current || selectedFolderRef.current)) await loadCounts()
+          } catch (err) {
+            if (seq === loadSeqRef.current) throw err
+          }
+          if (seq === loadSeqRef.current) return
+        }
+        throw new Error('newer list reads overtook every reload')
+      } finally {
+        reloadRef.current = null
+      }
+    }
+    run.done = reload()
+    return run.done
+  }
+
   // A mark-all with no usable answer: the server may have marked everything or
   // nothing, so the rows and the counts are read again rather than put back. The
   // notice stays until a reload works, because until then the screen is wrong.
@@ -1821,9 +1862,7 @@ function ReaderPage() {
   const reloadAfterFailedMarkAll = async (loadingId?: string | number) => {
     const id = toast.loading('Something went wrong with Mark all read. Reloading the list…', { id: loadingId })
     try {
-      const applied = await loadUnread()
-      // Only an unscoped read that was applied has brought the counts with it.
-      if (!applied || selectedFeedRef.current || selectedFolderRef.current) await loadCounts()
+      await reloadListAndCounts()
       toast.error('Something went wrong with Mark all read. The list now shows what is still unread.', { id, duration: 5000 })
     } catch (err) {
       console.error('reload after a failed mark-all failed', err)

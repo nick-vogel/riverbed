@@ -410,6 +410,88 @@ describe('a Mark all read that fails', () => {
   })
 })
 
+describe('a reload after Mark all read that another list read overtakes', () => {
+  const ONE_FEED = { feed: FEED, folder: null }
+  const ALL_ROWS = ['item-0', 'item-1', 'item-2']
+  const FAILED = 'Something went wrong with Mark all read. The list now shows what is still unread.'
+  const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
+  const refused = () => Response.json({}, { status: 500 })
+  const openFeed = () => click(screen.getByTestId('feed-row'))
+  const openAll = () => click(screen.getByTestId('feed-row-all'))
+
+  /** Every list read from now on waits for the test, oldest first. */
+  const holdReads = () => {
+    const waiting: ((refuse: boolean) => void)[] = []
+    routes['/app-reader/unread'] = (url) =>
+      new Promise<Response>((resolve) => waiting.push((refuse) => resolve(refuse ? refused() : Response.json(unreadAnswer(url)))))
+    return {
+      waiting,
+      answerAll: async () => {
+        for (const answer of waiting.splice(0)) answer(false)
+        await advance(50)
+      },
+    }
+  }
+  const failMarkAll = async () => {
+    routes['/app-items/mark-all'] = refused
+    await click(screen.getByRole('button', { name: 'Mark all read' }))
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it.each([
+    ['answers', false],
+    ['fails', true],
+  ])('reads again when the newer read failed and the overtaken one %s', async (_name, refuse) => {
+    await mountReader(ONE_FEED)
+    const { waiting, answerAll } = holdReads()
+    await failMarkAll()
+    await openAll()
+    expect(waiting).toHaveLength(2)
+
+    const [reload, newer] = waiting.splice(0)
+    newer(true)
+    reload(refuse)
+    await advance(50)
+    expect(notices()).toEqual(['Something went wrong with Mark all read. Reloading the list…'])
+
+    await answerAll()
+    expect(rows()).toEqual(ALL_ROWS)
+    expect(screen.getByTestId('all-unread-count').textContent).toBe('3')
+    expect(notices()).toEqual([FAILED])
+  })
+
+  it('says nothing about counts that failed after a newer read started', async () => {
+    await mountReader(ONE_FEED)
+    const { waiting, answerAll } = holdReads()
+    await failMarkAll()
+    await answerAll()
+    expect(waiting).toHaveLength(1)
+    const [counts] = waiting.splice(0)
+    await openAll()
+    counts(true)
+    await advance(50)
+    for (let i = 0; i < 2; i++) await answerAll()
+    expect(rows()).toEqual(ALL_ROWS)
+    expect(notices()).toEqual([FAILED])
+  })
+
+  it('gives up and offers Try again when every read is overtaken', async () => {
+    await mountReader(ONE_FEED)
+    const { waiting, answerAll } = holdReads()
+    await failMarkAll()
+    for (let i = 0; i < 10; i++) {
+      await (i % 2 === 0 ? openAll() : openFeed())
+      await answerAll()
+    }
+    expect(waiting).toHaveLength(0)
+    expect(notices()).toEqual([NOT_RELOADED])
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeNull()
+  })
+})
+
 describe('Try again on a failed add', () => {
   it('leaves the open Add feed dialog open, with the address in it', async () => {
     const address = 'https://down.invalid/feed'
