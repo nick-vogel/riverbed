@@ -98,3 +98,8 @@
 ## Verdict
 
 Not ready to merge: 1 confirmed break (1 MEDIUM, 0 HIGH, 0 CRITICAL, 0 LOW). Finding 1 (MEDIUM) is a merge blocker; fix it via `/pr-review-remediate docs/reviews/riverbed-74/pre-pr-review-2.md`.
+
+## Remediation — 2026-12-29
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `424c35d` riverbed#74 pre-PR review 2 finding 1 | red→green: `pnpm exec vitest run scripts/lib/run-gates.test.mjs -t "closes the log of a gate that cannot be launched"`. Three shuffled runs pass, and the test still fails with the `closeSync` removed | 1 (why it launches twice) | proved by execution |
