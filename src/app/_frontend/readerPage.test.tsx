@@ -773,6 +773,15 @@ describe('River and a list that moves by itself', () => {
     })
   })
 
+  it('leaves an article unread that a reload put just above the screen while the list was scrolling', async () => {
+    await mountRiver('list', 'river')
+    await scrollTo(CARD * 2 + 10)
+    setScroll(CARD * 3)
+    await click(screen.getByTestId('refresh-scope'))
+    await scrollTo(CARD * 3 + 10)
+    expect(marked).toEqual(['item-0', 'item-1'])
+  })
+
   it('leaves the articles on screen unread when another column moves them up', async () => {
     await mountRiver('grid', 'river')
     await scrollTo(CARD * 2 + 10)

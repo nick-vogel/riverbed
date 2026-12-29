@@ -5487,7 +5487,7 @@ function ReaderPage() {
       const screenBox = list.getBoundingClientRect()
       for (const row of rows) {
         const box = row.getBoundingClientRect()
-        if (box.bottom >= screenBox.top && box.top <= screenBox.bottom) seen.set(row.dataset.itemId!, box.bottom - screenBox.top + list.scrollTop)
+        if (box.bottom > screenBox.top && box.top <= screenBox.bottom) seen.set(row.dataset.itemId!, box.bottom - screenBox.top + list.scrollTop)
       }
     }
     const mountedRows = () => list.querySelectorAll<HTMLElement>('[data-item-id]')
@@ -5538,7 +5538,7 @@ function ReaderPage() {
       const before = [...seen]
       seen.clear()
       recordOnScreen(mountedRows())
-      for (const [id, bottom] of before) if (!seen.has(id) && bottom < list.scrollTop) seen.set(id, bottom)
+      for (const [id, bottom] of before) if (!seen.has(id) && bottom <= list.scrollTop) seen.set(id, bottom)
     })
     if (list.firstElementChild) reshaped.observe(list.firstElementChild)
     return () => {
