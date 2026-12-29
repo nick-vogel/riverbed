@@ -100,7 +100,9 @@ export async function pollFeedAdd(
 
 // Find-or-create a folder by name. Folders are unique on (user, name), so a
 // collision means the folder already exists — we resolve it from the caller's
-// known list rather than surfacing a duplicate-key error.
+// known list rather than surfacing a duplicate-key error. That list can be out of
+// date (an add cancelled after its folder was made), so a refused create asks the
+// server for the name before it reports the refusal.
 export async function findOrCreateFolder(
   name: string,
   known: { id: string; name: string }[],
@@ -115,10 +117,24 @@ export async function findOrCreateFolder(
     credentials: 'include',
     body: JSON.stringify({ name: trimmed }),
   })
-  if (!res.ok) return { ok: false, error: `Could not create that folder. ${await serverReason(res)}`.trim() }
+  if (!res.ok) {
+    const saved = await savedFolderId(trimmed)
+    if (saved) return { ok: true, id: saved }
+    return { ok: false, error: `Could not create that folder. ${await serverReason(res)}`.trim() }
+  }
   const json = await res.json().catch(() => ({}))
   const id = json?.doc?.id ?? json?.id
   return id != null ? { ok: true, id: String(id) } : { ok: false, error: 'Could not create that folder.' }
+}
+
+/** The id of the user's folder with exactly this name, or null when there is none or the read fails. */
+const savedFolderId = async (name: string): Promise<string | null> => {
+  const res = await fetch(`/api/folders?limit=1&depth=0&where[name][equals]=${encodeURIComponent(name)}`, {
+    credentials: 'include',
+  }).catch(() => null)
+  const json = res?.ok ? await res.json().catch(() => null) : null
+  const id = json?.docs?.[0]?.id
+  return id != null ? String(id) : null
 }
 
 /**

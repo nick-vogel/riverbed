@@ -1,5 +1,6 @@
-import type { BulkOperationResult, CollectionBeforeDeleteHook, CollectionSlug, SelectType } from 'payload'
-import { APIError } from 'payload'
+import type { CollectionBeforeDeleteHook } from 'payload'
+
+import { refuseOnError } from './refuseOnError'
 
 // Deleting a feed takes everything that pointed at it with it.
 //
@@ -100,60 +101,30 @@ export const cascadeOnFeedDelete: CollectionBeforeDeleteHook = async ({ id, req 
         overrideAccess: true,
         req,
       }),
-      'item-states',
-      id,
+      refusal('item-states', id),
     )
   }
 
   await refuseOnError(
     payload.delete({ collection: 'items', where: { feed: { equals: id } }, overrideAccess: true, req }),
-    'items',
-    id,
+    refusal('items', id),
   )
 
   await refuseOnError(
     payload.delete({ collection: 'subscriptions', where: { feed: { equals: id } }, overrideAccess: true, req }),
-    'subscriptions',
-    id,
+    refusal('subscriptions', id),
   )
 }
 
 /**
- * Turns a partially-failed bulk delete into a thrown error, so the feed itself is
- * NOT deleted on top of a half-done cascade.
- *
- * Payload's bulk delete resolves with `{ docs, errors }` instead of rejecting
- * when individual documents fail, so the happy-path `await` alone reports success
- * for exactly the outcome this hook exists to prevent. Verified against the
- * installed build rather than assumed: a `where`-based `payload.delete` routes to
- * the delete operation, which catches per-document failures and resolves with
- * them in `errors`.
- *
- * The result type is Payload's own `BulkOperationResult`, NOT a hand-written
- * shape with an optional `errors`. That shape typechecked against anything, so a
- * future internal build that renamed or dropped the field would leave this guard
- * as permanent dead code and let a partial cascade through silently — the exact
- * outcome it exists to refuse. Now it is a compile error.
- *
- * **What refusing does and does not undo.** It stops the FEED from being deleted,
+ * What refusing leaves behind for a feed. It stops the FEED from being deleted,
  * which keeps every surviving subscription pointing at a document that still
- * exists — no dangling rows, and the admin can retry. It does not roll back the
- * rows already removed, because there is no transaction to roll back (see the
- * header). The message says so, because an admin who reads "nothing was deleted"
- * and moves on is exactly who this would mislead.
+ * exists, and the admin can retry.
  */
-async function refuseOnError(
-  op: Promise<BulkOperationResult<CollectionSlug, SelectType>>,
-  collection: string,
-  feedId: string | number,
-): Promise<void> {
-  const { errors } = await op
-  if (errors.length > 0) {
-    throw new APIError(
-      `Could not delete feed ${feedId}: ${errors.length} ${collection} could not be removed (${errors[0]?.message ?? 'no reason given'}). ` +
-        `The feed was NOT deleted, so nothing is left pointing at a missing feed. Rows removed before this step are already gone and are not rolled back: ` +
-        `if its items were among them, the next poll re-adds them as UNREAD for every subscriber. Retry the delete now.`,
-      500,
-    )
-  }
-}
+const refusal = (collection: string, feedId: string | number) => ({
+  target: `feed ${feedId}`,
+  failed: `${collection} could not be removed`,
+  aftermath:
+    `The feed was NOT deleted, so nothing is left pointing at a missing feed. Rows removed before this step are already gone and are not rolled back: ` +
+    `if its items were among them, the next poll re-adds them as UNREAD for every subscriber. Retry the delete now.`,
+})

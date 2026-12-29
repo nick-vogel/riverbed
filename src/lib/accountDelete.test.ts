@@ -192,6 +192,15 @@ describe('cascadeDelete (AC11b)', () => {
     // Payload user with its data intact.
     expect(calls[calls.length - 1].options.collection).toBe('users')
   })
+
+  it('removes subscriptions before folders, because a folder is not deleted while a feed is stuck in it', async () => {
+    const { payload, calls } = mkTracingPayload()
+
+    await cascadeDelete(payload, actingUser)
+
+    const order = calls.map((c) => c.options.collection)
+    expect(order.indexOf('subscriptions')).toBeLessThan(order.indexOf('folders'))
+  })
 })
 
 describe('sweepAuthArtifacts', () => {

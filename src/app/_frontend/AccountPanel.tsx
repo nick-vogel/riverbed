@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import { authClient } from '../../lib/authClient'
 import { asVoidHandler } from '../../lib/asVoidHandler'
@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { User } from '@/payload-types'
 import type { UserPrefField } from './reader/mutationKeys'
-import { sendUserPref } from './readerServerAdapter'
+import { fetchCurrentUser, sendUserPref } from './readerServerAdapter'
 import { applyThemePref } from '@/providers/Theme/shared'
 
 // Account panel: the passkey list/add/remove management UI, the OPML export
@@ -140,7 +140,9 @@ export function AccountPanel({
 }) {
   const [me, setMe] = useState<Me | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[]>([])
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[] | null>(null)
+  const [passkeyListFailed, setPasskeyListFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   // The delete section's two-step armed confirmation, following the
@@ -157,37 +159,48 @@ export function AccountPanel({
   const [prefs, setPrefs] = useState<PrefValues>(PREF_DEFAULTS)
   const [prefBusy, setPrefBusy] = useState<UserPrefField | null>(null)
 
+  const latestPasskeyRead = useRef(0)
+  // Reports its own failure and never rejects, so a passkey change is judged on its
+  // own answer. A failed read keeps the list that is on screen.
   const refreshPasskeys = async () => {
-    const res = await authClient.passkey.listUserPasskeys()
-    setPasskeys(res.data ?? [])
+    const read = ++latestPasskeyRead.current
+    const res = await authClient.passkey.listUserPasskeys().catch(() => null)
+    if (read !== latestPasskeyRead.current) return
+    const failed = !res || Boolean(res.error)
+    setPasskeyListFailed(failed)
+    if (!failed) setPasskeys(res.data ?? [])
+  }
+
+  const loadAccount = async () => {
+    setLoadFailed(false)
+    try {
+      // `fetchCurrentUser` rejects on every failed read. Only an answer that
+      // carries no user means signed out.
+      const user = (await fetchCurrentUser()).user as Me | null | undefined
+      if (!user) {
+        window.location.href = '/login'
+        return
+      }
+      setMe(user)
+      // Reflect the stored preferences on load from THIS response. A null
+      // value (a user created before the field existed) falls back to the
+      // collection's own default rather than rendering nothing pressed.
+      setPrefs({
+        layout: user.layout ?? PREF_DEFAULTS.layout,
+        density: user.density ?? PREF_DEFAULTS.density,
+        theme: user.theme ?? PREF_DEFAULTS.theme,
+        defaultMode: user.defaultMode ?? PREF_DEFAULTS.defaultMode,
+      })
+      await refreshPasskeys()
+    } catch {
+      setLoadFailed(true)
+    } finally {
+      setLoaded(true)
+    }
   }
 
   useEffect(() => {
-    fetch('/api/users/me', { credentials: 'include' })
-      .then((r) => r.json())
-      .then(async (j) => {
-        if (!j?.user) {
-          window.location.href = '/login'
-          return
-        }
-        setMe(j.user)
-        // Reflect the stored preferences on load from THIS response. A null
-        // value (a user created before the field existed) falls back to the
-        // collection's own default rather than rendering nothing pressed.
-        setPrefs({
-          layout: j.user.layout ?? PREF_DEFAULTS.layout,
-          density: j.user.density ?? PREF_DEFAULTS.density,
-          theme: j.user.theme ?? PREF_DEFAULTS.theme,
-          defaultMode: j.user.defaultMode ?? PREF_DEFAULTS.defaultMode,
-        })
-        await refreshPasskeys()
-      })
-      .catch(() => {
-        // Covers the probe AND `refreshPasskeys()` above. A dropped probe leaves
-        // `me` null and the card renders without sections; a dropped passkey
-        // list leaves the list empty. Either way `finally` still flips `loaded`.
-      })
-      .finally(() => setLoaded(true))
+    void loadAccount() // not awaited: an effect cannot wait, and this handles its own failure
   }, [])
 
   // EVERY AUTH-CLIENT CALL BELOW IS CAUGHT (#167). The client answers an HTTP
@@ -211,13 +224,22 @@ export function AccountPanel({
     }
   }
 
+  const removing = useRef(new Set<string>())
   const removePasskey = async (id: string) => {
+    if (removing.current.has(id)) return
+    removing.current.add(id)
+    const failed = 'Removal did not complete. Try again.'
     try {
-      const res = await authClient.passkey.deletePasskey({ id })
+      const res = await authClient.passkey.deletePasskey({ id }).finally(() => removing.current.delete(id))
+      if (res?.error) setNotice(failed)
+      else {
+        // Off the list now, so a failed reload cannot leave a removed passkey on screen.
+        setPasskeys((list) => list?.filter((p) => p.id !== id) ?? null)
+        setNotice('Passkey removed. Email sign-in still works.')
+      }
       await refreshPasskeys()
-      setNotice(res?.error ? 'Removal did not complete. Try again.' : 'Passkey removed. Email sign-in still works.')
     } catch {
-      setNotice('Removal did not complete. Try again.')
+      setNotice(failed)
     }
   }
 
@@ -318,7 +340,7 @@ export function AccountPanel({
   // `riverbed-subscriptions-….opml`. Fetching lets us branch on the STATUS
   // before touching the body.
   //
-  // Note this is NOT the `!j?.user` check used above for /api/users/me. That
+  // Note this is NOT the no-user check used above for /api/users/me. That
   // endpoint returns 200 with a null user; this route returns a real 401, and
   // its success body is XML — calling `.json()` on it would throw.
   const exportOpml = async () => {
@@ -366,7 +388,18 @@ export function AccountPanel({
 
   // The sections, shared by both render modes. `me` gates them because the
   // redirect above is async — a logged-out render must not flash the UI.
-  const sections = me && (
+  const sections = !me ? (
+    loadFailed ? (
+      <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
+        <span>Could not load your account.</span>
+        <Button type="button" variant="outline" size="sm" onClick={asVoidHandler(loadAccount)}>
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <p className="text-sm text-muted-foreground">Loading…</p>
+    )
+  ) : (
     <>
       <p data-testid="signed-in" className="text-sm text-muted-foreground">
         Signed in as <span className="text-foreground">{me.email}</span> ({me.role})
@@ -421,8 +454,8 @@ export function AccountPanel({
 
       <section data-testid="passkey-list" className="flex flex-col gap-2">
         <p className="text-sm font-semibold text-foreground">Your passkeys</p>
-        {passkeys.length === 0 && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
-        {passkeys.map((p) => (
+        {passkeys?.length === 0 && !passkeyListFailed && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
+        {passkeys?.map((p) => (
           <div key={p.id} className="flex items-center justify-between gap-2">
             <span className="text-sm text-foreground">{p.name || 'Passkey'}</span>
             <Button type="button" variant="ghost" size="sm" onClick={asVoidHandler(() => removePasskey(p.id))}>
@@ -430,6 +463,14 @@ export function AccountPanel({
             </Button>
           </div>
         ))}
+        {passkeyListFailed && (
+          <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
+            <span>Could not load your latest passkeys.</span>
+            <Button type="button" variant="outline" size="sm" onClick={asVoidHandler(refreshPasskeys)}>
+              Try again
+            </Button>
+          </div>
+        )}
         <Button type="button" variant="outline" className="mt-1" onClick={asVoidHandler(enroll)}>
           Add passkey
         </Button>
@@ -556,7 +597,7 @@ export function AccountPanel({
         <CardHeader>
           <CardTitle className="text-xl">Account</CardTitle>
         </CardHeader>
-        {me && <CardContent className="flex flex-col gap-4">{sections}</CardContent>}
+        <CardContent className="flex flex-col gap-4">{sections}</CardContent>
       </Card>
       <p className="mt-8 text-sm">
         <a href="/reader" className="text-primary hover:underline">

@@ -32,7 +32,7 @@ const spies = vi.hoisted(() => {
 vi.mock('./op', () => ({ op: () => ({ track: spies.trackSpy }) }))
 vi.mock('./feedManageActions', () => ({ moveSubscriptionFolder: spies.moveSubscriptionFolder }))
 
-import { addFeed, formatOpmlImportSummary, importOpml, pollFeedAdd, pollOpmlImport, serverReason } from './addFeedActions'
+import { addFeed, findOrCreateFolder, formatOpmlImportSummary, importOpml, pollFeedAdd, pollOpmlImport, serverReason } from './addFeedActions'
 import type { OpmlReport } from './addFeedActions'
 
 // The regression net under the folder-creation bug (Asana 1216984828423290).
@@ -302,5 +302,24 @@ describe('formatOpmlImportSummary', () => {
     for (const { report, redrawFailed, expected } of cases) {
       expect(formatOpmlImportSummary(report, { redrawFailed })).toBe(expected)
     }
+  })
+})
+
+describe('findOrCreateFolder, when the create is refused', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each<[string, () => Promise<Response>]>([
+    ['finds no such folder', async () => Response.json({ docs: [] })],
+    ['is refused', async () => new Response('<html>', { status: 502 })],
+    ['answers with a page', async () => new Response('<html>')],
+    ['is dropped', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])("gives the server's reason when the lookup %s", async (_how, lookup) => {
+    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? Promise.resolve(Response.json({ errors: [{ message: 'Name is too long.' }] }, { status: 400 })) : lookup(),
+    )
+    await expect(findOrCreateFolder('News', [])).resolves.toEqual({
+      ok: false,
+      error: 'Could not create that folder. Name is too long.',
+    })
   })
 })
