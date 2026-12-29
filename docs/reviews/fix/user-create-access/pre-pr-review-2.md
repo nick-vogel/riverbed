@@ -181,3 +181,17 @@ Two **MEDIUM** **pre-existing, untouched** auth/concurrency breaks were proved o
 
 1. **Finding 1 (MEDIUM, pre-existing, untouched, outside branch scope):** `Users.access.unlock` is omitted and defaults to Payload's `defaultUnlockAccess`, allowing any signed-in reader to unlock locked accounts (including admins) and enumerate registered emails. Per the brief's scope clause and `conventions.md`, this is a separate follow-up finding (not a failure of `fix/user-create-access`), though the fix (`unlock: isAdmin`) is one line if Nick wants to fold it in before landing.
 2. **Finding 2 (MEDIUM, capped, pre-existing, untouched, outside branch scope):** Concurrent `POST /api/users/first-register` calls on a completely empty database race and create two admin accounts. Follow-up ticket material rather than a merge blocker for this branch.
+
+## Remediation: 2026-12-29
+
+Scope, decided by Nick: the unlock finding (review 1 finding 1, review 2 finding 1) is fixed on this branch. The first-register race (review 2 finding 2) is deferred to a later follow-up: it needs a database with no users, and a new field.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `8dab89f5` | the same proof as review 1 finding 1, and `repro/adv-unlock-access.repro.test.ts` (3 pass) | 1 line in the config, test headers | fixed, proved by execution. The independent re-check follows |
+| 2 (MEDIUM) | not worked | | | deferred by Nick |
+
+Checks: 2116 unit tests, typecheck, lint, the build and the access matrix pass. 14 of the 15 request gates passed together. `gate-kick-refresh` read 210 ms against its 200 ms limit on a loaded machine, and passes alone.
+
+### Known regressions, deferred
+None introduced.

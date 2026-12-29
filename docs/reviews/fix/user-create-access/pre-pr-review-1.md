@@ -134,3 +134,18 @@ Tests added: 3 (`src/collections/Users/assignRoleOnCreate.test.ts` — `users cr
 
 ## Verdict
 **Ready with follow-ups.** All five brief requirements are proved by live execution, with zero blocking findings introduced by this branch. Findings 2 and 3 are LOW test/comment hygiene items that can be cleaned up before shipping or deferred. Finding 1 (`POST /api/users/unlock` and GraphQL `unlockUser` open to signed-in readers) is a confirmed **HIGH** pre-existing auth hole outside this branch's scope per the brief; fix it in a separate security commit/branch rather than blocking this fix.
+
+## Remediation: 2026-12-29
+
+Scope, decided by Nick: the unlock finding (review 1 finding 1, review 2 finding 1) is fixed on this branch. The first-register race (review 2 finding 2) is deferred to a later follow-up: it needs a database with no users, and a new field.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (HIGH) | `8dab89f5` | red then green: `node scripts/access-matrix.mjs` (4 failures before, 0 after, REST and GraphQL), `npx vitest run src/collections/Users`, and `repro/` | 1 line in the config, test headers | fixed, proved by execution. The independent re-check follows |
+| 2 (LOW) | `8dab89f5` | the new tests needed the limit statement, so it is in the file | in the test header | fixed |
+| 3 (LOW) | not worked | | | deferred |
+
+Checks: 2116 unit tests, typecheck, lint, the build and the access matrix pass. 14 of the 15 request gates passed together. `gate-kick-refresh` read 210 ms against its 200 ms limit on a loaded machine, and passes alone.
+
+### Known regressions, deferred
+None introduced.
