@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Feed } from '@/payload-types'
 
 import { evaluateWhere } from '../test/evaluateWhere'
-import { resolveFeedFavicon, resolveMissingFavicons } from './faviconResolver'
+import { hasSharedHostIcon, resolveFeedFavicon, resolveMissingFavicons } from './faviconResolver'
+import { faviconPath } from './faviconServing'
 
 // riverbed#56: every feed without an icon gets its turn, so sites that have no
 // icon cannot keep the others waiting for ever.
@@ -73,14 +74,16 @@ const mkStore = (feeds: Feed[]) => {
     },
     update: async (args: { collection: string; id: string; data: Doc }) =>
       Object.assign(rows[args.collection].find((d) => d.id === args.id)!, args.data),
-    create: async (args: { collection: string; data: Doc }) => {
-      const doc = { id: `${args.collection}-${rows[args.collection].length}`, ...args.data }
+    create: async (args: { collection: string; data: Doc; file: { name: string } }) => {
+      const doc = { id: `${args.collection}-${rows[args.collection].length}`, filename: args.file.name, ...args.data }
       rows[args.collection].push(doc)
       return doc
     },
   } as unknown as Payload
   const feed = (id: string) => rows.feeds.find((f) => f.id === id) as unknown as Feed
-  return { payload, feed }
+  /** The icon record a feed ended up on. */
+  const iconOf = (id: string) => rows.domains.find((d) => d.id === feed(id).domain) as { domain: string; filename: string }
+  return { payload, feed, iconOf }
 }
 
 const askedHosts = () => [...new Set(fetchBinary.mock.calls.map((c) => new URL(String(c[0])).hostname))]
@@ -166,5 +169,85 @@ describe('a site that has no icon', () => {
 
     vi.advanceTimersByTime(DAY)
     expect(await cycle()).toBe(true)
+  })
+})
+
+describe('which feeds share an icon', () => {
+  const resolveAll = async (urls: string[]) => {
+    fetchBinary.mockImplementation(async (url: string) => ({ buffer: PNG, finalUrl: url }))
+    const feeds = urls.map((url, i) => aFeed(`f${i}`, i, { url }))
+    const { payload, iconOf } = mkStore(feeds)
+    for (const f of feeds) await resolveFeedFavicon(payload, f, 'interactive')
+    return feeds.map((f) => iconOf(f.id))
+  }
+
+  it.each([
+    ['GitHub Pages', 'foo.github.io', 'bar.github.io'],
+    ['Blogspot', 'foo.blogspot.com', 'bar.blogspot.com'],
+    ['a country address of Blogspot', 'foo.blogspot.co.uk', 'bar.blogspot.co.uk'],
+    ['Netlify', 'foo.netlify.app', 'bar.netlify.app'],
+    ['Cloudflare Pages', 'foo.pages.dev', 'bar.pages.dev'],
+    ['Bear Blog', 'foo.bearblog.dev', 'bar.bearblog.dev'],
+    ['Substack', 'foo.substack.com', 'bar.substack.com'],
+    ['WordPress.com', 'foo.wordpress.com', 'bar.wordpress.com'],
+    ['Tumblr', 'foo.tumblr.com', 'bar.tumblr.com'],
+  ])('gives two blogs on %s an icon each, in a file the app will serve', async (_name, foo, bar) => {
+    const icons = await resolveAll([`https://${foo}/feed`, `https://${bar}/feed`])
+
+    expect(icons.map((i) => i.domain)).toEqual([foo, bar])
+    expect(icons.map((i) => i.filename)).toEqual([`${foo}.png`, `${bar}.png`])
+    expect(icons.map((i) => faviconPath(i.filename, '/icons'))).toEqual([`/icons/${foo}.png`, `/icons/${bar}.png`])
+  })
+
+  it('keeps one icon for one blog, and one for the host itself, whichever address a feed uses', async () => {
+    const icons = await resolveAll([
+      'https://foo.wordpress.com/feed',
+      'https://www.foo.wordpress.com/feed',
+      'https://foo.github.io/feed',
+      'https://drafts.foo.github.io/feed',
+      'https://github.io/feed',
+      'https://www.github.io/feed',
+      'https://substack.com/feed',
+      'https://www.substack.com/feed',
+      // Ordinary sites. freedesktop.org is one site that put itself on the shared list.
+      'https://www.example.com/feed',
+      'https://feeds.example.com/rss',
+      'https://freedesktop.org/feed',
+      'https://www.freedesktop.org/feed',
+    ])
+
+    expect(icons.map((i) => i.domain)).toEqual([
+      'foo.wordpress.com',
+      'foo.wordpress.com',
+      'foo.github.io',
+      'foo.github.io',
+      'github.io',
+      'github.io',
+      'substack.com',
+      'substack.com',
+      'example.com',
+      'example.com',
+      'freedesktop.org',
+      'freedesktop.org',
+    ])
+  })
+})
+
+// What `scripts/repair-favicon-links.ts` unlinks. The script's own reads and writes
+// need a real Mongo, and no gate runs it. By hand, on a lane database: link a
+// github.io feed to a `github.io` record, run the script, and see it listed and still
+// linked. Run it with `--apply`, see `domain` gone, and see a second run find nothing.
+describe('hasSharedHostIcon', () => {
+  it.each([
+    ['a blog on its host\'s icon', 'https://foo.github.io/feed', 'github.io', true],
+    ['a blog on a host outside the public list', 'https://foo.substack.com/feed', 'substack.com', true],
+    ['a bucket on the icon of the whole company', 'https://foo.s3.amazonaws.com/feed', 'amazonaws.com', true],
+    ['a blog that has since moved to its own address', 'https://foo.example/feed', 'github.io', true],
+    ['a blog on its own icon', 'https://foo.github.io/feed', 'foo.github.io', false],
+    ['the host itself', 'https://www.substack.com/feed', 'substack.com', false],
+    ['an ordinary site', 'https://feeds.example.com/rss', 'example.com', false],
+    ['an ordinary site that has since moved', 'https://new.example/rss', 'example.com', false],
+  ])('%s', (_name, url, recordKey, wrong) => {
+    expect(hasSharedHostIcon({ url }, recordKey)).toBe(wrong)
   })
 })
