@@ -258,3 +258,12 @@ Tests added: 10 (4 in `scripts/lib/gate-launch.test.mjs`, 6 in `scripts/lib/run-
 ## Verdict
 
 **Ready after finding 1.** Finding 1 (MEDIUM) is the only blocker before opening the PR. Findings 2 and 3 (LOW) are small and can be taken in the same pass or as follow-ups. Zero CRITICAL or HIGH findings. Five of the six acceptance criteria in `nick-vogel/riverbed#69` hold in full, and criterion 5 ("A name that is not a gate is refused before anything runs") holds except for the two-argument path/extension gap in finding 1.
+
+## Remediation — 2026-12-29
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `b01e7b1` riverbed#69 pre-PR review 1 finding 1 | red→green: `pnpm exec vitest run scripts/lib/gate-launch.test.mjs`, and `node docs/reviews/riverbed-69/repro/finding-1-path-second-arg.mjs` exits 0 | 0 | proved by execution |
+| 2 (LOW) | not worked | | | deferred, LOW |
+| 3 (LOW) | not worked | | | deferred, LOW |
+
+`looksLikeGate` leaves out the recommended diff's `GATE_NAME` test: every bare gate name already matches its `gate-` pattern.
