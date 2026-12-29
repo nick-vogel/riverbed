@@ -226,3 +226,19 @@ The pull request (#76) is already open.
 
 ## Verdict
 **Not ready to merge yet.** One gate: finding 1, because the issue asks that the check still fails when the probe really gets more expensive, and one query per feed is the case the endpoint was built to avoid. Findings 2, 3 and 5 are lines in the same few places and belong in the same edit. Finding 4 is a change to the pull request text only. Nothing in `src/` is affected.
+
+## Remediation: 2026-12-29
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `09e0109` | red→green: the gate with `query-per-feed-probe.patch`, with the same patch on `feeds`, and with `lookup-probe.patch`. Each passed before (the `feeds` one per the table above) and failed 6 of 6 after. App unchanged: passed 6 of 6, 9 queries | 1 comment reworded | proved by execution |
+| 2 (LOW) | `8989fc8` | red→green: `lane-state.mjs rows 20`, gate, `rows 160`, gate. Second run 368 reads before, 0 after | 0 | proved by execution |
+| 3 (LOW) | `4c94462` | red→green: `lane-state.mjs profiler-on`, gate. Aborted before, passed after | 0 | proved by execution |
+| 4 (LOW) | none, text of pull request #76 | Changed sentences read against the table under finding 1. "What changed" also describes the query count now | 0 | read, no executable proof |
+| 5 (LOW) | `9edbd2a` | Read against the code | 1 comment reworded | read, no executable proof |
+
+No verify agent ran: every code fix is MEDIUM or LOW, in one gate script, with an executed proof.
+Typecheck, ESLint and the unit suite (2,139 of 2,139) pass, and so do `gate-optimistic-sources`,
+`gate-emdash-oracle`, `gate-module-boundary` and `gate-capture-consumers`.
+
+### Known regressions, deferred
+None.
