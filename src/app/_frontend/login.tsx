@@ -105,6 +105,25 @@ function Login() {
     } else setError(friendlyError(r.status, r.message))
   }
 
+  /** A submit that stays on the page, once at a time. */
+  const submitWith = (send: () => Promise<void>) =>
+    asVoidHandler(async (e: React.FormEvent) => {
+      e.preventDefault()
+      if (!busy) await send()
+    })
+
+  const backToEmail = () => {
+    setOtp('')
+    setError(null)
+    setStage('email')
+  }
+  // The address is kept, and both ways to send are on the email step.
+  const sendAgain = (
+    <Button type="button" variant="ghost" disabled={busy} onClick={backToEmail}>
+      Send again or change email
+    </Button>
+  )
+
   return (
     // Wrapped in `MarketingLayout` so the site nav and footer persist through
     // sign-in, instead of the page dropping the visitor onto a bare card with
@@ -126,35 +145,41 @@ function Login() {
 
             {stage === 'email' && (
               <>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="email">Email</Label>
-                  <Input
-                    ref={emailField}
-                    id="email"
-                    type="email"
-                    autoComplete="email"
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Button
-                    type="button"
-                    disabled={busy || !email}
-                    onClick={asVoidHandler(sendMagicLink)}
-                  >
-                    Email me a sign-in link
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy || !email}
-                    onClick={asVoidHandler(sendCode)}
-                  >
-                    Email me a code
-                  </Button>
-                </div>
+                {/* Before the page is ready the first button is off, so Enter does
+                    nothing and the email stays for `useEarlyText`. The field has no
+                    `name`, so no submit can put the email in the address. */}
+                <form className="flex flex-col gap-4" onSubmit={submitWith(sendMagicLink)}>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="email">Email</Label>
+                    <Input
+                      ref={emailField}
+                      id="email"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="you@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <Button
+                      type="submit"
+                      disabled={busy || !email}
+                      // Stops Firefox restoring an enabled button on Back. A spread, because React's button type has no autoComplete.
+                      {...{ autoComplete: 'off' }}
+                    >
+                      Email me a sign-in link
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy || !email}
+                      onClick={asVoidHandler(sendCode)}
+                    >
+                      Email me a code
+                    </Button>
+                  </div>
+                </form>
 
                 <div className="flex items-center gap-3 text-xs text-muted-foreground">
                   <span className="h-px flex-1 bg-border" />
@@ -182,27 +207,29 @@ function Login() {
             )}
 
             {stage === 'link-sent' && (
-              <p className="text-sm text-foreground">Check your email for the sign-in link.</p>
+              <>
+                <p className="text-sm text-foreground">Check your email for the sign-in link.</p>
+                {sendAgain}
+              </>
             )}
 
             {stage === 'code-entry' && (
               <>
-                <p className="text-sm text-foreground">Enter the code we emailed to {email}.</p>
-                <Input
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  placeholder="123456"
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  className="text-center tracking-[0.4em]"
-                />
-                <Button
-                  type="button"
-                  disabled={busy || otp.length < 4}
-                  onClick={asVoidHandler(submitCode)}
-                >
-                  Sign in
-                </Button>
+                <form className="flex flex-col gap-4" onSubmit={submitWith(submitCode)}>
+                  <p className="text-sm text-foreground">Enter the code we emailed to {email}.</p>
+                  <Input
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="123456"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    className="text-center tracking-[0.4em]"
+                  />
+                  <Button type="submit" disabled={busy || otp.length < 4}>
+                    Sign in
+                  </Button>
+                </form>
+                {sendAgain}
               </>
             )}
 
