@@ -323,8 +323,9 @@ const KICK_WAIT_CEILING_MS = 100_000
 const CONTROL_SELECTOR =
   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
 /** The ones that use the arrows too. A plain button does not, and Chromium leaves focus on it after a click. */
-const ARROW_CONTROL_SELECTOR =
-  'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"], [role="dialog"], [role="alertdialog"]'
+const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+/** What covers the list. The list's shortcuts are off while focus is in one. */
+const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role^="menu"]'
 
 /*
  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
@@ -5615,6 +5616,7 @@ function ReaderPage() {
       // Radix puts focus on a button inside the sheet, and the arrows page from
       // there on purpose.
       const target = !openItem && t instanceof Element ? t : null
+      if (target?.closest(OVERLAY_SELECTOR)) return
       const onControl = Boolean(target?.closest(CONTROL_SELECTOR))
       if (onControl && e.key === 'Enter') return
       if (target?.closest(ARROW_CONTROL_SELECTOR) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) return

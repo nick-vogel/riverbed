@@ -300,6 +300,38 @@ describe('Enter and the arrow keys on a focused control', () => {
   })
 
   it.each([
+    [
+      'a feed menu',
+      '[role="menu"]',
+      async () => {
+        fireEvent.keyDown(screen.getByTestId('feed-row-menu-trigger'), { key: 'ArrowDown' })
+        await advance(50)
+      },
+      [],
+    ],
+    [
+      'the Add feed dialog',
+      '[role="dialog"]',
+      async () => {
+        await click(screen.getByRole('button', { name: 'Add feed' }))
+        screen.getByRole('dialog').focus()
+      },
+      ['Enter'],
+    ],
+  ])('do nothing to the row behind %s, and neither does a letter', async (_name, overlay, open, more) => {
+    await mountReader()
+    await press('j')
+    await open()
+    expect(document.activeElement?.closest(overlay)).not.toBeNull()
+    requests = []
+    for (const key of ['m', 's', 'o', 'j', 'ArrowRight', ...more]) await press(key)
+    expect(requests.filter((r) => r.startsWith('/app-items/'))).toEqual([])
+    expect(screen.queryByTestId('why-input')).toBeNull()
+    expect(sheet()).toBeNull()
+    expect(document.querySelector('[data-item-id="item-0"]')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it.each([
     ['j', 'item-2'],
     ['k', 'item-0'],
     ['ArrowRight', 'item-2'],
