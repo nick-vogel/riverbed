@@ -1,0 +1,72 @@
+--- a/src/app/_frontend/reader.tsx
++++ b/src/app/_frontend/reader.tsx
+@@ -5500,17 +5500,19 @@
+       const screenBox = list.getBoundingClientRect()
+       for (const row of rows) {
+         const box = row.getBoundingClientRect()
+-        if (box.bottom >= screenBox.top && box.top <= screenBox.bottom) seen.set(row.dataset.itemId!, box.bottom - screenBox.top + list.scrollTop)
++        if (box.bottom > screenBox.top && box.top <= screenBox.bottom) seen.set(row.dataset.itemId!, box.bottom - screenBox.top + list.scrollTop)
+       }
+     }
+     const mountedRows = () => list.querySelectorAll<HTMLElement>('[data-item-id]')
+-    const report = (entries: IntersectionObserverEntry[]) => {
++    const report = (entries: IntersectionObserverEntry[], reshaping = false) => {
++      const listTop = list.getBoundingClientRect().top
+       for (const entry of entries) {
+         const id = (entry.target as HTMLElement).dataset.itemId
+         if (!id) continue
+         const bottom = entry.boundingClientRect.bottom - (entry.rootBounds?.top ?? 0)
+         if (entry.isIntersecting) {
+-          if (!seen.has(id)) seen.set(id, bottom + list.scrollTop)
++          const seenAt = reshaping || !entry.target.isConnected ? bottom : entry.target.getBoundingClientRect().bottom - listTop
++          if (!seen.has(id)) seen.set(id, seenAt + list.scrollTop)
+           continue
+         }
+         const wasScrolledPast = bottom < 0 && (seen.get(id) ?? Infinity) < list.scrollTop
+@@ -5545,11 +5547,11 @@
+     // this is right by the time a row is judged. Reports still waiting are about the
+     // old shape, so they are judged first, by the old places.
+     const reshaped = new ResizeObserver(() => {
+-      report(observer.takeRecords())
++      report(observer.takeRecords(), true)
+       const before = [...seen]
+       seen.clear()
+       recordOnScreen(mountedRows())
+-      for (const [id, bottom] of before) if (!seen.has(id) && bottom < list.scrollTop) seen.set(id, bottom)
++      for (const [id, bottom] of before) if (!seen.has(id) && bottom <= list.scrollTop) seen.set(id, bottom)
+     })
+     if (list.firstElementChild) reshaped.observe(list.firstElementChild)
+     return () => {
+--- a/src/app/_frontend/readerPage.test.tsx
++++ b/src/app/_frontend/readerPage.test.tsx
+@@ -751,6 +751,15 @@
+     })
+   })
+ 
++  it('leaves an article unread that a reload put just above the screen while the list was scrolling', async () => {
++    await mountRiver('list', 'river')
++    await scrollTo(CARD * 2 + 10)
++    setScroll(CARD * 3)
++    await click(screen.getByTestId('refresh-scope'))
++    await scrollTo(CARD * 3 + 10)
++    expect(marked).toEqual(['item-0', 'item-1'])
++  })
++
+   it('leaves the articles on screen unread when another column moves them up', async () => {
+     await mountRiver('grid', 'river')
+     await scrollTo(CARD * 2 + 10)
+@@ -806,6 +815,14 @@
+     expect(marked).toEqual(['item-0', 'item-1', 'item-2', 'item-3', 'item-4', 'item-5', 'item-6'])
+   })
+ 
++  it('marks the articles that came on screen and left it before the page heard of either', async () => {
++    await mountRiver('grid', 'river')
++    setScroll(CARD * 3)
++    observers.forEach((o) => o.see())
++    await scrollTo(CARD * 7 + 10)
++    expect(marked).toEqual(['item-0', 'item-1', 'item-2', 'item-3', 'item-4', 'item-5', 'item-6'])
++  })
++
+   it('marks an article that the page moved back on screen for a moment, reported after it was passed', async () => {
+     await mountRiver('grid', 'river')
+     await scrollTo(CARD * 2 + 10)
