@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { matchesWhere } from './__fixtures__/payloadStandIn'
 import type { FetchResult } from './feedFetcher'
+import { runPerHost } from './hostPool'
 import { POLL_CONCURRENCY, fetchAndPersistFeed, runPollCycle } from './pollFeeds'
 
 // Two properties of the poll: an item the feed already holds costs no insert, and
@@ -21,7 +22,8 @@ let started: string[] = []
 /** The set of urls in flight, sampled each time a fetch starts. */
 let samples: string[][] = []
 
-vi.mock('./feedClaim', () => ({ claimFeedForFetch: async () => true }))
+let claim: (feedId: string) => Promise<boolean>
+vi.mock('./feedClaim', () => ({ claimFeedForFetch: (feedId: string) => claim(feedId) }))
 vi.mock('./feedFetcher', () => ({
   fetchFeed: async ({ url }: { url: string }) => {
     started.push(url)
@@ -49,8 +51,9 @@ const mkPayload = (feeds: Row[], items: Row[] = [], unsubscribed: Row[] = []) =>
   const insertAttempts: string[] = []
   const itemQueries: number[] = []
   const warnings: string[] = []
+  const errors: string[] = []
   const payload = {
-    logger: { info: () => {}, warn: (line: string) => warnings.push(line), error: () => {} },
+    logger: { info: () => {}, warn: (line: string) => warnings.push(line), error: (line: string) => errors.push(line) },
     find: async ({ collection, where = {} }: { collection: string; where?: Where }) => {
       const matching = (rows: Row[]) =>
         rows.filter((row) => matchesWhere({ ...row, _id: row.id } as never, where)).map((row) => ({ ...row }))
@@ -73,7 +76,7 @@ const mkPayload = (feeds: Row[], items: Row[] = [], unsubscribed: Row[] = []) =>
       Object.assign(feeds.find((f) => f.id === id)!, data)
     },
   }
-  return { payload: payload as unknown as Payload, raw: payload, feeds, items, insertAttempts, itemQueries, warnings }
+  return { payload: payload as unknown as Payload, raw: payload, feeds, items, insertAttempts, itemQueries, warnings, errors }
 }
 
 const ok = (hashes: string[] = []): FetchResult => ({
@@ -101,6 +104,7 @@ beforeEach(() => {
   samples = []
   activeAtFavicons = null
   respond = () => slow()
+  claim = async () => true
 })
 
 describe('fetchAndPersistFeed guidHash pre-check', () => {
@@ -251,18 +255,94 @@ describe('runPollCycle concurrency', () => {
     expect(db.feeds.map((f) => f.consecutiveFailures)).toEqual([0, 0, 3, 2, 0])
   })
 
-  it('on a throw, starts nothing new and waits for the feeds in flight before rejecting', async () => {
-    const feeds = Array.from({ length: 10 }, (_, i) => mkFeed(`f${i}`, `https://h${i}.test/f`))
-    const db = mkPayload(feeds)
-    respond = async (url) => {
-      if (url === 'https://h0.test/f') throw new Error('boom')
-      return slow()
+  it('runPerHost: on a throw, starts nothing new and waits for the tasks in flight before rejecting', async () => {
+    const begun: number[] = []
+    const finished: number[] = []
+    const run = async (n: number) => {
+      begun.push(n)
+      if (n === 0) throw new Error('boom')
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      finished.push(n)
     }
 
-    await expect(runPollCycle(db.payload)).rejects.toThrow('boom')
+    await expect(runPerHost([0, 1, 2, 3, 4, 5, 6, 7], 3, (n) => [`h${n}`], run)).rejects.toThrow('boom')
 
-    expect(started).toHaveLength(POLL_CONCURRENCY)
-    // The five that were in flight finished their bookkeeping first.
-    expect(db.feeds.filter((f) => f.nextDueAt)).toHaveLength(POLL_CONCURRENCY - 1)
+    expect(begun).toEqual([0, 1, 2])
+    expect(finished).toEqual([1, 2])
+  })
+})
+
+// `fetchFeed` answers every host fault as a result, so what throws in a cycle is
+// Riverbed's own: the claim, or a write to a feed document.
+describe('a feed that throws', () => {
+  const MINUTE = 60_000
+  const minutesOut = (feed: Row) => (new Date(feed.nextDueAt as string).getTime() - Date.now()) / MINUTE
+  const others = (count: number) => Array.from({ length: count }, (_, i) => mkFeed(`f${i}`, `https://h${i}.test/f`))
+
+  it('is counted as failed and logged, and every other feed is still polled', async () => {
+    const bad = mkFeed('bad', 'https://bad.test/f', { consecutiveFailures: 2 })
+    // More feeds than the pool holds, so some are still waiting when it throws.
+    const db = mkPayload([bad, ...others(9)])
+    claim = async (feedId) => {
+      if (feedId === 'bad') throw new Error('claims unreachable')
+      return true
+    }
+
+    const summary = await runPollCycle(db.payload)
+
+    expect(started).toHaveLength(9)
+    expect(summary).toMatchObject({ due: 10, fetched: 9, failed: 1 })
+    expect(activeAtFavicons).toBe(0)
+    expect(db.errors).toHaveLength(1)
+    expect(db.errors[0]).toContain('https://bad.test/f')
+    expect(db.errors[0]).toContain('claims unreachable')
+    // Two earlier failures mean a 240 minute interval, plus 0 to 45 of jitter.
+    // The counter stays: nothing here was learned about the feed.
+    expect(bad.consecutiveFailures).toBe(2)
+    expect(minutesOut(bad)).toBeGreaterThan(239)
+    expect(minutesOut(bad)).toBeLessThanOrEqual(285)
+  })
+
+  it('does not end the cycle when recording the failure throws too', async () => {
+    const gone = mkFeed('gone', 'https://gone.test/f')
+    const db = mkPayload([gone, ...others(9)])
+    const update = db.raw.update
+    db.raw.update = async (args) => {
+      if (args.id === 'gone') throw new Error('Not Found')
+      return update(args)
+    }
+
+    const summary = await runPollCycle(db.payload)
+
+    expect(summary).toMatchObject({ due: 10, fetched: 9, failed: 1 })
+    expect(db.feeds.filter((f) => f.nextDueAt)).toHaveLength(9)
+    expect(db.errors).toHaveLength(2)
+  })
+
+  it('keeps what the fetch learned when only the schedule write throws', async () => {
+    const limited = mkFeed('limited', 'https://limited.test/f', { consecutiveFailures: 3 })
+    const recovered = mkFeed('recovered', 'https://recovered.test/f', { consecutiveFailures: 3 })
+    const db = mkPayload([limited, recovered])
+    const retryAfter = new Date(Date.now() + 1200 * MINUTE)
+    respond = async (url) =>
+      url === limited.url ? { status: 429, notModified: false, error: 'HTTP 429', retryAfter } : ok(['a'])
+    const update = db.raw.update
+    const refused = new Set<unknown>()
+    db.raw.update = async (args) => {
+      if ('nextDueAt' in args.data && !refused.has(args.id)) {
+        refused.add(args.id)
+        throw new Error('connection reset')
+      }
+      return update(args)
+    }
+
+    const summary = await runPollCycle(db.payload)
+
+    // Counted once each, so the tally still adds up to `due`.
+    expect(summary).toEqual({ due: 2, fetched: 0, notModified: 0, failed: 2, throttled: 0, rateLimited: 0, newItems: 1 })
+    expect(limited.consecutiveFailures).toBe(3)
+    expect(minutesOut(limited)).toBeGreaterThan(1199)
+    expect(recovered.consecutiveFailures).toBe(0)
+    expect(minutesOut(recovered)).toBeLessThanOrEqual(105)
   })
 })
