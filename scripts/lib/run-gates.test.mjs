@@ -1,11 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { REPO_ROOT } from './repo-root.mjs'
+import { runGates, summary } from './run-gates.mjs'
 
 // riverbed#69. `pnpm gate gate-a gate-b` answers for every gate it was given. The
 // command itself runs here, in a throwaway checkout whose gates are one line each.
@@ -56,6 +57,45 @@ describe('run-gates', () => {
     const { status, lines } = run(root, ['gate-a'])
     expect(status).toBe(1)
     expect(lines[0]).toMatch(/^FAIL {2}gate-a {2}killed by SIGKILL /)
+  })
+
+  it('refuses to run no gates, which would otherwise count as a pass', () => {
+    const { status, stderr, lines } = run(checkout({}), [])
+    expect(status).toBe(1)
+    expect(stderr).toMatch(/no gate to run/)
+    expect(lines).toEqual([''])
+    expect(summary({ results: [], total: 0 })).toMatch(/FAIL/)
+  })
+
+  it('counts a gate that cannot start as failed, and goes on to the next', async () => {
+    const root = checkout({ 'gate-a': '', 'gate-b': '' })
+    const files = ['gate-a', 'gate-b'].map((name) => join(root, 'scripts', `${name}.mjs`))
+    const lines = []
+    const { results } = await runGates({ files, logDir: root, cwd: join(root, 'missing'), print: (line) => lines.push(line) })
+    expect(results).toEqual([{ name: 'gate-a', passed: false }, { name: 'gate-b', passed: false }])
+    expect(lines[0]).toMatch(/^FAIL {2}gate-a {2}could not start \(ENOENT\) /)
+  })
+
+  it('stops listening for Ctrl-C when the run throws', async () => {
+    const root = checkout({ 'gate-a': '' })
+    const listeners = () => [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]
+    const before = listeners()
+    const files = [join(root, 'scripts', 'gate-a.mjs')]
+    await expect(runGates({ files, logDir: join(root, 'missing'), cwd: root })).rejects.toThrow(/ENOENT/)
+    expect(listeners()).toEqual(before)
+  })
+
+  it('closes the log of a gate that cannot be launched', async () => {
+    const root = checkout({ 'gate-a': '' })
+    const nextFd = () => {
+      const fd = openSync(join(root, 'probe.txt'), 'w')
+      closeSync(fd)
+      return fd
+    }
+    const before = nextFd()
+    const files = [join(root, 'scripts', 'gate-a.mjs')]
+    await expect(runGates({ files, logDir: root, cwd: root, env: { BAD: 'a\0b' } })).rejects.toThrow(/null bytes/)
+    expect(nextFd()).toBe(before)
   })
 
   it('gives each run of the same gate a log of its own', () => {
