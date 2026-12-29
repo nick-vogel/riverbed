@@ -8,6 +8,7 @@ import { pollJitterMinutes } from './pollJitter'
 import { subredditPlaceholderTitleFor } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
 import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
+import { storeFeedItem } from './storeFeedItem'
 import { subscribedFeedIds } from './subscribedFeedIds'
 
 const HOURLY_MINUTES = 60
@@ -46,6 +47,8 @@ type PollSummary = {
   rateLimited: number
   newItems: number
 }
+
+type Bookkeeping = { nextDueAt: string; consecutiveFailures?: number }
 
 type FeedForFetch = {
   id: string | number
@@ -237,8 +240,6 @@ export const fetchAndPersistFeed = async (
 
   let newItems = 0
   if (!result.error) {
-    if (result.etag) observation.etag = result.etag
-    if (result.lastModified) observation.lastModified = result.lastModified
     if (result.resolvedUrl) observation.resolvedUrl = result.resolvedUrl
 
     // AC 17's other half: THE SUBREDDIT PLACEHOLDER TITLE SELF-CORRECTS.
@@ -265,7 +266,7 @@ export const fetchAndPersistFeed = async (
     //     to look like some other subreddit's placeholder is never mistaken
     //     for this one's.
     //
-    // Omit-means-unchanged, exactly like the three lines above: when any
+    // Omit-means-unchanged, exactly like the other writes here: when any
     // condition fails the key is simply absent from the partial update, which
     // leaves the stored title alone. Writing null here would blank it.
     //
@@ -280,33 +281,22 @@ export const fetchAndPersistFeed = async (
       }
     }
     const items = result.items ?? []
+    let allStored = true
     const known = await existingGuidHashes(payload, String(feed.id), [...new Set(items.map((i) => i.guidHash))])
     for (const item of items) {
       if (known.has(item.guidHash)) continue
-      try {
-        await payload.create({
-          collection: 'items',
-          data: {
-            feed: String(feed.id),
-            guidHash: item.guidHash,
-            guid: item.guid,
-            url: item.url,
-            title: item.title,
-            author: item.author,
-            summary: item.summary,
-            publishedAt: item.publishedAt,
-            extractionStatus: 'none',
-            // Spread, never `createdByJob: createdByJob`: an untagged caller
-            // must write no key at all, not an explicit undefined/null.
-            ...(createdByJob ? { createdByJob } : {}),
-          },
-          overrideAccess: true,
-        })
-        newItems += 1
-      } catch {
-        // duplicate guidHash: it arrived after the pre-check, or twice in this
-        // document
-      }
+      // `duplicate`: it arrived after the pre-check, or twice in this document.
+      const outcome = await storeFeedItem(payload, feed, item, createdByJob)
+      if (outcome === 'created') newItems += 1
+      if (outcome === 'failed') allStored = false
+    }
+
+    // Only once every item is in. The validators promise the host that this
+    // document has been read, and after that promise an unchanged feed answers
+    // 304, so an item that failed here would never be offered again.
+    if (allStored) {
+      if (result.etag) observation.etag = result.etag
+      if (result.lastModified) observation.lastModified = result.lastModified
     }
   }
 
@@ -321,6 +311,47 @@ export const fetchAndPersistFeed = async (
     rateLimited,
     retryAfter: result.retryAfter ?? null,
   }
+}
+
+// The ordinary schedule: a feed's own interval plus its jitter, or its Reddit slot.
+const nextPollAt = (feed: Feed, interval: number, markLive: boolean): Date => {
+  // A FEED'S EFFECTIVE PERIOD CHANGES HERE, and that is the point (FR-A10).
+  // The hash-derived jitter is added on top of the configured interval, so an
+  // hourly feed now polls every 60, 75, 90 or 105 minutes rather than every
+  // 60. The bucket is a pure function of the feed id, so a given feed's period
+  // is CONSTANT, not noisy: the same feed gets the same offset forever.
+  //
+  // The offset is ONE-SIDED (0 to +45) by deliberate choice, so Riverbed never
+  // polls a host MORE often than configured. That is the direction the
+  // rate-limited branch below already calls "the expensive direction to be
+  // wrong in", and the same judgement applies to every host, not only to one
+  // that has already refused us.
+  //
+  // REJECTED ALTERNATIVE, named so it is not re-litigated from scratch: a
+  // CENTRED offset of {-30, -15, 0, +15}, which spreads the population just as
+  // well and preserves the configured interval as the population MEAN. It was
+  // rejected because a mean is not a promise to any individual host: a feed
+  // drawing -30 at an hourly interval would be polled every 30 minutes, twice
+  // as often as configured, which trades a scheduling defect for a politeness
+  // one.
+  //
+  // The `Math.min` is not decoration. BACKOFF_CAP_MINUTES is a HARD ceiling,
+  // and without the clamp a feed already backed off to the daily cap would be
+  // stamped up to 1485 minutes out. The accepted cost is that a capped feed
+  // gets no dispersion from the jitter at all; capped feeds are failing feeds
+  // and a small minority, their completion instants still differ because every
+  // stamp below reads its own fresh clock, and a recovering feed drops
+  // straight back to an interval where the jitter applies again.
+  const deferral = Math.min(
+    interval + pollJitterMinutes(String(feed.id), interval),
+    BACKOFF_CAP_MINUTES,
+  )
+  // `new Date()` rather than the cycle's `now`, for the reason spelled out at
+  // the rate-limited branch below: a long cycle would otherwise stamp a slot
+  // that has already passed and earn the feed an extra fetch the same day.
+  return isRedditUrl(feed.url)
+    ? redditNextDueAt(String(feed.id), new Date(), markLive)
+    : new Date(Date.now() + deferral * 60_000)
 }
 
 // One poll cycle: fetch every due feed that still has at least one
@@ -371,7 +402,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
 
   // Every tally below is a synchronous `+=` with no await inside it, so feeds
   // finishing in any order cannot lose a count.
-  const pollOne = async (feed: Feed): Promise<void> => {
+  const pollFeed = async (feed: Feed, record: (data: Bookkeeping) => Promise<unknown>): Promise<void> => {
     const result = await fetchAndPersistFeed(payload, feed, 'scheduled', jobId)
 
     // A denied claim means someone else fetched this feed seconds ago. It is
@@ -403,8 +434,6 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
     // healthy, so the real failure history has to survive it and resume if the
     // feed turns out to be genuinely dead.
     if (result.rateLimited) {
-      summary.rateLimited += 1
-
       // `Retry-After` is a FLOOR, never a schedule. A Reddit 429 carrying
       // `Retry-After: 30` must not license a re-poll in 30 seconds, which is
       // exactly the burst Phase 2's cadence contract exists to prevent — so the
@@ -496,15 +525,11 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
         `poll: ${feed.canonicalUrl} rate limited (HTTP ${result.status}); next due ${nextDueAt.toISOString()}, failures left at ${carried}`,
       )
 
-      await payload.update({
-        collection: 'feeds',
-        id: feed.id,
-        // nextDueAt ONLY. Writing `consecutiveFailures` here at all, even with
-        // its current value, would make this branch look like bookkeeping it is
-        // deliberately not doing.
-        data: { nextDueAt: nextDueAt.toISOString() },
-        overrideAccess: true,
-      })
+      // nextDueAt ONLY. Writing `consecutiveFailures` here at all, even with
+      // its current value, would make this branch look like bookkeeping it is
+      // deliberately not doing.
+      await record({ nextDueAt: nextDueAt.toISOString() })
+      summary.rateLimited += 1
       return
     }
 
@@ -520,63 +545,61 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
     // `feed.rateLimitedAt` here is correct precisely because `feed` is the
     // pre-poll document.
     const markLive = result.status > 0 ? false : feed.rateLimitedAt != null
-    // A FEED'S EFFECTIVE PERIOD CHANGES HERE, and that is the point (FR-A10).
-    // The hash-derived jitter is added on top of the configured interval, so an
-    // hourly feed now polls every 60, 75, 90 or 105 minutes rather than every
-    // 60. The bucket is a pure function of the feed id, so a given feed's period
-    // is CONSTANT, not noisy: the same feed gets the same offset forever.
-    //
-    // The offset is ONE-SIDED (0 to +45) by deliberate choice, so Riverbed never
-    // polls a host MORE often than configured. That is the direction the
-    // rate-limited branch above already calls "the expensive direction to be
-    // wrong in", and the same judgement applies to every host, not only to one
-    // that has already refused us.
-    //
-    // REJECTED ALTERNATIVE, named so it is not re-litigated from scratch: a
-    // CENTRED offset of {-30, -15, 0, +15}, which spreads the population just as
-    // well and preserves the configured interval as the population MEAN. It was
-    // rejected because a mean is not a promise to any individual host: a feed
-    // drawing -30 at an hourly interval would be polled every 30 minutes, twice
-    // as often as configured, which trades a scheduling defect for a politeness
-    // one.
-    //
-    // The `Math.min` is not decoration. BACKOFF_CAP_MINUTES is a HARD ceiling,
-    // and without the clamp a feed already backed off to the daily cap would be
-    // stamped up to 1485 minutes out. The accepted cost is that a capped feed
-    // gets no dispersion from the jitter at all; capped feeds are failing feeds
-    // and a small minority, their completion instants still differ because every
-    // stamp below reads its own fresh clock, and a recovering feed drops
-    // straight back to an interval where the jitter applies again.
-    const deferral = Math.min(
-      interval + pollJitterMinutes(String(feed.id), interval),
-      BACKOFF_CAP_MINUTES,
-    )
-    // `new Date()` rather than the cycle's `now`, for the reason spelled out at
-    // the rate-limited branch above: a long cycle would otherwise stamp a slot
-    // that has already passed and earn the feed an extra fetch the same day.
-    const nextDueAt = reddit
-      ? redditNextDueAt(String(feed.id), new Date(), markLive)
-      : new Date(Date.now() + deferral * 60_000)
+    const nextDueAt = nextPollAt(feed, interval, markLive)
 
     if (result.error) {
-      summary.failed += 1
       // A Reddit feed's next poll comes from its daily slot, not from `interval`.
       payload.logger.warn(
         `poll: ${feed.canonicalUrl} failed (${result.error}); backoff ${reddit ? REDDIT_INTERVAL_MINUTES : interval}m`,
       )
-    } else if (result.notModified) {
-      summary.notModified += 1
-    } else {
-      summary.fetched += 1
-      summary.newItems += result.newItems
     }
+    // Before the write, unlike the outcome: these items are stored either way.
+    summary.newItems += result.newItems
 
-    await payload.update({
-      collection: 'feeds',
-      id: feed.id,
-      data: { consecutiveFailures: failures, nextDueAt: nextDueAt.toISOString() },
-      overrideAccess: true,
-    })
+    await record({ consecutiveFailures: failures, nextDueAt: nextDueAt.toISOString() })
+
+    // After the write, because a throw there is counted by `pollOne`, and a feed
+    // is counted once.
+    if (result.error) summary.failed += 1
+    else if (result.notModified) summary.notModified += 1
+    else summary.fetched += 1
+  }
+
+  // One feed's throw costs that feed, never the cycle: `runPerHost` starts nothing
+  // new after one.
+  //
+  // `fetchFeed` returns every host fault as a result, so a throw here is Riverbed's
+  // own (the claim, or a write to the feed document, which an admin may have
+  // deleted mid-cycle) and says nothing about the feed. So it is treated as a
+  // throttle is: `consecutiveFailures` stays as it was, because raising it would
+  // back a healthy feed off toward the daily cap and mark it failing. `nextDueAt`
+  // does move, one ordinary interval, because leaving it would retry the feed on
+  // every cron tick.
+  //
+  // When the throw came from the bookkeeping write itself, that same write is
+  // tried again instead: it holds what the fetch learned, such as a Retry-After.
+  // If this second write throws too, `nextDueAt` is still in the past and the next
+  // cron tick picks the feed up.
+  const pollOne = async (feed: Feed): Promise<void> => {
+    let bookkeeping: Bookkeeping | undefined
+    const record = (data: Bookkeeping) => {
+      bookkeeping = data
+      return payload.update({ collection: 'feeds', id: feed.id, data, overrideAccess: true })
+    }
+    try {
+      await pollFeed(feed, record)
+    } catch (err) {
+      summary.failed += 1
+      payload.logger.error(`poll: ${feed.canonicalUrl} threw (${String(err)}); the cycle continues`)
+      try {
+        const interval = effectiveIntervalMinutes(feed.pollIntervalMinutes, feed.consecutiveFailures ?? 0)
+        await record(
+          bookkeeping ?? { nextDueAt: nextPollAt(feed, interval, feed.rateLimitedAt != null).toISOString() },
+        )
+      } catch (recordErr) {
+        payload.logger.error(`poll: ${feed.canonicalUrl} could not be rescheduled (${String(recordErr)})`)
+      }
+    }
   }
 
   // Keyed on `resolvedUrl` as well as `url`, because the request lands on both. A

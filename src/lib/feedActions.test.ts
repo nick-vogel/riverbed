@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { User } from '../payload-types'
 
+import { duplicateItemError } from '../test/payloadErrors'
 import { resolveFeedFavicon } from './faviconResolver'
 import { addFeedForUser } from './feedActions'
 import { fetchAndDiscover, fetchFeed } from './feedFetcher'
@@ -42,16 +43,24 @@ const okFeed = () => ({
  * `find` answers empty whatever the query asks. `node scripts/gate-feeds-add.mjs`
  * covers a plain add and `node scripts/gate-reddit-subreddit-add.mjs` a subreddit.
  */
-const recordingPayload = () => {
+const recordingPayload = (refuse: (data: Record<string, unknown>) => Error | undefined = () => undefined) => {
   const created: Record<string, Record<string, unknown>[]> = { feeds: [], items: [] }
+  const errors: string[] = []
   const payload = {
+    logger: { info: () => {}, warn: () => {}, error: (line: string) => errors.push(line) },
     find: async () => ({ docs: [], totalDocs: 0 }),
     create: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
+      const refused = collection === 'items' && refuse(data)
+      if (refused) throw refused
       ;(created[collection] ??= []).push(data)
       return { id: `${collection}-1`, ...data }
     },
+    update: async ({ collection, data }: { collection: string; data: Record<string, unknown> }) => {
+      if (collection !== 'feeds') throw new Error(`unmodelled update: ${collection}`)
+      Object.assign(created.feeds[0], data)
+    },
   } as unknown as Payload
-  return { payload, created }
+  return { payload, created, errors }
 }
 
 const user = { id: 'user-1' } as unknown as User
@@ -297,5 +306,54 @@ describe('addFeedForUser first fill', () => {
     )
     // `+0m` and `+45m` at a 60-minute interval, pinned by pollJitter.test.ts.
     expect(simonWillison - daringFireball).toBe(45 * 60 * 1000)
+  })
+})
+
+describe('addFeedForUser when a seed item cannot be stored', () => {
+  const validators = { etag: '"v1"', lastModified: 'Thu, 16 Jul 2026 12:00:00 GMT' }
+
+  it('logs it, seeds the others, and leaves the feed without validators so it is read again', async () => {
+    // `newestItems` hands over h2 first, so the refused item is not the last one.
+    const { payload, created, errors } = recordingPayload((item) =>
+      item.guidHash === 'h2' ? new Error('connection reset') : undefined,
+    )
+    vi.mocked(fetchFeed).mockResolvedValue({ ...okFeed(), ...validators })
+
+    const result = await addFeedForUser(payload, req, user, 'https://example.com/rss', 25)
+
+    expect(result.ok).toBe(true)
+    expect(created.items.map((item) => item.guidHash)).toEqual(['h1'])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('https://example.com/rss')
+    expect(errors[0]).toContain('g2')
+    expect(errors[0]).toContain('connection reset')
+    expect(created.feeds[0].etag).toBeUndefined()
+    expect(created.feeds[0].lastModified).toBeUndefined()
+  })
+
+  it('stores the validators when the only refused item is a duplicate, and logs nothing', async () => {
+    const { payload, created, errors } = recordingPayload((item) =>
+      item.guidHash === 'h2' ? duplicateItemError() : undefined,
+    )
+    vi.mocked(fetchFeed).mockResolvedValue({ ...okFeed(), ...validators })
+
+    await addFeedForUser(payload, req, user, 'https://example.com/rss', 25)
+
+    expect(errors).toEqual([])
+    expect(created.feeds[0]).toMatchObject(validators)
+  })
+
+  it('still completes the add when the validators cannot be written', async () => {
+    const { payload, created, errors } = recordingPayload()
+    payload.update = (async () => {
+      throw new Error('connection reset')
+    }) as unknown as typeof payload.update
+    vi.mocked(fetchFeed).mockResolvedValue({ ...okFeed(), ...validators })
+
+    const result = await addFeedForUser(payload, req, user, 'https://example.com/rss', 25)
+
+    expect(result.ok).toBe(true)
+    expect(created.items).toHaveLength(2)
+    expect(errors).toEqual([])
   })
 })
