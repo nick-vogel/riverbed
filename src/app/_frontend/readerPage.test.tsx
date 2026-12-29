@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+//
+// The real `/reader` page, driven with the keyboard, the pointer and answers from
+// the server that come late or fail (riverbed#53). Only the router, the new-items
+// probe and the passkey client are stand-ins.
+//
+// WHAT THIS CANNOT OBSERVE. `fetch` is a stub, so nothing here says what the real
+// routes answer: `scripts/gate-mark-all.mjs`, `scripts/gate-article.mjs` and
+// `scripts/gate-feeds-add.mjs` run them against a real Mongo.
+
+import type React from 'react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { renderDom } from '../../test/renderDom'
+
+const FEED = 'feed-1'
+const COUNT = 3
+
+const fixture = vi.hoisted(() => ({ loader: {} as Record<string, unknown> }))
+
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
+  const navigate = () => Promise.resolve()
+  return {
+    ...actual,
+    createFileRoute: () => (options: unknown) => ({
+      options,
+      useLoaderData: () => fixture.loader,
+      useNavigate: () => navigate,
+    }),
+  }
+})
+vi.mock('../../functions/readerBootstrap.functions', () => ({ getReaderBootstrapFn: vi.fn() }))
+vi.mock('./useNewItemsProbe', () => ({
+  accelerateProbe: () => {},
+  resetProbeAcceleration: () => {},
+  useNewItemsProbe: () => ({ hasNew: false, outcome: null, outcomeJobId: null }),
+}))
+vi.mock('../../lib/authClient', () => ({
+  authClient: { passkey: { listUserPasskeys: () => Promise.resolve({ data: [{ id: 'pk' }] }) } },
+}))
+
+const unreadItems = () =>
+  Array.from({ length: COUNT }, (_, i) => ({
+    id: `item-${i}`,
+    title: `Article ${i}`,
+    summary: null,
+    url: `https://outlet.invalid/${i}`,
+    publishedAt: '2026-03-01T00:00:00.000Z',
+    createdAt: '2026-03-01T00:00:00.000Z',
+    feedId: FEED,
+    feedTitle: 'Outlet',
+  }))
+const unreadTree = () => [
+  {
+    folderId: null,
+    folderName: '',
+    folderUnread: COUNT,
+    feeds: [{ feedId: FEED, subscriptionId: 'sub-1', feedTitle: 'Outlet', feedUrl: 'https://outlet.invalid/f', unreadCount: COUNT }],
+  },
+]
+const unreadPage = () => ({ items: unreadItems(), folders: unreadTree(), totalUnread: COUNT, cursor: null, windowFloor: null })
+
+type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>
+let routes: Record<string, Handler>
+
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+/** Press a key on whatever has focus. True when the page left it to the browser. */
+const press = async (key: string, init: KeyboardEventInit = {}) => {
+  const left = fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init })
+  await advance(50)
+  return left
+}
+
+const mountReader = async () => {
+  fixture.loader = {
+    themeOverride: 'light',
+    layout: 'list',
+    density: 'comfortable',
+    defaultMode: 'triage',
+    unread: unreadPage(),
+    allFolders: [],
+    scope: { feed: null, folder: null },
+    cursor: null,
+    windowFloor: null,
+  }
+  const { Route } = await import('./reader')
+  const ReaderPage = (Route as unknown as { options: { component: React.ComponentType } }).options.component
+  renderDom(<ReaderPage />, 1280)
+  await advance(100)
+}
+
+const sheet = () => screen.queryByTestId('article-sheet')
+const openId = () => sheet()?.dataset.itemId ?? null
+
+beforeEach(() => {
+  routes = {
+    '/api/users/me': () =>
+      Response.json({ user: { id: 'u1', theme: 'light', defaultMode: 'triage', layout: 'list', density: 'comfortable' } }),
+    '/app-reader/unread': () => Response.json(unreadPage()),
+    '/app-reader/outbox': () => Response.json({ saves: [] }),
+    '/api/folders': () => Response.json({ docs: [] }),
+  }
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'],
+  })
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    return (routes[url.pathname] ?? (() => Response.json({ ok: true })))(url, init)
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(800)
+  HTMLElement.prototype.scrollIntoView = () => {}
+  HTMLElement.prototype.scrollTo = () => {}
+})
+
+afterEach(() => {
+  cleanup()
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
+  window.localStorage.clear()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('an article answer that arrives late', () => {
+  type Held = { answer: (html: string) => Promise<void>; fail: () => Promise<void> }
+  /** Every open request, in order, answered by the test. */
+  const holdArticles = () => {
+    const held: Held[] = []
+    for (const { id } of unreadItems()) {
+      routes[`/app-items/${id}/open`] = () =>
+        new Promise<Response>((resolve, reject) => {
+          held.push({
+            answer: async (html) => {
+              resolve(Response.json({ status: 'ok', html }))
+              await advance(50)
+            },
+            fail: async () => {
+              reject(new TypeError('Failed to fetch'))
+              await advance(50)
+            },
+          })
+        })
+    }
+    return held
+  }
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('is not shown under the article that is open now', async () => {
+    const held = holdArticles()
+    await mountReader()
+    await press('j')
+    await press('Enter')
+    await press('ArrowRight')
+    expect(openId()).toBe('item-1')
+
+    await held[1].answer('<p>second words</p>')
+    await held[0].answer('<p>first words</p>')
+    expect(within(sheet()!).queryByText('second words')).not.toBeNull()
+    expect(within(sheet()!).queryByText('first words')).toBeNull()
+  })
+
+  it('does not end the wait of the article that is open now, by answering or by failing', async () => {
+    const held = holdArticles()
+    await mountReader()
+    await press('j')
+    await press('Enter')
+    await press('ArrowRight')
+    await press('ArrowRight')
+
+    await held[0].answer('<p>first words</p>')
+    expect(screen.queryByRole('status', { name: 'Loading article' })).not.toBeNull()
+    await held[1].fail()
+    expect(screen.queryByRole('status', { name: 'Loading article' })).not.toBeNull()
+    await held[2].answer('<p>third words</p>')
+    expect(within(sheet()!).queryByText('third words')).not.toBeNull()
+  })
+
+  it('does not replace the words of the same article after it was closed and opened again', async () => {
+    const held = holdArticles()
+    await mountReader()
+    await press('j')
+    await press('Enter')
+    await press('Escape')
+    expect(sheet()).toBeNull()
+    await press('Enter')
+    expect(openId()).toBe('item-0')
+
+    await held[1].answer('<p>first words</p>')
+    await held[0].fail()
+    expect(within(sheet()!).queryByText('first words')).not.toBeNull()
+  })
+})

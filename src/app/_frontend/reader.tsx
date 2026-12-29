@@ -1155,6 +1155,10 @@ function ReaderPage() {
   const [openContent, setOpenContent] = useState<{ status: 'loading' | 'ok' | 'failed'; html?: string }>({
     status: 'loading',
   })
+  // Counts article opens, so only the newest one may write `openContent`. An item
+  // id is not enough: the same article can be closed and opened again while its
+  // first request is still running.
+  const openSeqRef = useRef(0)
   // Where focus returns when the article sheet closes (AC 26): the originating
   // row's id + its index at open time, so a save/mark that removes the row can
   // fall through to the successor.
@@ -3902,6 +3906,7 @@ function ReaderPage() {
       const seeded = opts.readAt
       setStateById((prev) => ({ ...prev, [item.id]: { readAt: seeded } }))
     }
+    const seq = ++openSeqRef.current
     setOpenItem(item)
     setOpenContent({ status: 'loading' })
     // ⚠ THE CATCH LANDS ON THE SAME `failed` STATE (RVBD #142), and NO TOAST.
@@ -3920,9 +3925,10 @@ function ReaderPage() {
       json = await openItemContent(item.id)
     } catch (err) {
       console.error('openItemContent failed', err)
-      setOpenContent({ status: 'failed' })
+      if (seq === openSeqRef.current) setOpenContent({ status: 'failed' })
       return
     }
+    if (seq !== openSeqRef.current) return
     setOpenContent(json?.status === 'ok' ? { status: 'ok', html: String(json.html ?? '') } : { status: 'failed' })
   }
 
