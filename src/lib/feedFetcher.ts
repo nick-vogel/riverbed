@@ -22,6 +22,20 @@ import { decodeEntities } from './textDecode'
 const nativeRequire = createRequire(import.meta.url)
 const Parser: typeof ParserType = nativeRequire('rss-parser')
 
+// rss-parser strips the tags from every text it makes a summary of, and its own patterns look
+// for a `>` again from each `<`: 40 KB of `<` holds the server for seconds. These give the same
+// result, letter for letter, in one pass. A `<` with no `>` after it is matched together with
+// all it looked through, and put back. As in the original, a tag never holds `\r`, U+2028 or
+// U+2029.
+const parserUtils: { stripHtml: (html: string) => string } = nativeRequire('rss-parser/lib/utils')
+parserUtils.stripHtml = (html) =>
+  html
+    .replace(
+      /([^\n])<\/?(?:h|br|p|ul|ol|li|blockquote|section|table|tr|div)[^\r\u2028\u2029]*?(?:>([^\n])|(?![^\r\u2028\u2029]))/g,
+      (all, before: string, after?: string) => (after === undefined ? all : `${before}\n${after}`),
+    )
+    .replace(/<[^>\r\u2028\u2029]*>?/g, (all) => (all.endsWith('>') ? '' : all))
+
 // The single fetch boundary for everything that touches a user-supplied URL
 // (poll job, manual refresh, autodiscovery, OPML). Politeness and the SSRF
 // guard live HERE so every caller inherits them (phase-3 binding stance).
@@ -807,7 +821,17 @@ class FeedParser extends AtomParser {
   }
 }
 
-const parser = new FeedParser()
+// The XML parser reads a declaration again from its start for each character in it, so its work is
+// the square of the length. A comment, CDATA and DOCTYPE do not cost this. The parser allows white
+// space between `<` and `!`.
+const DECLARATION = /<[ \t\r\n]*!(?!--|\[CDATA\[|DOCTYPE)[^>]*/gi
+const DECLARATION_WORK_MAX = 5_000 ** 2
+
+const refuseLongDeclarations = (body: string): void => {
+  let work = 0
+  for (const [declaration] of body.matchAll(DECLARATION)) work += declaration.length ** 2
+  if (work > DECLARATION_WORK_MAX) throw new Error('The declarations in this feed are too long to read')
+}
 
 /**
  * RFC 9110 `Retry-After`, in both permitted forms, resolved against `now`.
@@ -891,9 +915,12 @@ export const fetchFeed = async (
     // on the exact shape a Cloudflare-fronted host fails with — an HTTP 200
     // carrying a "Just a moment..." challenge page rather than XML. That feed
     // would then wear no failing mark while delivering nothing.
-    let parsed: Awaited<ReturnType<typeof parser.parseString>>
+    let parsed: Awaited<ReturnType<FeedParser['parseString']>>
     try {
-      parsed = await parser.parseString(body)
+      refuseLongDeclarations(body)
+      // A new parser for each body. After text behind the end of one feed, xml2js reads the next
+      // one without stopping at its errors, and a few thousand wrong tags then take many seconds.
+      parsed = await new FeedParser().parseString(body)
     } catch (err) {
       return {
         status: res.status,
@@ -968,7 +995,8 @@ export const fetchAndDiscover = async (
   try {
     const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope, { bodyMode: 'html' })
     if (!res.ok || !body) return { error: `HTTP ${res.status}` }
-    const linkTags = body.match(/<link\b[^>]*>/gi) ?? []
+    // Only up to the last `>`: past it, each `<link` would search the rest of the page for one.
+    const linkTags = body.slice(0, body.lastIndexOf('>') + 1).match(/<link\b[^>]*>/gi) ?? []
     for (const tag of linkTags) {
       if (!/rel=["']?alternate["']?/i.test(tag)) continue
       if (!/application\/(rss|atom)\+xml/i.test(decodeEntities(tag))) continue
