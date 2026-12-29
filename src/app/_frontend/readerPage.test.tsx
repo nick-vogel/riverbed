@@ -132,12 +132,15 @@ beforeEach(() => {
     return (routes[url.pathname] ?? (() => Response.json({ ok: true })))(url, init)
   })
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(800)
+  // jsdom has none of these three.
+  HTMLElement.prototype.setPointerCapture = () => {}
   HTMLElement.prototype.scrollIntoView = () => {}
   HTMLElement.prototype.scrollTo = () => {}
 })
 
 afterEach(() => {
   cleanup()
+  Reflect.deleteProperty(HTMLElement.prototype, 'setPointerCapture')
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
   window.localStorage.clear()
@@ -398,5 +401,40 @@ describe('a Mark all read that fails', () => {
     await advance(500)
     expect(rows()).toEqual(ALL_ROWS)
     expect(notices()).toEqual([FAILED])
+  })
+})
+
+describe('Try again on a failed add', () => {
+  it('leaves the open Add feed dialog open, with the address in it', async () => {
+    const address = 'https://down.invalid/feed'
+    const addressField = () => screen.queryByRole<HTMLInputElement>('textbox', { name: 'Feed or site URL' })
+    let answerFolder = (_: Response) => {}
+    routes['/api/folders'] = (_url, init) =>
+      init?.method === 'POST' ? new Promise<Response>((resolve) => (answerFolder = resolve)) : Response.json({ docs: [] })
+    routes['/app-feeds/add'] = () => Response.json({ ok: false, error: 'That site is down.' }, { status: 503 })
+    await mountReader()
+
+    // The import tab is showing when the add fails, so the dialog is still open.
+    await click(screen.getByRole('button', { name: 'Add feed' }))
+    fireEvent.change(addressField()!, { target: { value: address } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Add to folder' }), { target: { value: '__new__' } })
+    fireEvent.change(screen.getByPlaceholderText('New folder name'), { target: { value: 'News' } })
+    await click(screen.getByRole('button', { name: 'Subscribe' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Import OPML' }), { button: 0 })
+    await advance(50)
+    answerFolder(Response.json({ doc: { id: 'folder-1' } }, { status: 201 }))
+    await advance(50)
+    expect(notices()).toEqual(['That site is down.'])
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+
+    // A press outside the dialog, as a pointer makes it. The notice is hidden from
+    // the accessibility tree while the dialog is open, so it is found by its text.
+    const retry = screen.getByText('Try again')
+    fireEvent.pointerDown(retry, { button: 0 })
+    fireEvent.pointerUp(retry, { button: 0 })
+    await click(retry)
+    await advance(500)
+    expect(addressField()?.value).toBe(address)
+    expect(notices()).toEqual([])
   })
 })

@@ -2222,9 +2222,13 @@ function ReaderPage() {
   const runAddFeed = async (url: string, postLimit: number, folderId: string | null) => {
     const retry = {
       label: 'Try again',
+      // After this press has finished: it also lands outside a dialog that is
+      // still open, which closes it and clears the address once this returns.
       onClick: () => {
-        setAddFeedPrefill(url)
-        setAddFeedOpen(true)
+        setTimeout(() => {
+          setAddFeedPrefill(url)
+          setAddFeedOpen(true)
+        })
       },
     }
     const started = await addFeed(url, postLimit)
