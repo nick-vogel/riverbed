@@ -658,3 +658,47 @@ describe('fetchFeed: a very long summary', () => {
     }
   })
 })
+
+// THE STORED DEDUPE KEY. A changed hash makes an item the feed already holds look
+// new, so every feed would fill with duplicates. These values were taken from the
+// code at 2217cf2, before riverbed#52 touched the fetcher, and are never regenerated.
+describe('fetchFeed: item hashes stay what they were', () => {
+  const hashes = async (body: string) =>
+    (await fetchBody(body)).items!.map((item) => [item.title, item.guidHash])
+
+  it('for ordinary RSS items', async () => {
+    const items = `
+      <item><guid isPermaLink="false">tag:plain,1</guid><link>https://plain.example/1</link><title>Guid</title><pubDate>Thu, 16 Jul 2026 12:00:00 GMT</pubDate></item>
+      <item><link>https://plain.example/2</link><title>Link</title><pubDate>Thu, 16 Jul 2026 13:00:00 GMT</pubDate></item>
+      <item><link>/3</link><title>Relative link</title></item>
+      <item><title>Title and date</title><pubDate>Thu, 16 Jul 2026 14:00:00 +0200</pubDate></item>
+      <item><title>Title and unreadable date</title><pubDate>1 juillet 2026</pubDate></item>
+      <item><title>Title only</title></item>`
+
+    expect(await hashes(rss(items))).toEqual([
+      ['Guid', 'bb7c28cd972c7390cfb6a362fc1019bc5ea8b5e3b6688f6a755132365cb57c94'],
+      ['Link', 'e0714a0f87e2e3a041bdd136e4bc16fffaf3a91c562cb5620dbdcb3e1d67dc09'],
+      ['Relative link', '9bfcb92293710f489a674a629b0b333adbb35d0e2465964f9519de6242093050'],
+      ['Title and date', '18147eadba5517508553d90586d4c222874b24596e84f5145a28062e537263f6'],
+      ['Title and unreadable date', '93c7f574c571085936ca64155a4f10eba49c97919f09f300cb0c7f5fd9c55ff3'],
+      ['Title only', '86a441eae56817b9d94d90d4cd668833829fc1faaba2127eebcd3a1a2b319c93'],
+    ])
+  })
+
+  it('for ordinary Atom entries', async () => {
+    const entries = `
+      <entry><id>tag:plain,1</id><title>Link</title><link href="https://plain.example/1"/><published>2026-07-16T12:00:00+02:00</published><updated>2026-07-17T00:00:00Z</updated></entry>
+      <entry><id>tag:plain,2</id><title>Published</title><published>2026-07-16T12:00:00+02:00</published><updated>2026-07-17T00:00:00Z</updated></entry>
+      <entry><id>tag:plain,3</id><title>Updated</title><updated>2026-07-17T00:00:00Z</updated></entry>
+      <entry><id>tag:plain,4</id><title>Good published, bad updated</title><published>2026-07-16</published><updated>hier</updated></entry>
+      <entry><id>tag:plain,5</id><title>No date</title></entry>`
+
+    expect(await hashes(atom(entries))).toEqual([
+      ['Link', '310152d8186927dae79f94b3d20269b5cd218dc7ebd8075affaba716d921fb84'],
+      ['Published', '163c9cd913a2d28d54f960b529f2a00ab94e284d1778753bedb16220ddc83d4e'],
+      ['Updated', 'aee8cc0eca8589274256d24cbf7091e4dc03d8146517b17e94ebd5e8af7f4d3f'],
+      ['Good published, bad updated', '2c05e5734b8e4964d3d13d74aa5817740f92f5343a915b801b999fcdd2c27fd0'],
+      ['No date', '7a47f39fd22720a98bd3ae51f081cdfe79a1b247cadc90b12496b313c507271e'],
+    ])
+  })
+})
