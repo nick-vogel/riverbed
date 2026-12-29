@@ -54,6 +54,7 @@ It prints `BROKEN` and exits 1 now, and must print `ok` and exit 0 after the fix
 
 - **Which control keeps which key (finding 1):** Enter belongs to every focused control. The left and right arrows belong only to controls that use them: select, menu, tab, option, listbox and combobox. When a key moves the selection from a control, focus goes to the list, as `j` and `k` already do.
 - **One way to reload the list and the counts (findings 2, 3, 4 and 5):** a single function reads until a read was really applied, then reads the counts if the view is one feed or folder. A failed "Mark all read" and a working Undo both use it.
+- **The reload is limited and shared (decided in remediation, findings 2 and 3):** at most 5 reads in one run, and one run at a time. A second caller joins the run, which then reads once more. The recommended diff let two callers overtake each other's reads in turn: in the new test it made 14 reads and had not finished.
 - **A failure notice ends when its claim stops being true (finding 4):** any read that brings fresh counts takes it down.
 - **"Try again" on a failed add:** the decision in `docs/reviews/riverbed-45/pre-pr-review-4.md` stands, and this branch follows it.
 
@@ -398,3 +399,23 @@ PR #55 is already open, so read this as "before merge".
 **Not ready to merge.** Findings 1 and 2 come first. Finding 3 is older than this branch, but it is one line once finding 2 is fixed, so fix it here as well. Findings 4 to 7 are LOW and can follow. 4 and 5 change the same function as finding 2, so they are cheapest in the same pass.
 
 The branch claimed to fix one earlier finding, number 1 in `docs/reviews/riverbed-45/pre-pr-review-4.md`. It is fixed.
+
+## Remediation — 2026-12-28
+
+Scope: findings 1, 2 and 3. Findings 4 to 7 are LOW and not approved, so they are deferred.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `d0d13dc` riverbed#53 pre-PR review 1 finding 1 | red→green: `readerPage.test.tsx` and the repro with `"arrow after a click"` in Chromium. WebKit was `ok` before and after | 1 line, on the new selector | proved by execution |
+| 2 (MEDIUM) | `3c8c4b6` riverbed#53 pre-PR review 1 finding 2 | red→green: `readerPage.test.tsx` and the repro with `"overtaken by a read that fails"` in both browsers | 6 lines: the read limit, why there is one run, which read carries the counts | proved by execution |
+| 3 (MEDIUM) | `aeb4488` riverbed#53 pre-PR review 1 finding 3 | red→green: `readerPage.test.tsx` and the repro with `"counts after Undo"` in both browsers | 0 | proved by execution |
+| 4 to 7 (LOW) | skipped | | | deferred, not approved for this pass |
+
+No verify agents ran: the brief for this pass ruled out subagents.
+
+After the last code commit: 145 files and 1985 tests pass, typecheck and lint pass, and gate-keyboard, gate-mark-all, gate-recently-read and gate-sheet pass, run one at a time.
+
+### Notes for the next round
+
+- Two of the four paths in finding 4 are closed by finding 2's reload: the older reload that fails after a click on All, and the counts read that fails after one. Their repro cases print `ok` in Chromium and were not run in WebKit. The other two, and finding 5, still print `BROKEN`.
+- After 5 overtaken reads the notice says the list could not reload, although the newest read may have loaded it. "Try again" clears it.
