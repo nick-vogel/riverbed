@@ -864,6 +864,38 @@ describe('the charset of a text body', () => {
     expect(await titleOf(utf8(body), contentType)).toBe('Café ☕')
   })
 
+  it.each(['ISO-8859-1', 'windows-1251', 'Shift_JIS'])(
+    'still reads UTF-8 as UTF-8 with a wrong label and one character cut in half (%s)',
+    async (label) => {
+      const body = Buffer.from(
+        rss('<item><guid>https://x.test/café</guid><title>Café ☕</title></item><item><guid>2</guid><title>cut#</title></item>'),
+      )
+      body[body.indexOf('#')] = 0xc3
+
+      const { items } = await fetchBody(body, { 'content-type': `text/xml; charset=${label}` })
+
+      expect(items!.map(({ guid, title }) => [guid, title])).toEqual([
+        ['https://x.test/café', 'Café ☕'],
+        ['2', 'cut\ufffd'],
+      ])
+      expect(items).toEqual((await fetchBody(body)).items)
+    },
+  )
+
+  it('still reads valid UTF-8 as UTF-8 when its only other characters are replacement characters', async () => {
+    expect(await titleOf(utf8(feedOf('Caf\ufffd')), 'text/xml; charset=ISO-8859-1')).toBe('Caf\ufffd')
+  })
+
+  // Some pairs of bytes in these are valid UTF-8 by chance, most of all in Thai and EUC-JP.
+  it.each([
+    ['windows-874', '\xa2\xe8\xd2\xc7\xc7\xd1\xb9\xb9\xd5\xe9 \xbd\xb9\xb5\xa1\xcb\xb9\xd1\xa1', 'ข่าววันนี้ ฝนตกหนัก'],
+    ['EUC-JP', '\xba\xa3\xc6\xfc\xa4\xce\xa5\xcb\xa5\xe5\xa1\xbc\xa5\xb9\xa1\xa2\xc5\xec\xb5\xfe\xa4\xcf\xb1\xab\xa4\xc7\xa4\xb9', '今日のニュース、東京は雨です'],
+    ['EUC-KR', '\xbf\xc0\xb4\xc3\xc0\xc7 \xb4\xba\xbd\xba, \xbc\xad\xbf\xef\xbf\xa1 \xba\xf1\xb0\xa1 \xbf\xc9\xb4\xcf\xb4\xd9', '오늘의 뉴스, 서울에 비가 옵니다'],
+    ['GBK', '\xbd\xf1\xcc\xec\xb5\xc4\xd0\xc2\xce\xc5\xa3\xac\xb1\xb1\xbe\xa9\xcf\xc2\xd3\xea\xc1\xcb', '今天的新闻，北京下雨了'],
+  ])('reads real text in another charset by its label (%s)', async (label, bytes, text) => {
+    expect(await titleOf(oneByte(feedOf(bytes)), `text/xml; charset=${label}`)).toBe(text)
+  })
+
   it('reads plain ASCII with a UTF-16 label, and passes over a label nobody knows', async () => {
     expect(await titleOf(utf8(feedOf('Plain')), 'text/xml; charset=utf-16')).toBe('Plain')
     expect(await titleOf(oneByte(feedOf('Café', XML.replace('LABEL', 'iso-8859-1'))), 'text/xml; charset=nope')).toBe('Café')

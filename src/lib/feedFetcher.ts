@@ -482,16 +482,30 @@ const readCappedBuffer = async (res: Response, cap: number): Promise<Buffer> => 
 // How far into a body a charset may be declared, which is the HTML standard's figure.
 const CHARSET_HEAD_BYTES = 1024
 
+const isMostlyUtf8 = (bytes: Buffer): boolean => {
+  if (isUtf8(bytes)) return true
+  const text = bytes.toString('utf8')
+  let wholeMinusBroken = 0
+  // Counted in place: a match array holds one string per character, for a body of up to 5 MB.
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code === 0xfffd) wholeMinusBroken--
+    else if (code > 0x7f) wholeMinusBroken++
+  }
+  return wholeMinusBroken > 0
+}
+
 /**
  * A text body as a string: a byte order mark decides, then the `Content-Type`
  * charset, then the XML declaration (for a page, also a meta tag), then UTF-8. A
  * label nobody knows is passed over, so this never throws.
  *
- * BYTES THAT ARE VALID UTF-8 ARE READ AS UTF-8, whatever the label says. Text in
- * another charset is almost never valid UTF-8, while a server that puts one default
- * label on every file is ordinary. Those feeds are stored correctly today, and
- * obeying the label would garble them and change the hash of every item whose guid
- * or link is not plain ASCII, which stores it a second time.
+ * BYTES THAT ARE MOSTLY UTF-8 ARE READ AS UTF-8, whatever the label says: outside
+ * ASCII, more whole characters than broken ones. Text in another charset is almost
+ * never that, while a server that puts one default label on every file is ordinary.
+ * Those feeds are stored correctly today, and obeying the label would garble them and
+ * change the hash of every item whose guid or link is not plain ASCII, which stores it
+ * a second time. One character cut in half must not do that to the whole feed.
  */
 const decodeText = (bytes: Buffer, contentType: string | null, html: boolean): string => {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
@@ -502,7 +516,7 @@ const decodeText = (bytes: Buffer, contentType: string | null, html: boolean): s
   // Markup in UTF-16 has a zero byte beside every `<`. Text in any other charset has none.
   const wide = head.includes('\0')
   // Plain ASCII goes on to the labels, because ISO-2022-JP is ASCII until it is decoded.
-  if (utf8Mark || (!wide && !isAscii(bytes) && isUtf8(bytes))) return bytes.toString('utf8')
+  if (utf8Mark || (!wide && !isAscii(bytes) && isMostlyUtf8(bytes))) return bytes.toString('utf8')
 
   const labels = [
     contentType?.match(/;\s*charset\s*=\s*["']?([^\s"';]+)/i)?.[1],
