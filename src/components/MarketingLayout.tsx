@@ -3,7 +3,13 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { ShortcutSuppressionProvider } from '../hooks/use-shortcut-suppression'
 import { mdMediaQuery } from '../lib/breakpoint'
-import { applyThemePref, readThemePref, subscribeThemePref, type ThemePref } from '../providers/Theme/shared'
+import {
+  applyThemePref,
+  followThemeOfOtherTabs,
+  readThemePref,
+  subscribeThemePref,
+  type ThemePref,
+} from '../providers/Theme/shared'
 
 // The shared marketing nav (AC 30). One list drives both the desktop bar and
 // the mobile drawer, so a new item appears in both by construction. Rendered on
@@ -336,6 +342,8 @@ export function MarketingLayout({ children, active }: { children: React.ReactNod
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [menuOpen])
+
+  useEffect(followThemeOfOtherTabs, [])
 
   // Escape closes the mobile drawer; the effect above returns focus.
   useEffect(() => {
