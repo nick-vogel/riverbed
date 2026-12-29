@@ -92,3 +92,31 @@ pnpm exec vitest run --config docs/reviews/riverbed-63/repro/vitest.config.ts --
 ## Verdict
 
 Not ready. Finding 5 of review 3 is partly closed: the limit holds and the address is parsed once, but the number of broken addresses has no limit. That is one MEDIUM, and it blocks the merge. `fd9895d` breaks nothing that worked before it.
+
+## Remediation: 2026-12-29
+
+The decision for this pass replaces the recommended fix: no counter and no new limit. The search stops at the first address that cannot be parsed, as on main. This also replaces the design intent "one broken feed link must not hide a good one after it".
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `07a008c` riverbed#63 pre-PR review 4 finding 1: Stop at the first broken feed address | red to green: `pnpm exec vitest run src/lib/feedFetcher.test.ts`, the case `broken, then a good link`. Also red to green: the case of 500 links in `repro/recheck.test.ts` | 0 | proved by execution |
+
+### Cases that changed
+
+- `a broken address, then a good link` in `src/lib/feedFetcher.test.ts` was under Must preserve. It is now `broken, then a good link` and expects "no feed link found". The reason: no real page is known that has a broken feed address before a good one, so going on after one was extra.
+- `still finds a good link after a few broken ones` in `repro/recheck.test.ts` (3 broken links, then a good one) fails from this commit on, for the same reason. The file is left as it is.
+
+### What was run on the fix
+
+| Check | Result |
+| --- | --- |
+| 20,000 generated pages of 1 to 6 tags, before and after the fix. The judge is parse5 8.0.1 for the links and whatwg-url 14.2.0 for the addresses | The new code agrees with the judge on all of them. 3,195 pages give another answer than before the fix. On each, the first address that is not empty and not over the limit is broken, and a good one follows. Before the fix the answer was the good one, and now it is "no feed link found" |
+| `vitest run`, `tsc --noEmit`, `eslint .`, `gate-optimistic-sources` | 151 files, 2,097 tests pass. The others are clean |
+| `gate-feeds-add` | All 44 assertions pass |
+
+The generated pages do not hold the forms of the open LOW findings 2 to 4 of `pre-pr-review-3.md`.
+
+## Approach decisions
+
+- The first feed address that is not empty and not over `LINK_MAX` is the only one parsed. When it cannot be parsed, the search stops with "no feed link found". Main stops there too, with the message "Invalid URL".
+- An empty address, or one over `LINK_MAX`, is skipped and the next feed link is tried. This replaces "skipped like a broken one" in `pre-pr-review-3.md`: a broken address is no longer skipped.
