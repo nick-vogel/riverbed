@@ -37,6 +37,8 @@ export const Users: CollectionConfig = {
     // src/lib/accountDelete.ts. Admin-or-self and nothing broader.
     delete: adminOrSelf,
     read: adminOrSelf,
+    // Payload's default allows every signed-in user of the admin collection, readers included.
+    unlock: isAdmin,
     update: adminOrSelf,
   },
   admin: {

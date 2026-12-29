@@ -23,19 +23,27 @@ describe('users auth', () => {
 
 // `REGISTRATION_OPEN` only reaches Better Auth. Open create access here let anyone
 // POST an email and a password to `/api/users` and sign in, with registration closed.
-describe('users create access', () => {
-  const canCreate = (user: { role?: string } | null) => Users.access!.create!({ req: { user } } as never)
+//
+// Payload's own default for `unlock` lets every signed-in user in this collection clear
+// anyone's failed-login lock, because it takes the admin collection to hold only admins.
+//
+// WHAT THIS CANNOT OBSERVE. There is no Payload or database here, so nothing below
+// proves that a route applies these rules. `node scripts/access-matrix.mjs` covers
+// both routes. Creating a user through GraphQL or the admin panel has no gate, so
+// check those by hand.
+describe.each(['create', 'unlock'] as const)('users %s access', (operation) => {
+  const isAllowed = (user: { role?: string } | null) => Users.access?.[operation]?.({ req: { user } } as never)
 
   it('refuses an anonymous caller', () => {
-    expect(canCreate(null)).toBe(false)
+    expect(isAllowed(null)).toBe(false)
   })
 
   it('refuses a signed-in reader', () => {
-    expect(canCreate({ role: 'reader' })).toBe(false)
+    expect(isAllowed({ role: 'reader' })).toBe(false)
   })
 
   it('allows an admin', () => {
-    expect(canCreate({ role: 'admin' })).toBe(true)
+    expect(isAllowed({ role: 'admin' })).toBe(true)
   })
 })
 
