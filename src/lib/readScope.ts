@@ -27,6 +27,12 @@ export type ResolvedScope = Required<ReadScope>
  */
 export type ScopeSearch = { feed?: string; folder?: string }
 
+/** The scope out of a query string. A value that is not a non-empty string is no scope. */
+export const parseScopeSearch = (search: Record<string, unknown>): ScopeSearch => ({
+  feed: typeof search.feed === 'string' && search.feed ? search.feed : undefined,
+  folder: typeof search.folder === 'string' && search.folder ? search.folder : undefined,
+})
+
 /**
  * The feeds a scope covers, out of the reader's own (`folderByFeed`: feed id to
  * folder id, `null` for no folder). A feed the reader does not subscribe to

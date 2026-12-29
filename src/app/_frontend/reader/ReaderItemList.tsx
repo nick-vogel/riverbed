@@ -145,6 +145,12 @@ export function ReaderItemList({
       tabIndex={0}
       aria-activedescendant={selectedId ? `reader-opt-${selectedId}` : undefined}
       className={`min-h-0 flex-1 overflow-auto outline-none ${layout === 'grid' ? 'p-4' : 'p-0'}`}
+      // allowlist: a scroller behaviour with no utility class in this project.
+      // The browser's own scroll anchoring stays off for the whole scroller. The
+      // reader corrects `scrollTop` itself when rows leave above the viewport, and
+      // a browser doing the same would correct it twice. The grid below says the
+      // same of its own container, with the measurement behind it.
+      style={{ overflowAnchor: 'none' }}
     >
       {isGrid ? (
         // Grid (AC 23): a pure-CSS responsive grid of ALL items — no

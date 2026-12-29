@@ -84,27 +84,32 @@ export const getReaderBootstrapFn = createServerFn({ method: 'GET' })
 
     const { computeUnreadSummary } = await import('@/lib/unreadSummary')
 
-    const foldersRes = await payload.find({
-      collection: 'folders',
-      where: { user: { equals: user.id } },
-      sort: 'name',
-      depth: 0,
-      pagination: false,
-      overrideAccess: false,
-      req,
-    })
-    const allFolders = foldersRes.docs.map((d) => ({ id: String(d.id), name: d.name }))
+    // Feed and folder are mutually exclusive, and a named feed wins.
+    const reqFeed = data.feed || null
+    const reqFolder = reqFeed ? null : data.folder || null
 
-    // Always compute the unscoped summary: it carries the sidebar's folder
-    // grouping + counts + the All item river, which are scope-independent.
-    const summary = await computeUnreadSummary({ payload, req, user })
+    // The summary is always the unscoped one: it carries the sidebar's folder
+    // grouping + counts + the All item river, which are scope-independent. The
+    // requested scope's list rides along as `listScopeItems`, so a scoped URL
+    // costs one more list query and not a second summary.
+    const [foldersRes, summary] = await Promise.all([
+      payload.find({
+        collection: 'folders',
+        where: { user: { equals: user.id } },
+        sort: 'name',
+        depth: 0,
+        pagination: false,
+        overrideAccess: false,
+        req,
+      }),
+      computeUnreadSummary({ payload, req, user, listScope: { feed: reqFeed, folder: reqFolder } }),
+    ])
+    const allFolders = foldersRes.docs.map((d) => ({ id: String(d.id), name: d.name }))
     const base = 'folders' in summary ? summary : { folders: [], items: [], totalUnread: 0 }
 
     // Validate the requested scope against what the user actually owns. An
     // unowned/unknown id is ignored (→ All), so a stale ?feed/?folder never
-    // surfaces an error (AC 4). Feed and folder are mutually exclusive.
-    const reqFeed = data.feed ?? null
-    const reqFolder = data.folder ?? null
+    // surfaces an error (AC 4).
     let effFeed: string | null = null
     let effFolder: string | null = null
     if (reqFeed) {
@@ -115,10 +120,11 @@ export const getReaderBootstrapFn = createServerFn({ method: 'GET' })
     }
 
     // Scoped seed: swap in the scope's items but keep the unscoped folders +
-    // totalUnread for the sidebar. Uses the SAME computeUnreadSummary the
-    // client's /app-reader/unread endpoint uses, so the seed and the mount
-    // revalidation are identical — no reconcile flash.
-    let items = base.items
+    // totalUnread for the sidebar. The list comes from the SAME query the
+    // client's /app-reader/unread endpoint runs for this scope, so the seed and
+    // the mount revalidation are identical — no reconcile flash.
+    const scopeItems = 'listScopeItems' in base ? base.listScopeItems : undefined
+    const items = effFeed || effFolder ? (scopeItems ?? []) : base.items
     // The cursor comes from the UNSCOPED summary even when the seed is scoped.
     // Scoping the cursor would make it move backwards on every scope change:
     // a narrow scope's newest `createdAt` is older than the river's, so the next
@@ -129,10 +135,6 @@ export const getReaderBootstrapFn = createServerFn({ method: 'GET' })
     // an unscoped cursor would bound the probe by a window the cursor never came
     // from, which is the mismatch the floor exists to close.
     const windowFloor = 'windowFloor' in base ? base.windowFloor : null
-    if (effFeed || effFolder) {
-      const scoped = await computeUnreadSummary({ payload, req, user, scope: { feed: effFeed, folder: effFolder } })
-      if ('scoped' in scoped) items = scoped.items
-    }
 
     const unread = { folders: base.folders, items, totalUnread: base.totalUnread }
 

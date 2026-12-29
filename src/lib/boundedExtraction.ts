@@ -6,10 +6,11 @@ import { defaultFetchDeps, fetchPageHtml } from './feedFetcher'
 //
 // A fetch timeout is not sufficient, and that is the entire reason this module
 // exists. `guardedFetch` applies `AbortSignal.timeout` PER HOP across up to 6
-// hops (`MAX_REDIRECTS = 5`), each preceded by a `politeWait` sleep of up to
-// `PER_HOST_SPACING_MS = 2_000`, and none of that covers JSDOM construction or
-// the Readability parse. A 5s fetch timeout therefore permits roughly 42
-// seconds — while a user sits waiting for their save to return.
+// hops (`MAX_REDIRECTS = 5`), each preceded by a `politeWait` sleep of
+// `PER_HOST_SPACING_MS = 2_000` or more, since callers queued on one host wait
+// for the first free gap. None of that covers JSDOM construction or the
+// Readability parse. A 5s fetch timeout therefore permits 42 seconds and up,
+// while a user sits waiting for their save to return.
 //
 // The save route calls this. Its guarantee is that a save always returns
 // promptly; the article is best-effort, and a later poll self-heals a miss.
@@ -75,7 +76,7 @@ export const extractArticleBounded = async (
   const controller = new AbortController()
 
   try {
-    // The race is the mechanism. Remove it and the save inherits the ~42s
+    // The race is the mechanism. Remove it and the save inherits the 42s-plus
     // worst case above.
     return await Promise.race([attempt(url, deps, controller.signal), expiry])
   } finally {
@@ -109,4 +110,4 @@ export const extractArticleBounded = async (
 //
 // So the residual window is: budget expires strictly after the parse has begun.
 // That window is bounded by the parse's own duration on a body already capped
-// at 2MB, rather than by the ~42s fetch chain this module exists to hide.
+// at 2MB, rather than by the 42s-plus fetch chain this module exists to hide.

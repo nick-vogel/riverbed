@@ -116,13 +116,14 @@ describe('extractArticleBounded', () => {
     // long: a fetch-level timeout would never fire at all, and only a bound on
     // the whole attempt returns.
     const started = Date.now()
-    const result = await extractArticleBounded('https://example.com/slow-sleep', {
+    const result = await extractArticleBounded('https://slow-sleep.example/a', {
       budgetMs: 120,
       deps: mkDeps({
         fetchImpl: async () => new Response(ARTICLE, { status: 200 }),
         sleep: () => new Promise(() => {}),
-        // Force politeWait to actually wait: last fetch is "now", so the
-        // spacing has not elapsed.
+        // Force politeWait to actually wait: a host nobody has fetched counts
+        // as fetched at 0, so on this clock the spacing has not elapsed. The
+        // host is this test's own, because the slots outlive a test.
         now: () => 0,
       }),
     })
@@ -359,7 +360,7 @@ describe('extractArticleBounded', () => {
       let fetchCalls = 0
       let releaseSleep: (() => void) | undefined
 
-      const result = await extractArticleBounded('https://example.com/polite', {
+      const result = await extractArticleBounded('https://polite.example/a', {
         budgetMs: 80,
         deps: mkDeps({
           now: () => 0,

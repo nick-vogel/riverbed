@@ -48,12 +48,23 @@ export const Route = createFileRoute('/app-reader/outbox')({
         const saves = await payload.find({
           collection: 'saves',
           where: { and: [{ user: { equals: user.id } }, { ackedAt: { exists: false } }] },
-          // depth 2 so item.feed populates to the feed doc (title) and the feed's
-          // domain upload (its same-origin favicon url), for the row's source
-          // label + favicon — the same join the unread/recently-read views use.
-          depth: 2,
-          // Bounded: saves accumulate, and depth-2 population is heavy, so the
-          // outbox loads the most recent 200 rather than an unbounded list.
+          // depth 3 so save.item (1) -> item.feed (2) -> feed.domain (3)
+          // populates the domain upload doc with its same-origin favicon url.
+          // `populate` narrows each intermediate level so neither `extractedHtml`
+          // nor unused feed fields leave Mongo.
+          depth: 3,
+          // Only what the rows below read. This route is polled every few
+          // seconds, and a save's `renderedMarkdown` and its item's
+          // `extractedHtml` can each run to a megabyte. `domains` has no entry
+          // on purpose: its `url` is built from `filename` by the upload field's
+          // own hook, so narrowing it risks a null favicon.
+          select: { item: true, why: true, syncError: true, createdAt: true },
+          populate: {
+            items: { title: true, feed: true },
+            feeds: { title: true, url: true, domain: true },
+          },
+          // Bounded: saves accumulate, so the outbox loads the most recent 200
+          // rather than an unbounded list.
           limit: 200,
           sort: '-createdAt',
           overrideAccess: false,
