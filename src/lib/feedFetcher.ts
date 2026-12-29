@@ -17,6 +17,7 @@ import { Agent, fetch as undiciFetch } from 'undici'
 import type ParserType from 'rss-parser'
 
 import { isRedditHostname } from './redditHostClass'
+import { decodeEntities } from './textDecode'
 
 const nativeRequire = createRequire(import.meta.url)
 const Parser: typeof ParserType = nativeRequire('rss-parser')
@@ -947,6 +948,17 @@ export const fetchFeed = async (
   }
 }
 
+// One attribute of a tag, as HTML reads it: a value without quotes ends at white
+// space or `>`, so a slash before `>` belongs to the value. Whole attributes are
+// matched, so `data-href` or a title that holds `href=` is never read as the href.
+// A name starts only after a separator, which keeps a long tag to one pass.
+const ATTRIBUTE = /(?<![^\s"'/])([^\s"'/>=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*))/g
+
+const hrefOf = (tag: string): string => {
+  const href = [...tag.matchAll(ATTRIBUTE)].find(([, name]) => name.toLowerCase() === 'href')
+  return decodeEntities(href?.[2] ?? href?.[3] ?? href?.[4]).trim()
+}
+
 // Autodiscovery: fetch an HTML page (capped) and find the first feed link.
 export const fetchAndDiscover = async (
   pageUrl: string,
@@ -959,9 +971,12 @@ export const fetchAndDiscover = async (
     const linkTags = body.match(/<link\b[^>]*>/gi) ?? []
     for (const tag of linkTags) {
       if (!/rel=["']?alternate["']?/i.test(tag)) continue
-      if (!/application\/(rss|atom)\+xml/i.test(tag)) continue
-      const href = tag.match(/href=["']([^"']+)["']/i)?.[1]
-      if (href) return { feedUrl: new URL(href, finalUrl).toString() }
+      if (!/application\/(rss|atom)\+xml/i.test(decodeEntities(tag))) continue
+      const href = hrefOf(tag)
+      if (!href || href.length > LINK_MAX) continue
+      const feedUrl = URL.parse(href, finalUrl)
+      if (!feedUrl) break
+      return { feedUrl: feedUrl.toString() }
     }
     return { error: 'no feed link found' }
   } catch (err) {
