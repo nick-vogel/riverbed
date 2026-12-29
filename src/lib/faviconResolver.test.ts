@@ -1,0 +1,170 @@
+import type { Payload, Where } from 'payload'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { Feed } from '@/payload-types'
+
+import { evaluateWhere } from '../test/evaluateWhere'
+import { resolveFeedFavicon, resolveMissingFavicons } from './faviconResolver'
+
+// riverbed#56: every feed without an icon gets its turn, so sites that have no
+// icon cannot keep the others waiting for ever.
+//
+// WHAT THIS CANNOT OBSERVE. The store below is a MODEL of Payload over Mongo. It
+// sorts a missing date before every real one and falls back to `-createdAt`, which
+// is what `@payloadcms/db-mongodb` and Mongo do, but it cannot prove either. Nor
+// can it prove that Payload keeps `faviconTriedAt` on write. `gate-poll.mjs` and
+// `gate-favicons.mjs` run the query against a real Mongo, but neither builds more
+// missing feeds than one cycle takes. By hand: subscribe 21 feeds whose sites have
+// no icon and one older feed whose site has one, run two cycles through
+// `/api/payload-jobs/run`, and see the older feed's `domain` set after the second.
+
+const fetchBinary = vi.fn()
+
+vi.mock('./feedFetcher', () => ({
+  FAVICON_TIMEOUT_MS: 3_000,
+  fetchBinary: (...args: unknown[]) => fetchBinary(...args),
+  fetchPageHtml: async () => ({ error: 'no page' }),
+}))
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const START = Date.parse('2026-12-28T09:00:00.000Z')
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+
+type Doc = Record<string, unknown>
+
+/** Feed `n` of a set: the higher `n` is, the newer the feed. */
+const aFeed = (id: string, n: number, over: Partial<Feed> = {}): Feed =>
+  ({
+    id,
+    url: `https://${id}.example/rss`,
+    canonicalUrl: `${id}.example/rss`,
+    consecutiveFailures: 0,
+    createdAt: new Date(START - DAY * 30 + n * MINUTE).toISOString(),
+    updatedAt: new Date(START - DAY * 30).toISOString(),
+    ...over,
+  }) as Feed
+
+const manyFeeds = (prefix: string, count: number, from: number, over: (i: number) => Partial<Feed> = () => ({})) =>
+  Array.from({ length: count }, (_, i) => aFeed(`${prefix}${i}`, from + i, over(i)))
+
+const mkStore = (feeds: Feed[]) => {
+  const rows: Record<string, Doc[]> = {
+    feeds: feeds.map((f) => ({ ...f })),
+    subscriptions: feeds.map((f) => ({ feed: f.id })),
+    domains: [],
+  }
+  const matching = (collection: string, where: Where = {}) => rows[collection].filter((d) => evaluateWhere(d, where))
+  const payload = {
+    count: async (args: { collection: string; where?: Where }) => ({
+      totalDocs: matching(args.collection, args.where).length,
+    }),
+    find: async (args: { collection: string; where?: Where; limit?: number; sort?: string }) => {
+      const keys = [...(args.sort ? [args.sort] : []), '-createdAt']
+      const docs = matching(args.collection, args.where).sort((a, b) => {
+        for (const key of keys) {
+          const down = key.startsWith('-')
+          const [x, y] = [a, b].map((d) => String(d[key.replace(/^-/, '')] ?? ''))
+          if (x !== y) return (x < y ? -1 : 1) * (down ? -1 : 1)
+        }
+        return 0
+      })
+      return { docs: docs.slice(0, args.limit || undefined).map((d) => ({ ...d })) }
+    },
+    update: async (args: { collection: string; id: string; data: Doc }) =>
+      Object.assign(rows[args.collection].find((d) => d.id === args.id)!, args.data),
+    create: async (args: { collection: string; data: Doc }) => {
+      const doc = { id: `${args.collection}-${rows[args.collection].length}`, ...args.data }
+      rows[args.collection].push(doc)
+      return doc
+    },
+  } as unknown as Payload
+  const feed = (id: string) => rows.feeds.find((f) => f.id === id) as unknown as Feed
+  return { payload, feed }
+}
+
+const askedHosts = () => [...new Set(fetchBinary.mock.calls.map((c) => new URL(String(c[0])).hostname))]
+
+const noIcon = { finalUrl: '', notModified: false }
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: START })
+  fetchBinary.mockReset().mockResolvedValue(noIcon)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('every feed without an icon gets its turn', () => {
+  it.each([
+    ['have no icon', async () => noIcon],
+    [
+      'always throw',
+      async () => {
+        throw new Error('broken site')
+      },
+    ],
+  ])('reaches an older feed when twenty newer sites %s', async (_name, answer) => {
+    // The twenty subreddits are never asked, so they are never marked as tried. They
+    // stay first in line, and must not use up the places of the feeds behind them.
+    const { payload, feed } = mkStore([
+      aFeed('patient', 0),
+      ...manyFeeds('bare', 20, 1),
+      ...manyFeeds('sub', 20, 21, (i) => ({ url: `https://www.reddit.com/r/sub${i}/top/.rss?t=day` })),
+    ])
+    fetchBinary.mockImplementation(async (url: string) =>
+      new URL(url).hostname === 'patient.example' ? { buffer: PNG, finalUrl: url } : answer(),
+    )
+
+    await resolveMissingFavicons(payload)
+    vi.advanceTimersByTime(15 * MINUTE)
+    await resolveMissingFavicons(payload)
+
+    expect(feed('patient').domain).toBeTruthy()
+    expect(askedHosts()).not.toContain('www.reddit.com')
+  })
+
+  it('takes the feeds never tried first, then the ones tried longest ago', async () => {
+    const triedDaysAgo = (days: number) => ({ faviconTriedAt: new Date(START - days * DAY).toISOString() })
+    const { payload } = mkStore([
+      aFeed('untried', 0),
+      aFeed('longest', 1, triedDaysAgo(40)),
+      ...manyFeeds('recent', 20, 2, (i) => triedDaysAgo(2 + i)),
+    ])
+
+    await resolveMissingFavicons(payload)
+
+    // Twenty places: the two named feeds, then eighteen of the twenty others, so the
+    // two tried last are left for the next cycle.
+    const asked = askedHosts()
+    expect(asked.slice(0, 2)).toEqual(['untried.example', 'longest.example'])
+    expect(asked).toHaveLength(20)
+    expect(asked).not.toContain('recent0.example')
+    expect(asked).not.toContain('recent1.example')
+  })
+})
+
+describe('a site that has no icon', () => {
+  it('is asked once a day in the background, and at once when a reader adds or refreshes the feed', async () => {
+    const { payload, feed } = mkStore([aFeed('bare', 0)])
+    const asks = async (run: () => Promise<unknown>) => {
+      fetchBinary.mockClear()
+      await run()
+      return fetchBinary.mock.calls.length > 0
+    }
+    const cycle = () => asks(() => resolveMissingFavicons(payload))
+    const byReader = () => asks(() => resolveFeedFavicon(payload, feed('bare'), 'interactive'))
+
+    expect(await byReader()).toBe(true)
+    // A failed add does not start the wait: a bulk import often fails under load, and
+    // the next cycle is what repairs it.
+    expect(await cycle()).toBe(true)
+
+    vi.advanceTimersByTime(15 * MINUTE)
+    expect(await cycle()).toBe(false)
+    expect(await byReader()).toBe(true)
+
+    vi.advanceTimersByTime(DAY)
+    expect(await cycle()).toBe(true)
+  })
+})

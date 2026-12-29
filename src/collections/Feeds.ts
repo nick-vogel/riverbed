@@ -136,6 +136,14 @@ export const Feeds: CollectionConfig = {
       admin: { description: 'The registrable-domain favicon record, shared across every feed on the same eTLD+1.' },
     },
     {
+      name: 'faviconTriedAt',
+      type: 'date',
+      admin: {
+        readOnly: true,
+        description: 'When the background search last looked for this feed\'s icon and found none. Empty means not tried yet, and those feeds go first.',
+      },
+    },
+    {
       name: 'resolvedUrl',
       type: 'text',
       admin: { description: 'Final URL after redirects; recorded, never substituted for url.' },

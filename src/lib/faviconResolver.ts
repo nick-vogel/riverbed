@@ -23,6 +23,7 @@ import { subscribedFeedIds } from './subscribedFeedIds'
 const TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days; a domain is eligible to revalidate once this old.
 const REVALIDATE_K = 5 // at most this many domains revalidated per poll cycle.
 const BACKFILL_K = 20 // at most this many domain-less feeds resolved per poll cycle.
+const RETRY_MS = 24 * 60 * 60 * 1000 // a feed whose icon was not found waits this long for its next background try.
 
 // Validate the bytes ARE a real image (magic-byte sniff), so a corrupted or
 // HTML-error-page "favicon" can never be stored as if it were valid.
@@ -112,7 +113,8 @@ const resolveIcon = async (siteUrl: string, scope: FetchScope): Promise<Resolved
 // Ensure the feed's registrable domain has a favicon record and the feed points
 // at it. Find-or-create (dedup by eTLD+1); if the record exists, link the feed
 // and let a stale one revalidate. NEVER throws — a favicon result can never
-// fail a subscribe/refresh.
+// fail a subscribe/refresh. A background try that links no icon is stamped on the
+// feed, which is what sends it to the back of the line in `resolveMissingFavicons`.
 export const resolveFeedFavicon = async (
   payload: Payload,
   // The GENERATED `Feed`, for the same reason `Domain` replaced the local
@@ -132,6 +134,7 @@ export const resolveFeedFavicon = async (
   // it is how the background backfill loop came to claim it was interactive.
   scope: FetchScope,
 ): Promise<void> => {
+  let linked = false
   try {
     const siteUrl = feed.siteUrl || feed.url
     const domainKey = registrableDomain(siteUrl)
@@ -152,6 +155,7 @@ export const resolveFeedFavicon = async (
       if (String(relId(feed.domain) ?? '') !== String(domainDoc.id)) {
         await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
       }
+      linked = true
       await revalidateDomain(payload, domainDoc, scope)
       return
     }
@@ -178,9 +182,30 @@ export const resolveFeedFavicon = async (
       const again = await payload.find({ collection: 'domains', where: { domain: { equals: domainKey } }, limit: 1, overrideAccess: true })
       domainDoc = again.docs[0]
     }
-    if (domainDoc) await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
+    if (domainDoc) {
+      await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
+      linked = true
+    }
   } catch {
     /* favicon resolution NEVER breaks the caller */
+  } finally {
+    // Only a background try is stamped. An add often fails under the load of a bulk
+    // import, and a stamp there would make those feeds wait a day for the quiet
+    // retry that usually finds the icon.
+    if (!linked && scope === 'background') await stampFaviconTry(payload, feed)
+  }
+}
+
+const stampFaviconTry = async (payload: Payload, feed: Feed): Promise<void> => {
+  try {
+    await payload.update({
+      collection: 'feeds',
+      id: feed.id,
+      data: { faviconTriedAt: new Date().toISOString() },
+      overrideAccess: true,
+    })
+  } catch {
+    /* the feed may have been deleted while its site was being asked */
   }
 }
 
@@ -305,16 +330,24 @@ export const revalidateDueDomains = async (payload: Payload): Promise<void> => {
 // at a time (not under bulk load), so the fetch that failed during import
 // usually succeeds. Bounded to K per call and never throws, so it can ride the
 // poll cycle like revalidateDueDomains. A feed whose site genuinely has no
-// favicon stays domain-less and is retried on a later cycle (bounded, cheap).
+// favicon stays domain-less, goes to the back of the line, and is asked again
+// once RETRY_MS has passed.
 export const resolveMissingFavicons = async (payload: Payload): Promise<number> => {
   try {
     const feedIds = await subscribedFeedIds(payload)
     if (feedIds.length === 0) return 0
-    const missingWhere: Where = { and: [{ id: { in: feedIds } }, { domain: { exists: false } }] }
+    const cutoff = new Date(Date.now() - RETRY_MS).toISOString()
+    const missingWhere: Where = {
+      and: [
+        { id: { in: feedIds } },
+        { domain: { exists: false } },
+        { or: [{ faviconTriedAt: { exists: false } }, { faviconTriedAt: { less_than_equal: cutoff } }] },
+      ],
+    }
 
     // AC 10, selection-time again, and this is the worse of the two traps. A
-    // Reddit feed never resolves a favicon, so it stays domain-less forever and
-    // holds its slot permanently. Once ~20 subreddits exist, BACKFILL_K is fully
+    // Reddit feed is never tried here, so it is never stamped and stays at the
+    // front of the line. Once ~20 subreddits exist, BACKFILL_K is fully
     // occupied and NO other feed in the install is ever backfilled again. See
     // the note in `revalidateDueDomains` for why the count-then-widen shape is
     // needed rather than a `where` clause.
@@ -327,6 +360,9 @@ export const resolveMissingFavicons = async (payload: Payload): Promise<number> 
       collection: 'feeds',
       where: missingWhere,
       limit: BACKFILL_K + redditish.totalDocs,
+      // Mongo sorts a missing or null date before every real one, so the feeds
+      // never tried come first, then the ones tried longest ago.
+      sort: 'faviconTriedAt',
       pagination: false,
       overrideAccess: true,
     })
