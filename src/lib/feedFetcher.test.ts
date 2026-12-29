@@ -846,8 +846,21 @@ describe('fetchFeed: a relative item link', () => {
   })
 
   it('is stored as published when it is very long, or names a very long host', async () => {
-    const links = [`/${'a'.repeat(1_024)}`, `//${distinct(300)}/a`, `/\t/${distinct(300)}/a`, `\x01//${distinct(300)}/a`]
+    const host = distinct(257)
+    const hosts = [`//${host}/a`, `/\t/${host}/a`, `\x01//${host}/a`, `////${host}/a`, `\\\\${host}\\a`]
+    const withMore = [`//me@${host.slice(3)}?a`, `//${host.slice(3)}:80#a`]
+    const links = [`/${'a'.repeat(1_024)}`, ...hosts, ...withMore]
     expect(await urls(links)).toEqual(links)
+  })
+
+  it.each([
+    ['path', `//site.example/news/${encodeURIComponent('новости'.repeat(8))}/`],
+    ['query', `//site.example?utm_campaign=${'daily-news-'.repeat(25)}`],
+    ['fragment', `//site.example#${'daily-news-'.repeat(25)}`],
+  ])('is stored as a full URL when it names a short host and has a long %s', async (_label, link) => {
+    const [url] = await urls([link])
+    expect(url).toBe(new URL(`https:${link}`).href)
+    expect(url).toMatch(/^https:\/\/site\.example\//)
   })
 
   it('does not spend time on full links whose host names are slow to check', async () => {

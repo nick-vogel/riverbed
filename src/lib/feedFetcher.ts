@@ -768,7 +768,7 @@ const absoluteLink = (link: string | undefined, base: string | undefined): strin
   if (!link || !base || link.length > LINK_MAX) return link
   // `new URL` drops these characters, so they must not hide a scheme or a host from the checks.
   const seen = link.replace(/[\t\n\r]/g, '').replace(/^[\0-\x20]+/, '')
-  if (/^[a-z][a-z\d+.-]*:/i.test(seen) || /^[\\/]{2}[^]{257}/.test(seen)) return link
+  if (/^[a-z][a-z\d+.-]*:/i.test(seen) || /^[\\/]{2,}[^\\/?#]{257}/.test(seen)) return link
   return URL.canParse(link, base) ? new URL(link, base).toString() : link
 }
 
