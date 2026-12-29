@@ -128,3 +128,28 @@ The fix added 6 test cases and widened one. The finding above is a missing case:
 ## Verdict
 
 **Not ready to merge.** Finding 1 of review 3 is closed. One regression is open, at MEDIUM, and it blocks the merge. The fix is one line and is already tried.
+
+## Remediation: 2026-12-28
+
+Scope: finding 1 only. No verify agents: it is MEDIUM and proved by execution, and the round ran without subagents. The open LOW findings of reviews 1, 2 and 3 were not worked.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `eef7688` a long link that starts with // was left relative | red to green: 3 new unit cases, and `recheck-4` (2 red, then 3 green). `live-hostile-poll.mjs` prints `"open":"ok"` for the long link | 0 | proved by execution |
+
+- The recommended diff was applied as written. The case for a very long host now also covers `////`, backslashes, a user name and a port, each one character over the limit. Eight wrong versions of the pattern each fail a unit test.
+- 200,000 random links give the same result before and after, except 23,087. Each of those starts with two slashes, has a host part of at most 256 characters, and is now what `new URL` makes of it. No hash differs.
+- The live poll ran once with the fix, on Node 26.3.0 with a 1 GB heap. All five hostile cycles fetched both feeds and stored both new items, and the server stayed up. The slowest other request took 1.9 s, in `slowBase`. The long `//` link opened, and its saved markdown holds a full address.
+- Typecheck and lint are clean, and 1,999 unit tests pass in 144 files. `gate-poll` and `gate-feeds-add` pass on this lane's server.
+
+The worst bodies found with the host part at its limit of 256 characters, through `fetchFeed` with a 1 GB heap. Each body is about 4.76 MB, just under the cap, and each time is one run, unless the table says otherwise, on a Mac that was also doing other work. The heap is read once, after the feed is parsed, so it is not a peak.
+
+| Links in the body | Node 24.22.3 | Node 26.3.0 | Heap at most |
+| --- | --- | --- | --- |
+| Host only, 6,263 links. At `efa41b5`: 1.2 s and 1.4 s | 1.2 s | 1.4 s | 28 MB |
+| A user name, a port, backslashes, or hidden tabs and new lines | 0.9 to 1.2 s | 1.1 to 1.5 s, two runs of each | 35 MB |
+| Host and a path of 765 Chinese characters, 1,612 links | 0.4 s | 0.5 s | 30 MB |
+| Host only, in a UTF-16 body, which holds 8,778 links. At `efa41b5`: 1.7 s and 2.0 s | 1.7 s | 1.9 s | 34 MB |
+| Host one character over the limit, behind `////` | 0.06 s | 0.05 s | 25 MB |
+
+A host with a path was left as published at `efa41b5`, in under 0.1 s. It now costs about what a host with no path already did, so the ceiling of a feed does not move. The slowest body tried is still 184,666 short relative links under a slow site address: 2.0 s on Node 26.3.0, at `efa41b5` and with the fix.
