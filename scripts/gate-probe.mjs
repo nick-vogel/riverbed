@@ -566,6 +566,7 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
   const touches = (op, name) =>
     op.ns === `${db.databaseName}.${name}` || JSON.stringify(op.command?.pipeline ?? []).includes(`"from":"${name}"`)
   const costOf = async (fn) => {
+    await db.command({ profile: 0 })
     await profile.drop()
     await db.command({ planCacheClear: 'items' })
     await db.command({ profile: 2 })
