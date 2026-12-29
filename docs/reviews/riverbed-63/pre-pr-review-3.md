@@ -289,3 +289,27 @@ if (href && URL.canParse(href, finalUrl)) return { feedUrl: new URL(href, finalU
 ## Verdict
 
 Five proven breaks, four LOW and one MEDIUM. Finding 5 blocks the merge. Finding 1 is new on this branch and needs a count of stored rows, not a code change. Findings 2, 3 and 4 are also on `origin/main` and are follow-ups.
+
+## Remediation: 2026-12-29
+
+Scope: finding 5 only. Findings 1 to 4 are LOW and were not part of this pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (LOW) | skipped | | | not in this pass |
+| 2 (LOW) | skipped | | | not in this pass |
+| 3 (LOW) | skipped | | | not in this pass |
+| 4 (LOW) | skipped | | | not in this pass |
+| 5 (MEDIUM) | `fd9895d` riverbed#63 pre-PR review 3 finding 5: Skip a feed address over the app's limit | red to green: `pnpm exec vitest run src/lib/feedFetcher.test.ts`, the case of 1,025 characters. The case of 1,024 characters passes before and after | 0 | proved by execution |
+
+### What was run on the fix
+
+| Check | Result |
+| --- | --- |
+| `URL.parse` | In Node since 22.1.0. `package.json` asks for 24.22.3 or later, and the typecheck accepts it |
+| `vitest run`, `tsc --noEmit`, `eslint .`, `gate-optimistic-sources` | 151 files, 2,097 tests pass. The others are clean |
+| `gate-feeds-add` | All 44 assertions pass |
+
+## Approach decisions
+
+- A feed address that a page gives follows `LINK_MAX`, as the links inside a feed do. An address over it is skipped like a broken one, and the next link is tried.
