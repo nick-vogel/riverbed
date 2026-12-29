@@ -202,3 +202,23 @@ Tests added: 23 cases. Green against `main`: 7. Tautology shapes found: 0. Remov
 ## Verdict
 
 Not ready until finding 1 is fixed. The branch meets each requirement of the issue and breaks no real page that was checked. Findings 2 and 4 are small enough to go with finding 1. Finding 3 can be a follow-up after PR #57.
+
+## Remediation: 2026-12-29
+
+Scope: finding 1 only. Findings 2, 3 and 4 are LOW and were not approved for this pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `eb14fa8` riverbed#63 pre-PR review 1 finding 1: Find a feed link whose type holds a character code | red to green: `pnpm exec vitest run src/lib/feedFetcher.test.ts`, and the repro test for finding 1 | 0 | proved by execution |
+| 2 (LOW) | skipped | | | not approved |
+| 3 (LOW) | skipped | | | not approved |
+| 4 (LOW) | skipped | | | not approved |
+
+### What was run on the fix
+
+| Check | Result |
+| --- | --- |
+| Live, add `https://gohugo.io/news/` through the app, one try | "Feed added." The feed is stored as `https://gohugo.io/news/index.xml` with 24 items and one subscription |
+| Code before and after the fix on 32 real pages, fetched again on 2026-12-29, among them WordPress, Ghost, Substack and GitHub releases | The same result on 31: the same address on 29 and no address on 2. gohugo.io/news is the other one, and now gives its feed |
+| `gate-feeds-add` | All 44 assertions pass |
+| `vitest run`, `tsc --noEmit`, `eslint .`, `gate-optimistic-sources` | 151 files, 2,095 tests pass. The others are clean |
