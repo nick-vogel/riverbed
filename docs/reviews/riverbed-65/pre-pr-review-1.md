@@ -212,3 +212,21 @@ Tests added: 13. Green against the base: 0. Tautology shapes found: 0. Removal t
 ## Verdict
 
 **Ready after finding 1.** It is the one finding to fix before the PR opens. Findings 2, 3 and 4 are small and can go in the same pass or a follow-up. No HIGH finding. All six "Done when" points hold, with one gap in point 4: a write that fails because the connection dropped gives a non-zero exit but is not named (finding 2).
+
+## Remediation: 2026-12-29
+
+This pass covers finding 1 only. Findings 2, 3 and 4 are LOW and stay open.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `e54c69f` riverbed#65 pre-PR review 1 finding 1: Compare what remains in the purge gate | red to green: `node scripts/gate-version-orphans.mjs`, with the purge script from `323b64d` and then with the one on the branch | 1 | proved by execution |
+
+The comment that was added says why the user addresses are not in `reportedCounts`: the purge prints them with no count. The wrong comment about "what remains" is gone.
+
+### What was run on the fix
+
+- The gate on this lane's database: 2 failures with the old purge script (the counts, and 3 users against 2), and a pass with the script on the branch.
+- The gate on an empty database that the server had just set up (43 collections, no rows), as in CI: 2 failures with the old script (1 user against 0), and a pass with the script on the branch. No row was left after it.
+- The gate on this lane's database after `gate-waitlist`, `gate-refresh` and `access-matrix` had left rows in it: a pass, with 5 test users deleted and the same 2 kept.
+- `gate-fixture-widening`, `check-indexes` and `gate-account-delete`, which use the same script or taxonomy: a pass.
+- Typecheck, lint, `gate-optimistic-sources` and the full unit suite (153 files, 2,110 tests): a pass. The number of unit tests is the same as before, because the fix is in a gate.
