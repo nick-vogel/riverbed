@@ -7,10 +7,8 @@
 // them separately would mean Step 1's gate could only pass by stubbing the very
 // thing Step 2 exists to build.
 //
-// Cost note: this is a request/response gate and runs in seconds. The wall-clock
-// polling behaviour (cadence, hidden tab, acceleration) is `gate-probe-poll.mjs`,
-// deliberately separate so a 12-minute timing run is not a prerequisite for every
-// shape assertion here.
+// This is a request/response gate and needs no browser. The polling behaviour
+// (cadence, hidden tab, acceleration) is `gate-probe-poll.mjs`, which does.
 import { MongoClient, ObjectId } from 'mongodb'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 import { precondition } from './lib/precondition.mjs'

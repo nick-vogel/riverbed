@@ -2,7 +2,7 @@
 // `node scripts/with-env.mjs <profile> [args]`: run one of this repo's fixed
 // commands with the local env, from the secrets repo when it is there and from
 // `.env` when it is not. Every `package.json` script that needs values runs
-// through it: `pnpm dev`, `pnpm test [file]`, `pnpm gate <name> [flags]`, and the
+// through it: `pnpm dev`, `pnpm test [file]`, `pnpm gate <name> [flags]` (or several names), and the
 // Payload scripts. `scripts/lib/with-env.mjs` says where the values come from, in
 // which order, and why it runs fixed commands only (eng-pipeline#53).
 //
