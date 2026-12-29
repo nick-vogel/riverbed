@@ -543,29 +543,49 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
   const costCursor = (await listRead(costToken)).json?.cursor
   assert(typeof costCursor === 'string', 'fixture: the cost reader has a server-issued cursor')
 
-  const timeOf = async (fn) => {
-    const runs = []
-    for (let i = 0; i < 5; i += 1) {
-      const t0 = performance.now()
-      await fn()
-      runs.push(performance.now() - t0)
-    }
-    return runs.sort((a, b) => a - b)[2]
+  // One of each per turn, so a slow moment on the machine hits both, and the
+  // fastest of each, because other work only ever adds time.
+  const timed = async (fn) => {
+    const t0 = performance.now()
+    await fn()
+    return performance.now() - t0
   }
-  const probeMs = await timeOf(() => probe(costCursor, costToken))
-  const summaryMs = await timeOf(() => listRead(costToken))
-  const floorMs = await timeOf(() => app('/app-reader/probe', costToken))
+  let probeMs = Infinity
+  let summaryMs = Infinity
+  for (let i = 0; i < 15; i += 1) {
+    probeMs = Math.min(probeMs, await timed(() => probe(costCursor, costToken)))
+    summaryMs = Math.min(summaryMs, await timed(() => listRead(costToken)))
+  }
+
+  // Documents and index keys Mongo examined for one request, from its profiler. Only
+  // the two large collections: what it reads of the small ones follows how many rows
+  // other gates left there.
+  const profile = db.collection('system.profile')
+  const readsOf = async (fn) => {
+    await profile.drop()
+    await db.command({ profile: 2 })
+    try {
+      await fn()
+    } finally {
+      await db.command({ profile: 0 })
+    }
+    const ops = await profile.find({ ns: { $in: [`${db.databaseName}.items`, `${db.databaseName}.item-states`] } }).toArray()
+    return ops.reduce((n, op) => n + (op.docsExamined ?? 0) + (op.keysExamined ?? 0), 0)
+  }
+  const probeReads = await readsOf(() => probe(costCursor, costToken))
+  const summaryReads = await readsOf(() => listRead(costToken))
+  await profile.drop()
+
   console.log(
     `cost @ reference fixture (${COST.feeds} feeds / ${COST.items} items / ${COST.read} read, non-admin): ` +
-      `probe median ${probeMs.toFixed(1)}ms | summary read median ${summaryMs.toFixed(1)}ms`,
+      `probe ${probeMs.toFixed(1)}ms, ${probeReads} reads | summary read ${summaryMs.toFixed(1)}ms, ${summaryReads} reads`,
   )
-  // A bare `probe < summary` would still pass if the probe regressed severalfold,
-  // so the margin is asserted too. The probe is a bounded one-document question
-  // against a read that returns 500 rows and excludes 500 more.
   assert(probeMs < summaryMs, `the probe is cheaper than the summary read it replaces (${probeMs.toFixed(1)}ms < ${summaryMs.toFixed(1)}ms)`)
+  // The margin is on reads, because they do not change with the load on the machine
+  // and times do (riverbed#73). A twentieth is less than one pass over the read states.
   assert(
-    probeMs - floorMs < (summaryMs - floorMs) / 2,
-    `and cheaper by a real margin, not a hair (above a ${floorMs.toFixed(1)}ms bare request: probe ${(probeMs - floorMs).toFixed(1)}ms vs half the summary's ${((summaryMs - floorMs) / 2).toFixed(1)}ms)`,
+    probeReads < summaryReads / 20,
+    `and cheaper by a real margin, not a hair (${probeReads} item and read-state reads, under a twentieth of the summary's ${summaryReads})`,
   )
 
   // AC 6, the read-state half of the query shape, as a real observation (RVBD
