@@ -41,6 +41,12 @@ export const evaluateWhere = (doc: object, where: Where): boolean => {
         case 'greater_than_equal':
           if (!(value != null && String(value) >= String(operand))) matches = false
           break
+        case 'less_than_equal':
+          if (!(value != null && String(value) <= String(operand))) matches = false
+          break
+        case 'contains':
+          if (!(value != null && String(value).toLowerCase().includes(String(operand).toLowerCase()))) matches = false
+          break
         default:
           throw new Error(`unmodelled query operator: ${op}`)
       }
