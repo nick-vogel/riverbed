@@ -112,3 +112,36 @@ None.
 ## Verdict
 
 **Not ready to merge: finding 1 first.** The finding from review 1 is closed and the sign-in page now does what the issue asks. One finding is confirmed, MEDIUM, introduced by the fix.
+
+## Remediation: 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `9766f56` riverbed#61 pre-PR review 2 finding 1: Switch off the two reset routes the app does not use | red to green: `pnpm exec vitest run src/lib/authCodeLimit.test.ts`, and live with registration open and closed | 0 | proved by execution |
+
+The recommended diff was used as written. The two test cases were replaced. The test helper now also reads an answer that is not JSON, because a route that is switched off answers with plain text.
+
+### What was run on the fix
+
+| Check | Result |
+| --- | --- |
+| `authCodeLimit.test.ts`, 11 tests | 2 red and 9 green before the fix, 11 green after |
+| One request to a reset route, then six to the send route, live, for each reset route, registration open and closed | The reset route answers 404. The send route answers 200 five times, then 429, in every run |
+| 32 spellings of each reset route's address, live: plain, trailing slash, capitals, encoded characters, double slash, dot segments, a query, a backslash and others | None reaches the route or is counted. 31 answer 404. A double slash in front of `/auth` redirects to the plain address, which answers 404 |
+| GET, HEAD and PUT on both reset routes, live | GET and HEAD answer 404. PUT gets a page of the app, as it does on the send route. None is counted |
+| Every Better Auth route that is mounted here, in memory, signed in and signed out, registration open and closed | The send route is the only one that sends a code or adds to the limit |
+| `gate-c-limits` (trip), `gate-a-methods`, `gate-d-passkey`, `gate-account-delete`, `gate-registration-closed` | All pass |
+| Sign-in in Chromium, once with a code and once with a link | Both reach `/reader` |
+| `vitest run`, `tsc --noEmit`, `eslint .` | 151 files, 2,060 tests pass. Clean |
+
+### What calls `sendVerificationOTP` in Better Auth 1.6.23
+
+| Caller | State here |
+| --- | --- |
+| `/email-otp/send-verification-otp` | In use. The hook counts every request with a valid address |
+| `/email-otp/request-password-reset` and `/forget-password/email-otp` | Switched off by this fix |
+| `/email-otp/request-email-change` | Needs a session, then answers 400, because `changeEmail` is not turned on |
+| After a sign-up | Not active: `sendVerificationOnSignUp` is not set |
+| Better Auth's own verification mail | Not active: `overrideDefaultEmailVerification` is not set |
+
+Not run: `gate-c-limits verify-persist`, which needs a restart by hand. The counter did not change.
