@@ -1,7 +1,8 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 
 import { findOrCreateFolder } from '../../lib/addFeedActions'
+import { DROPPED_REQUEST_MESSAGE } from '../../lib/droppedRequest'
 import { addScheduleNoticeFor } from '../../lib/feedScheduleCopy'
 import { DEFAULT_POST_LIMIT, effectivePostLimit, POST_LIMIT_OPTIONS, showsPostLimitControl } from '../../lib/feedSeedLimit'
 import { Button } from '@/components/ui/button'
@@ -114,7 +115,7 @@ export function AddFeedDialog({
             mounted through the 200ms exit animation and a reopen inside it would
             reuse the old form. Closing leaves the key alone, so the fields do not
             flash blank on the way out. */}
-        <AddFeedForm key={opening.count} {...form} close={() => onOpenChange(false)} />
+        <AddFeedForm key={opening.count} {...form} open={open} close={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   )
@@ -126,9 +127,21 @@ function AddFeedForm({
   initialUrl = null,
   onAddFeed,
   onImportOpml,
+  open,
   close,
-}: AddFeedFormProps & { close: () => void }) {
+}: AddFeedFormProps & { open: boolean; close: () => void }) {
+  // Whether this opening is still on screen. A folder request can outlive it: the
+  // form stays mounted while the dialog closes, and is replaced on a reopen.
+  const live = useRef(false)
+  useEffect(() => {
+    live.current = open
+    return () => {
+      live.current = false
+    }
+  }, [open])
+
   const [tab, setTab] = useState<'url' | 'opml'>('url')
+  const shownTab = useRef(tab)
 
   // Shared by both tabs: how many posts each added feed seeds. One choice for
   // the whole dialog, because it means the same thing on either path and a
@@ -157,7 +170,12 @@ function AddFeedForm({
     // Resolve the destination folder first so the id exists before we assign.
     let folderId: string | null = null
     if (folderChoice === NEW_FOLDER) {
-      const created = await findOrCreateFolder(newFolderName, folders)
+      const created: Awaited<ReturnType<typeof findOrCreateFolder>> = await findOrCreateFolder(
+        newFolderName,
+        folders,
+      ).catch(() => ({ ok: false, error: DROPPED_REQUEST_MESSAGE }))
+      // Cancelled while the folder was being made. The folder stays, the feed is not added.
+      if (!live.current) return
       if (!created.ok || !created.id) {
         setAdding(false)
         setUrlError(created.error || 'Could not create that folder.')
@@ -182,7 +200,7 @@ function AddFeedForm({
     // user cannot see. See `effectivePostLimit`.
     onAddFeed(url, effectivePostLimit(url, postLimit), folderId)
     setAdding(false)
-    close()
+    if (shownTab.current === 'url') close()
   }
 
   // Shared by the file picker and drag-and-drop. Accepts .opml/.xml; anything
@@ -238,7 +256,7 @@ function AddFeedForm({
   }
 
   return (
-    <Tabs value={tab} onValueChange={(v) => setTab(v as 'url' | 'opml')}>
+    <Tabs value={tab} onValueChange={(v) => setTab((shownTab.current = v as 'url' | 'opml'))}>
       <TabsList className="grid w-full grid-cols-2">
         <TabsTrigger value="url" data-testid="tab-url">
           By URL
@@ -393,7 +411,7 @@ function AddFeedForm({
           <Button type="button" variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button type="button" data-testid="opml-import" disabled={!opmlText} onClick={startOpmlImport}>
+          <Button type="button" data-testid="opml-import" disabled={!opmlText || adding} onClick={startOpmlImport}>
             Import
           </Button>
         </div>

@@ -5,6 +5,7 @@ import type { RenderedBlock } from '../functions/marketingPage.functions'
 import { checkNever } from '../lib/assertNever'
 import { op } from '../lib/op'
 import { asVoidHandler } from '@/lib/asVoidHandler'
+import { useEarlyText } from '@/hooks/use-early-text'
 
 // Marketing surfaces render on the Confluence design system (docs/design/brief.md):
 // Geist Sans chrome, river-blue primary, ember reserved for the save-with-why
@@ -200,6 +201,9 @@ const CONFETTI_PIECES = Array.from({ length: 20 })
 
 function WaitlistForm({ buttonLabel }: { buttonLabel: string }) {
   const [email, setEmail] = useState('')
+  const emailField = useEarlyText(setEmail)
+  const [ready, setReady] = useState(false)
+  useEffect(() => setReady(true), [])
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'already' | 'error'>('idle')
   const [error, setError] = useState<string | null>(null)
   const [confetti, setConfetti] = useState(false)
@@ -291,6 +295,7 @@ function WaitlistForm({ buttonLabel }: { buttonLabel: string }) {
         Email address
       </label>
       <input
+        ref={emailField}
         id="waitlist-email"
         data-testid="waitlist-email"
         type="email"
@@ -312,7 +317,9 @@ function WaitlistForm({ buttonLabel }: { buttonLabel: string }) {
       <button
         type="submit"
         data-testid="waitlist-submit"
-        disabled={status === 'submitting'}
+        disabled={!ready || status === 'submitting'}
+        // Stops Firefox restoring an enabled button on Back. A spread, because React's button type has no autoComplete.
+        {...{ autoComplete: 'off' }}
         className="inline-flex w-full items-center justify-center rounded-lg bg-primary px-7 py-3.5 text-base font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60 sm:w-auto"
       >
         {status === 'submitting' ? 'Joining…' : buttonLabel}

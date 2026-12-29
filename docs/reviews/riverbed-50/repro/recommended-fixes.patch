@@ -1,0 +1,88 @@
+diff --git a/scripts/gate-production-boot.mjs b/scripts/gate-production-boot.mjs
+index 6f6aa42..a7dd879 100644
+--- a/scripts/gate-production-boot.mjs
++++ b/scripts/gate-production-boot.mjs
+@@ -277,6 +277,16 @@ const record = (chunk) => {
+   if (log.length > LOG_LIMIT) log = log.slice(-LOG_LIMIT)
+ }
+ 
++// Ctrl-C has to reach the CHILD, exactly as it does in `scripts/dev.mjs`. Without
++// this the built server survives the interrupt, keeps this lane's port, and the
++// next run refuses on the port check for a reason the operator did not cause.
++for (const signal of ['SIGINT', 'SIGTERM']) {
++  process.on(signal, () => {
++    server.kill(signal)
++    process.exit(130)
++  })
++}
++
+ const server = spawn(process.execPath, [ENTRY], {
+   cwd: REPO_ROOT,
+   env: childEnv,
+@@ -297,16 +307,6 @@ const stop = async () => {
+   if (!exited) server.kill('SIGKILL')
+ }
+ 
+-// Ctrl-C has to reach the CHILD, exactly as it does in `scripts/dev.mjs`. Without
+-// this the built server survives the interrupt, keeps this lane's port, and the
+-// next run refuses on the port check for a reason the operator did not cause.
+-for (const signal of ['SIGINT', 'SIGTERM']) {
+-  process.on(signal, () => {
+-    server.kill(signal)
+-    process.exit(130)
+-  })
+-}
+-
+ // The captured output is the whole value of this gate on a red run:
+ // ERR_MODULE_NOT_FOUND names the package and the subpath that failed to resolve,
+ // and nothing else in the run says which workaround was load-bearing.
+diff --git a/scripts/lib/run-child.test.mjs b/scripts/lib/run-child.test.mjs
+index 2fc438e..3727acd 100644
+--- a/scripts/lib/run-child.test.mjs
++++ b/scripts/lib/run-child.test.mjs
+@@ -37,7 +37,7 @@ describe('runChild', () => {
+     const file = launcher('/bin/sh', ['-c', 'echo ready; exec sleep 30'])
+     const child = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'ignore'] })
+     // The child's own line means the launcher is forwarding by now. A signal sent
+-    // any earlier kills the launcher by default, which looks like a pass.
++    // before `runChild` listens kills the launcher by default, which looks like a pass.
+     await once(child.stdout, 'data')
+     child.kill('SIGINT')
+     const [code, signal] = await once(child, 'close')
+@@ -45,28 +45,26 @@ describe('runChild', () => {
+   })
+ 
+   // The signal can come before `spawn` has returned to the launcher: the child is a
+-  // process of its own by then. This holds the launcher in that gap for 300 ms.
+-  it('passes on a signal that comes while the child is still being started', async () => {
+-    const file = launcher('/bin/sh', ['-c', 'echo ready; exec sleep 30'])
+-    const slowSpawn = join(mkdtempSync(join(tmpdir(), 'run-child-slow-')), 'slow-spawn.mjs')
++  // process of its own by then.
++  it.each(['SIGINT', 'SIGTERM'])('passes on a %s that comes while the child is still being started', async (sent) => {
++    const file = launcher('/bin/sh', ['-c', 'exec sleep 30'])
++    const signalInSpawn = join(mkdtempSync(join(tmpdir(), 'run-child-signal-')), 'signal-in-spawn.mjs')
+     writeFileSync(
+-      slowSpawn,
++      signalInSpawn,
+       `import childProcess from 'node:child_process'
+ import { syncBuiltinESMExports } from 'node:module'
+ const { spawn } = childProcess
+ childProcess.spawn = (...args) => {
+   const child = spawn(...args)
+-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300)
++  process.kill(process.pid, ${JSON.stringify(sent)})
+   return child
+ }
+ syncBuiltinESMExports()
+ `,
+     )
+-    const child = spawn(process.execPath, ['--import', slowSpawn, file], { stdio: ['ignore', 'pipe', 'ignore'] })
+-    await once(child.stdout, 'data')
+-    child.kill('SIGINT')
++    const child = spawn(process.execPath, ['--import', signalInSpawn, file], { stdio: ['ignore', 'pipe', 'ignore'] })
+     const [code, signal] = await once(child, 'close')
+-    expect({ code, signal }).toEqual({ code: null, signal: 'SIGINT' })
++    expect({ code, signal }).toEqual({ code: null, signal: sent })
+   })
+ 
+   it('exits 1 and names the command when it cannot start', () => {
