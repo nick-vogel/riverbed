@@ -1,0 +1,15 @@
+diff --git a/scripts/gen-demo-markdown.mjs b/scripts/gen-demo-markdown.mjs
+--- a/scripts/gen-demo-markdown.mjs
++++ b/scripts/gen-demo-markdown.mjs
+@@ -68,8 +68,9 @@
+   // Replace an existing line if present, otherwise insert immediately before
+   // `publishedAt:` so the generated field always lands in the same place.
+   let next
+-  if (/^ {4}articleBodyMarkdown: .*$/m.test(block)) {
+-    next = block.replace(/^ {4}articleBodyMarkdown: .*$/m, line)
++  const existing = /^ {4}articleBodyMarkdown:\s.*$/m
++  if (existing.test(block)) {
++    next = block.replace(existing, () => line)
+   } else {
+     const at = block.indexOf('    publishedAt:')
+     if (at === -1) {
