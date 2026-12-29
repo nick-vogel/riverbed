@@ -823,8 +823,39 @@ describe('fetchFeed: a relative item link', () => {
   })
 
   it('leaves a full link, and one that cannot be resolved, exactly as published', async () => {
-    const links = ['HTTPS://Odd.example/a b', 'tag:odd,1', 'http://[broken']
+    const links = ['HTTPS://Odd.example/a b', 'tag:odd,1', 'http://[broken', '\x01https://odd.example/a b', 'ht\ntps://odd.example/a b']
     expect(await urls(links)).toEqual(links)
+  })
+
+  /** Text with no repeated character, which is what makes a host name slow to check. */
+  const distinct = (length: number) => String.fromCodePoint(...Array.from({ length }, (_, i) => 0x4e00 + ((i * 7919) % 20_000)))
+  const LONG_PATH = 'a'.repeat(39_000)
+
+  it.each([
+    ['is very long', `https://site.example/${LONG_PATH}/`],
+    ['is very long once written as a URL', `https://site.example/${distinct(1_000)}/`],
+    ['has a host name longer than DNS allows', `https://${distinct(250)}.example/`],
+  ])('is resolved against the address the feed came from when the site address %s', async (_label, site) => {
+    expect(await urls(['a'], `<link>${site}</link>`)).toEqual(['https://odd.example/feeds/a'])
+  })
+
+  it('is stored as published when the site and feed addresses are both very long', async () => {
+    const site = `<link>https://site.example/${LONG_PATH}/</link>`
+    const { items } = await fetchBody(rss('<item><link>a</link></item>', site), {}, `https://odd.example/${LONG_PATH}/feed`)
+    expect(items!.map((item) => item.url)).toEqual(['a'])
+  })
+
+  it('is stored as published when it is very long, or names a very long host', async () => {
+    const links = [`/${'a'.repeat(1_024)}`, `//${distinct(300)}/a`, `/\t/${distinct(300)}/a`, `\x01//${distinct(300)}/a`]
+    expect(await urls(links)).toEqual(links)
+  })
+
+  it('does not spend time on full links whose host names are slow to check', async () => {
+    const links = Array.from({ length: 60 }, () => `http://${distinct(5_000)}/`)
+    const started = performance.now()
+    expect(await urls(links)).toEqual(links)
+    // About 2 s on Node 26 when each link was parsed, on 2026-12-28.
+    expect(performance.now() - started).toBeLessThan(1_000)
   })
 })
 

@@ -746,11 +746,29 @@ const shortenSummary = (text: string | undefined): string | undefined => {
 // text field, so it reads as absent.
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
 
-// A full link stays exactly as published. A relative one is resolved against the site
-// the feed names, when that is a web address, or against where the feed came from.
-const absoluteLink = (link: string | undefined, siteUrl: string | undefined, feedUrl: string): string | undefined => {
-  if (!link || URL.canParse(link)) return link
-  const base = siteUrl && URL.canParse(siteUrl) && /^https?:/i.test(siteUrl.trim()) ? siteUrl : feedUrl
+// Every relative link in a feed copies the base and parses it again, and a host name of
+// many different characters is slow to parse. Without limits, a body under the cap can
+// use gigabytes or minutes.
+const LINK_MAX = 1_024
+// The longest name DNS allows.
+const HOST_MAX = 253
+
+// The site the feed names, when that is a web address, or where the feed came from.
+const linkBase = (siteUrl: string | undefined, feedUrl: string): string | undefined => {
+  for (const url of [siteUrl, feedUrl]) {
+    if (!url || url.length > LINK_MAX || !/^https?:/i.test(url.trim()) || !URL.canParse(url)) continue
+    const { href, hostname } = new URL(url)
+    if (href.length <= LINK_MAX && hostname.length <= HOST_MAX) return href
+  }
+  return undefined
+}
+
+// A full link stays exactly as published, and so does a relative one over the limits.
+const absoluteLink = (link: string | undefined, base: string | undefined): string | undefined => {
+  if (!link || !base || link.length > LINK_MAX) return link
+  // `new URL` drops these characters, so they must not hide a scheme or a host from the checks.
+  const seen = link.replace(/[\t\n\r]/g, '').replace(/^[\0-\x20]+/, '')
+  if (/^[a-z][a-z\d+.-]*:/i.test(seen) || /^[\\/]{2}[^]{257}/.test(seen)) return link
   return URL.canParse(link, base) ? new URL(link, base).toString() : link
 }
 
@@ -881,6 +899,7 @@ export const fetchFeed = async (
       }
     }
     const siteUrl = textOf(parsed.link)
+    const base = linkBase(siteUrl, finalUrl)
     const items: ParsedItem[] = ((parsed.items ?? []) as Record<string, unknown>[]).map((it) => {
       const guid = textOf(it.guid)
       const link = textOf(it.link)
@@ -890,7 +909,7 @@ export const fetchFeed = async (
         // The RAW link is hashed: the stored hashes were made from it.
         guidHash: itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) }),
         guid,
-        url: absoluteLink(link, siteUrl, finalUrl),
+        url: absoluteLink(link, base),
         title,
         author: textOf(it.creator) ?? textOf(it.author),
         summary: shortenSummary(textOf(it.contentSnippet) ?? textOf(it.summary)),
