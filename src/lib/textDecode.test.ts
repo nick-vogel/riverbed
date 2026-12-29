@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import { cleanExcerpt, decodeEntities } from './textDecode'
 
 describe('decodeEntities', () => {
@@ -84,4 +85,16 @@ describe('cleanExcerpt', () => {
   it('returns empty for missing input', () => {
     expect(cleanExcerpt(null)).toBe('')
   })
+})
+
+describe('cleanExcerpt: a long run of spaces', () => {
+  it('is read in one pass', async () => {
+    const text = `One | two${' '.repeat(100_000)}three`
+    let excerpt = ''
+    const ms = await cpuMs(() => {
+      excerpt = cleanExcerpt(`${text} \n  |  photo: Someone\nThe body`)
+    })
+    expect(excerpt).toBe(text)
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
 })

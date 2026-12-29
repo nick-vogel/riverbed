@@ -19,8 +19,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
  * Put `page` on a clock the gate can move. Call it before the page under test loads.
  * `path` is the address the page polls.
  *
- * - `hold()` stops the clock, and `release()` lets it run again. Hold it only while
- *   moving it: the page's animation frames stop with it.
+ * - `hold()` stops the clock one second on, and `release()` lets it run again. Hold it
+ *   only while moving it: the page's animation frames stop with it. Hold once around a
+ *   loop, not in it, or each pass adds that second.
  * - `advance(ms)` moves a held clock on, and lets every poll it fires finish before
  *   the next step, because the app sets its next timer only once the answer is in. It
  *   throws when an answer takes longer than 10 seconds.
@@ -28,15 +29,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
  *   the first `hold()`, so anything timed during the page load falls in no window.
  */
 export async function pageClock(page, { path }) {
-  let inFlight = 0
+  const inFlight = new Set()
   let elapsed = -1
   const polls = (r) => r.url().includes(path)
   page.on('request', (r) => {
-    if (polls(r)) inFlight += 1
+    if (polls(r)) inFlight.add(r)
   })
-  const settled = (r) => {
-    if (polls(r)) inFlight -= 1
-  }
+  const settled = (r) => inFlight.delete(r)
   page.on('requestfinished', settled)
   page.on('requestfailed', settled)
   await page.clock.install()
@@ -45,7 +44,7 @@ export async function pageClock(page, { path }) {
     // A round trip, so a request fired by the last step has been reported.
     await page.evaluate(() => 0)
     const since = Date.now()
-    while (inFlight > 0) {
+    while (inFlight.size > 0) {
       if (Date.now() - since > ANSWER_LIMIT_MS) {
         throw new Error(`${path} got no answer within ${ANSWER_LIMIT_MS / 1000}s of the page's clock firing it`)
       }
@@ -58,6 +57,7 @@ export async function pageClock(page, { path }) {
     elapsed: () => elapsed,
     hold: async () => {
       await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+      await answered()
       elapsed = Math.max(elapsed, 0)
     },
     release: () => page.clock.resume(),

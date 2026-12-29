@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import TurndownService from 'turndown'
 import { describe, expect, it } from 'vitest'
 
+import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import { convertArticleHtml, truncateRendered } from './articleToMarkdown'
 
 const fixture = (name: string) =>
@@ -680,4 +681,17 @@ describe('AC 19(g) — the truncation marker cannot forge a line', () => {
     const out = truncateRendered(rendered, CAP, `https://evil.example/${'\n'.repeat(500)}`)
     expect(out.length).toBeLessThanOrEqual(CAP)
   })
+})
+
+describe('truncateRendered: a long run of backticks that is not a fence', () => {
+  it('is read in one pass', async () => {
+    const CAP = 400_000
+    const rendered = `${'`'.repeat(CAP / 3)}\u2028x\n${'word '.repeat(CAP / 5)}`
+    let out = ''
+    const ms = await cpuMs(() => {
+      out = truncateRendered(rendered, CAP, 'https://example.com/a')
+    })
+    expect(out.endsWith('[Truncated. Full article at https://example.com/a]')).toBe(true)
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
 })

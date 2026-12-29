@@ -22,7 +22,8 @@ export const parseOpml = (text: string): OpmlEntry[] | null => {
   if (!/<opml[\s>]/i.test(text) || !/<body[\s>]/i.test(text)) return null
   const entries: OpmlEntry[] = []
   const folderStack: string[] = []
-  const tokens = text.match(/<\/?outline\b[^>]*>|<\/body>/gi) ?? []
+  // Only up to the last `>`: past it, each `<outline` would search the rest of the file for one.
+  const tokens = text.slice(0, text.lastIndexOf('>') + 1).match(/<\/?outline\b[^>]*>|<\/body>/gi) ?? []
   for (const token of tokens) {
     if (/^<\/outline>/i.test(token) || /^<\/body>/i.test(token)) {
       folderStack.pop()

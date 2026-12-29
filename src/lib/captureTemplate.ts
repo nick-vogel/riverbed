@@ -82,7 +82,9 @@ export const collapseLineBreaks = (value: string): string => {
   // (String.prototype.replace would have coerced them the same way downstream).
   const text = String(value)
   if (!/[\r\n]/.test(text)) return text
-  return text.replace(/[ \t]*[\r\n]+[ \t]*/g, ' ').trim()
+  // The first half takes spaces with no break after them as one match and keeps them. Without it,
+  // a long run of spaces is searched again from each one.
+  return text.replace(/([ \t]+)(?![ \t\r\n])|[ \t]*[\r\n]+[ \t]*/g, (_all, kept?: string) => kept ?? ' ').trim()
 }
 
 const FEED_CONTROLLED_TOKENS = new Set<keyof CaptureVars>(['title', 'source', 'url'])

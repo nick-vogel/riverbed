@@ -318,7 +318,9 @@ const closeOpenFence = (body: string, budget: number): string => {
 const scanFences = (text: string): number | null => {
   let open: number | null = null
   for (const raw of text.split('\n')) {
-    const match = /^ {0,3}(`{3,})(.*)$/.exec(raw.trimEnd())
+    // `(?!`)` keeps the run whole. Without it, a line that is no fence is tried again for each
+    // shorter run of backticks.
+    const match = /^ {0,3}(`{3,})(?!`)(.*)$/.exec(raw.trimEnd())
     if (!match) continue
     const [, ticks, info] = match
     if (open === null) {

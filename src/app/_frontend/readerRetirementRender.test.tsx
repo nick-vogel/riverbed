@@ -248,10 +248,8 @@ const mountReader = async () => {
   installScroller(list())
 }
 
-/** Scroll to `top`, and report the first `count` rows as read on the way past. */
+/** Scroll to `top`, and report each of the first `count` rows as it comes on screen and as it is passed. */
 const readPast = async (count: number, top: number) => {
-  list().scrollTop = top
-  await advance(50)
   const entry = (index: number, isIntersecting: boolean) =>
     ({
       target: { dataset: { itemId: `item-${index}` } },
@@ -260,8 +258,13 @@ const readPast = async (count: number, top: number) => {
       boundingClientRect: { bottom: isIntersecting ? ROW : -1 },
     }) as unknown as IntersectionObserverEntry
   await act(async () => {
-    for (let i = 0; i < count; i += 1) reportIntersection([entry(i, true)], null as never)
-    for (let i = 0; i < count; i += 1) reportIntersection([entry(i, false)], null as never)
+    for (let i = 0; i < count; i += 1) {
+      list().scrollTop = i * ROW
+      reportIntersection([entry(i, true)], null as never)
+      list().scrollTop = (i + 1) * ROW + 1
+      reportIntersection([entry(i, false)], null as never)
+    }
+    list().scrollTop = top
   })
   await advance(50)
 }
@@ -510,7 +513,7 @@ describe('leaving the list and coming back', () => {
     // Switching feeds unmounts the list and disconnects the previous observer;
     // mounting the new feed's rows before the effect runs must not re-observe
     // on the disconnected observer (which would fire isIntersecting:false from
-    // the detached root and wipe wasVisibleRef).
+    // the detached root and wipe seenBottomRef).
     expect(beforeSwitch!.observedAfterDisconnect).toBe(0)
 
     const entry = (isIntersecting: boolean, bottom: number) =>
@@ -526,6 +529,7 @@ describe('leaving the list and coming back', () => {
       // previous observer fires non-intersecting before the user scrolls past.
       afterSwitch!.callback([entry(true, ROW)], null as never)
       beforeSwitch!.callback([entry(false, 0)], null as never)
+      list().scrollTop = ROW + 1
       afterSwitch!.callback([entry(false, -1)], null as never)
     })
     await advance(50)

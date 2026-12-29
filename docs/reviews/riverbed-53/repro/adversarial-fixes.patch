@@ -1,0 +1,95 @@
+diff --git a/src/app/_frontend/reader.tsx b/src/app/_frontend/reader.tsx
+index 70503af..1e6444d 100644
+--- a/src/app/_frontend/reader.tsx
++++ b/src/app/_frontend/reader.tsx
+@@ -322,6 +322,16 @@ const KICK_WAIT_CEILING_MS = 100_000
+ /** While a feed is added a list read starts every 2 seconds, and on a slow connection each one overtakes a reload. */
+ const RELOAD_MAX_READS = 5
+ 
++const MARKS_WAIT_STEPS = 50
++
++const withOpenRow = (fresh: UnreadItem[], current: UnreadItem[], openId: string | undefined): UnreadItem[] => {
++  const at = openId ? current.findIndex((i) => i.id === openId) : -1
++  if (at < 0 || fresh.some((i) => i.id === openId)) return fresh
++  const earlier = new Set(current.slice(0, at).map((i) => i.id))
++  const slot = fresh.reduce((last, i, n) => (earlier.has(i.id) ? n + 1 : last), 0)
++  return [...fresh.slice(0, slot), current[at], ...fresh.slice(slot)]
++}
++
+ /** Controls that use Enter themselves. A row, its title and the list are none of these. */
+ const CONTROL_SELECTOR =
+   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+@@ -736,6 +746,7 @@ function ReaderPage() {
+   const foldersRef = useRef<FolderRow[]>(folders)
+   foldersRef.current = folders
+   const loadSeqRef = useRef(0)
++  const [listReads, setListReads] = useState(0)
+   const reloadRef = useRef<{ readsLeft: number; done: Promise<void> } | null>(null)
+   // Starts true when the loader seeded the initial unread data (SSR), so the
+   // first paint renders the list, not "Loading…".
+@@ -1453,7 +1464,12 @@ function ReaderPage() {
+         if (seq !== loadSeqRef.current) return null
+         const fresh: UnreadItem[] = j?.items ?? []
+         listGenRef.current += 1
+-        setItems(fresh)
++        wasVisibleRef.current.clear()
++        setListReads((n) => n + 1)
++        const openId = openItemRef.current?.id
++        const shown = withOpenRow(fresh, itemsRef.current, openId)
++        if (openId && shown !== fresh) pendingSheetRemovalRef.current.add(openId)
++        setItems(shown)
+         if (j?.folders) {
+           const sorted = sortFolders(j.folders)
+           setFolders(sorted)
+@@ -1862,6 +1878,7 @@ function ReaderPage() {
+   const reloadAfterFailedMarkAll = async (loadingId?: string | number) => {
+     const id = toast.loading('Something went wrong with Mark all read. Reloading the list…', { id: loadingId })
+     try {
++      for (let i = 0; i < MARKS_WAIT_STEPS && mutatorRef.current!.size() > 0; i++) await new Promise((done) => setTimeout(done, 100))
+       await reloadListAndCounts()
+       toast.error('Something went wrong with Mark all read. The list now shows what is still unread.', { id, duration: 5000 })
+     } catch (err) {
+@@ -1917,6 +1934,7 @@ function ReaderPage() {
+       if (cur > 0) adjustUnreadCount(fid, -cur)
+     }
+     if (openItem && inScope.has(openItem.feedId)) setOpenItem(null)
++    const seqAtPress = ++loadSeqRef.current
+     const markPromise = sendMarkAll(scopeBody)
+     // A null answer is handled once, below the toast, whether or not Undo was
+     // pressed: Undo only hands over its loading toast.
+@@ -1980,7 +1998,12 @@ function ReaderPage() {
+         }),
+       },
+     })
+-    if (await markPromise) return
++    if (await markPromise) {
++      if (loadSeqRef.current !== seqAtPress) {
++        await reloadListAndCounts().catch((err) => console.error('reload after a mark-all failed', err))
++      }
++      return
++    }
+     failed = true
+     toast.dismiss(markedToastId)
+     await reloadAfterFailedMarkAll(undoToastId)
+@@ -5532,7 +5555,7 @@ function ReaderPage() {
+     // first load `scrollRef.current` is null until the item list actually
+     // renders (the "Loading…" state renders no scroll container at all),
+     // and this effect does not otherwise re-run once data arrives.
+-  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length])
++  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length, listReads])
+ 
+   // Stable, because React detaches and re-attaches a ref callback whose identity
+   // changed, which would re-observe every mounted row on every page render.
+diff --git a/src/app/_frontend/AddFeedDialog.tsx b/src/app/_frontend/AddFeedDialog.tsx
+index 422e4d9..7ace3df 100644
+--- a/src/app/_frontend/AddFeedDialog.tsx
++++ b/src/app/_frontend/AddFeedDialog.tsx
+@@ -278,7 +278,7 @@ function AddFeedForm({
+             value={url}
+             onChange={(e) => setUrl(e.target.value)}
+             onKeyDown={(e) => {
+-              if (e.key === 'Enter' && url.trim() && !adding) void submitUrl()
++              if (e.key === 'Enter' && !e.repeat && url.trim() && !adding) void submitUrl()
+             }}
+             autoFocus
+           />

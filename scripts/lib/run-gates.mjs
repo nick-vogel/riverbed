@@ -25,26 +25,31 @@ export async function runGates({ files, logDir, cwd, env = process.env, print = 
   }
   for (const signal of FORWARDED) process.on(signal, forward)
 
-  for (const [i, file] of files.entries()) {
-    if (interrupted) break
-    const name = basename(file, '.mjs')
-    const log = join(logDir, `${String(i + 1).padStart(2, '0')}-${name}.log`)
-    const fd = openSync(log, 'w')
-    const started = Date.now()
-    const outcome = await new Promise((resolve) => {
-      child = spawn(process.execPath, [file], { cwd, env, stdio: ['ignore', fd, fd] })
-      child.on('error', (error) => resolve(`could not start (${error.code ?? error.message})`))
-      child.on('exit', (code, signal) => resolve(signal ? `killed by ${signal}` : `exit ${code}`))
-    })
-    child = null
-    closeSync(fd)
-    const passed = outcome === 'exit 0'
-    results.push({ name, passed })
-    const seconds = ((Date.now() - started) / 1000).toFixed(1)
-    print(`${passed ? 'PASS' : 'FAIL'}  ${name}  ${outcome}  ${seconds}s  ${log}`)
+  try {
+    for (const [i, file] of files.entries()) {
+      if (interrupted) break
+      const name = basename(file, '.mjs')
+      const log = join(logDir, `${String(i + 1).padStart(2, '0')}-${name}.log`)
+      const fd = openSync(log, 'w')
+      const started = Date.now()
+      try {
+        child = spawn(process.execPath, [file], { cwd, env, stdio: ['ignore', fd, fd] })
+      } finally {
+        closeSync(fd)
+      }
+      const outcome = await new Promise((resolve) => {
+        child.on('error', (error) => resolve(`could not start (${error.code ?? error.message})`))
+        child.on('exit', (code, signal) => resolve(signal ? `killed by ${signal}` : `exit ${code}`))
+      })
+      child = null
+      const passed = outcome === 'exit 0'
+      results.push({ name, passed })
+      const seconds = ((Date.now() - started) / 1000).toFixed(1)
+      print(`${passed ? 'PASS' : 'FAIL'}  ${name}  ${outcome}  ${seconds}s  ${log}`)
+    }
+  } finally {
+    for (const signal of FORWARDED) process.off(signal, forward)
   }
-
-  for (const signal of FORWARDED) process.off(signal, forward)
   return { results, interrupted }
 }
 
@@ -52,7 +57,7 @@ export async function runGates({ files, logDir, cwd, env = process.env, print = 
 export function summary({ results, total }) {
   const failed = results.filter((r) => !r.passed).map((r) => r.name)
   const passed = results.length - failed.length
-  if (passed === total) return `gates: PASS: ${passed} of ${total}`
+  if (total > 0 && passed === total) return `gates: PASS: ${passed} of ${total}`
   const notRun = total - results.length
   return `gates: FAIL: ${passed} of ${total} passed${failed.length ? `, failed: ${failed.join(', ')}` : ''}${notRun ? `, not run: ${notRun}` : ''}`
 }

@@ -1,0 +1,85 @@
+--- a/src/app/_frontend/reader.tsx
++++ b/src/app/_frontend/reader.tsx
+@@ -5491,27 +5491,30 @@
+     // a row that re-mounts already above the viewport would otherwise satisfy
+     // the "scrolled past" test and auto-mark an item the user never passed.
+     wasVisibleRef.current.clear()
++    const list = scrollRef.current
++    const report = (entries: IntersectionObserverEntry[]) => {
++      for (const entry of entries) {
++        const id = (entry.target as HTMLElement).dataset.itemId
++        if (!id) continue
++        if (entry.isIntersecting) {
++          wasVisibleRef.current.set(id, true)
++          continue
++        }
++        const wasVisible = wasVisibleRef.current.get(id)
++        const rootTop = entry.rootBounds?.top ?? 0
++        const scrolledPastUpward = entry.boundingClientRect.bottom < rootTop
++        const s = stateByIdRef.current[id]
++        if (wasVisible && scrolledPastUpward && defaultModeRef.current === 'river' && !s?.readAt) {
++          autoMarkRead(id)
++        }
++        wasVisibleRef.current.set(id, false)
++      }
++    }
+     const observer = new IntersectionObserver(
+       (entries) => {
+-        if (observerRef.current !== observer) return
+-        for (const entry of entries) {
+-          const id = (entry.target as HTMLElement).dataset.itemId
+-          if (!id) continue
+-          if (entry.isIntersecting) {
+-            wasVisibleRef.current.set(id, true)
+-            continue
+-          }
+-          const wasVisible = wasVisibleRef.current.get(id)
+-          const rootTop = entry.rootBounds?.top ?? 0
+-          const scrolledPastUpward = entry.boundingClientRect.bottom < rootTop
+-          const s = stateByIdRef.current[id]
+-          if (wasVisible && scrolledPastUpward && defaultModeRef.current === 'river' && !s?.readAt) {
+-            autoMarkRead(id)
+-          }
+-          wasVisibleRef.current.set(id, false)
+-        }
++        if (observerRef.current === observer) report(entries)
+       },
+-      { root: scrollRef.current, threshold: 0 },
++      { root: list, threshold: 0 },
+     )
+     observerRef.current = observer
+     // Re-observe rows that are ALREADY mounted when this observer is (re)created.
+@@ -5523,13 +5526,28 @@
+     //
+     // What is on screen is recorded here, not left to the observer's first report:
+     // a row scrolled away before that report would never be marked (riverbed#53).
+-    const screenBox = scrollRef.current.getBoundingClientRect()
+-    scrollRef.current.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => {
+-      const box = el.getBoundingClientRect()
+-      if (box.bottom > screenBox.top && box.top < screenBox.bottom) wasVisibleRef.current.set(el.dataset.itemId!, true)
+-      observer.observe(el)
++    const recordOnScreen = () => {
++      wasVisibleRef.current.clear()
++      const screenBox = list.getBoundingClientRect()
++      list.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => {
++        const box = el.getBoundingClientRect()
++        if (box.bottom > screenBox.top && box.top < screenBox.bottom) wasVisibleRef.current.set(el.dataset.itemId!, true)
++      })
++    }
++    recordOnScreen()
++    list.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => observer.observe(el))
++    const content = list.firstElementChild as HTMLElement | null
++    const sizeOf = () => `${content?.offsetWidth} ${content?.offsetHeight}`
++    let size = sizeOf()
++    const resized = new ResizeObserver(() => {
++      if (sizeOf() === size) return
++      size = sizeOf()
++      report(observer.takeRecords())
++      recordOnScreen()
+     })
++    if (content) resized.observe(content)
+     return () => {
++      resized.disconnect()
+       observer.disconnect()
+       // Clear the ref on teardown so a remounted list's `rowRef` callbacks
+       // during commit never call `.observe()` on this disconnected observer

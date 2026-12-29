@@ -7,8 +7,9 @@
 //
 // AC 9 says the dot appears "within one cadence" of a server-side insert, and the
 // steady cadence is two minutes in the source. The gate covers those two minutes, and
-// every other stretch of polling, on the page's own clock (`lib/page-clock.mjs`), so
-// the real cadence is asserted without a real wait. The assertions that are NOT about
+// every other stretch of polling, on the page's own clock (`lib/page-clock.mjs`). The
+// app's timers and the gate's wait both run on it, so they cannot come apart, and the
+// real cadence is asserted without a real wait. The assertions that are NOT about
 // cadence (clear, no-reappearance, reappear-on-new) use the dev acceleration seam,
 // which makes them stronger rather than weaker: five probes in fifteen seconds of page
 // time is more evidence than one probe in two minutes.
@@ -414,10 +415,12 @@ assert((await namedRefresh.count()) === 1, 'AC 9: the dot carries an accessible 
 {
   assert(await addItem('arrival-2'), 'fixture: arrival-2 inserted server-side')
   let back = false
+  await clock.hold()
   for (let i = 0; i < 20 && !back; i += 1) {
-    await poll(1000)
+    await clock.advance(1000)
     back = await dot.isVisible()
   }
+  await clock.release()
   assert(back, 'positive control: a SECOND arrival raises the dot again, so the clear was not permanent')
   assert((await namedRefresh.count()) === 1, 'positive control: and it carries its accessible name again')
   await page.evaluate(() => window.__riverbedResetProbeAcceleration())
@@ -492,10 +495,12 @@ assert((await namedRefresh.count()) === 1, 'AC 9: the dot carries an accessible 
   // Positive control again: the read case must not have broken arrival either.
   assert(await addItem('arrival-3'), 'fixture: arrival-3 inserted server-side')
   let raised = false
+  await clock.hold()
   for (let i = 0; i < 20 && !raised; i += 1) {
-    await poll(1000)
+    await clock.advance(1000)
     raised = await dot.isVisible()
   }
+  await clock.release()
   assert(raised, 'positive control: an arrival AFTER a read still raises the dot')
   await page.evaluate(() => window.__riverbedResetProbeAcceleration())
 }
@@ -639,10 +644,12 @@ const WINDOW_ITEMS = 505
     extractionStatus: 'none',
   })
   let raisedInWindow = false
+  await clock.hold()
   for (let i = 0; i < 25 && !raisedInWindow; i += 1) {
-    await poll(1000)
+    await clock.advance(1000)
     raisedInWindow = await dot.isVisible()
   }
+  await clock.release()
   assert(raisedInWindow, 'positive control: an arrival INSIDE the window still raises the dot')
   await page.evaluate(() => window.__riverbedResetProbeAcceleration())
 }

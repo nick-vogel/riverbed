@@ -1,0 +1,215 @@
+diff --git a/src/app/_frontend/reader.tsx b/src/app/_frontend/reader.tsx
+index 6f34aec..408770f 100644
+--- a/src/app/_frontend/reader.tsx
++++ b/src/app/_frontend/reader.tsx
+@@ -322,6 +322,8 @@ const KICK_WAIT_CEILING_MS = 100_000
+ /** Controls that use Enter or the arrow keys themselves. A row, its title and the list are none of these. */
+ const CONTROL_SELECTOR =
+   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
++const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
++const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role^="menu"]'
+ 
+ /*
+  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
+@@ -1163,6 +1165,8 @@ function ReaderPage() {
+   // id is not enough: the same article can be closed and opened again while its
+   // first request is still running.
+   const openSeqRef = useRef(0)
++  const countsGenRef = useRef(0)
++  const staleListNoticesRef = useRef(new Set<string | number>())
+   // Where focus returns when the article sheet closes (AC 26): the originating
+   // row's id + its index at open time, so a save/mark that removes the row can
+   // fall through to the successor.
+@@ -1449,6 +1453,9 @@ function ReaderPage() {
+         listGenRef.current += 1
+         setItems(fresh)
+         if (j?.folders) {
++          countsGenRef.current += 1
++          for (const id of staleListNoticesRef.current) toast.dismiss(id)
++          staleListNoticesRef.current.clear()
+           const sorted = sortFolders(j.folders)
+           setFolders(sorted)
+           // Mirrored into the ref SYNCHRONOUSLY, not left to the next render.
+@@ -1522,6 +1529,7 @@ function ReaderPage() {
+   // reload. The next unscoped loadUnread() reconciles to the server's real
+   // counts, so any drift self-heals. A no-op if the feed isn't in view.
+   const adjustUnreadCount = (feedId: string, delta: number) => {
++    countsGenRef.current += 1
+     setFolders((prev) =>
+       prev.map((f) => {
+         if (!f.feeds.some((x) => x.feedId === feedId)) return f
+@@ -1803,15 +1811,33 @@ function ReaderPage() {
+   }
+ 
+   // The sidebar counts alone, for a scoped view: its own list read carries none.
+-  const loadCounts = async () => {
+-    const page = await fetchUnread({ feed: null, folder: null })
++  const loadCounts = async (): Promise<void> => {
++    const gen = countsGenRef.current
++    const page = await fetchUnread({ feed: null, folder: null }).catch((err) => {
++      if (gen === countsGenRef.current) throw err
++      return null
++    })
++    if (gen !== countsGenRef.current) return loadCounts()
+     if (!page?.folders) throw new Error('the unread counts did not arrive')
++    for (const id of staleListNoticesRef.current) toast.dismiss(id)
++    staleListNoticesRef.current.clear()
+     const sorted = sortFolders(page.folders)
+     setFolders(sorted)
+     foldersRef.current = sorted
+     setTotalUnread(page.totalUnread ?? 0)
+   }
+ 
++  const reloadListAndCounts = async (): Promise<void> => {
++    const read = loadUnread()
++    const seq = loadSeqRef.current
++    const applied = await read.catch((err) => {
++      if (seq === loadSeqRef.current) throw err
++      return null
++    })
++    if (applied && (selectedFeedRef.current || selectedFolderRef.current)) await loadCounts()
++    if (!applied || seq !== loadSeqRef.current) return reloadListAndCounts()
++  }
++
+   // A mark-all with no usable answer: the server may have marked everything or
+   // nothing, so the rows and the counts are read again rather than put back. The
+   // notice stays until a reload works, because until then the screen is wrong.
+@@ -1819,13 +1845,12 @@ function ReaderPage() {
+   const reloadAfterFailedMarkAll = async (loadingId?: string | number) => {
+     const id = toast.loading('Something went wrong with Mark all read. Reloading the list…', { id: loadingId })
+     try {
+-      const applied = await loadUnread()
+-      // Only an unscoped read that was applied has brought the counts with it.
+-      if (!applied || selectedFeedRef.current || selectedFolderRef.current) await loadCounts()
++      await reloadListAndCounts()
+       toast.error('Something went wrong with Mark all read. The list now shows what is still unread.', { id, duration: 5000 })
+     } catch (err) {
+       console.error('reload after a failed mark-all failed', err)
+-      toast.error('Something went wrong with Mark all read, and the list could not reload.', {
++      staleListNoticesRef.current.add(id)
++      toast.error('Something went wrong with Mark all read, and the list or its counts could not reload.', {
+         id,
+         duration: Infinity,
+         action: { label: 'Try again', onClick: asVoidHandler(() => reloadAfterFailedMarkAll()) },
+@@ -1933,9 +1958,8 @@ function ReaderPage() {
+           // `null` from `loadUnread` is SUPERSEDED, not failed — a newer read is
+           // already updating the view — so only a rejection is a failed redraw.
+           let redrawFailed = false
+-          await loadUnread().catch(() => {
++          await reloadListAndCounts().catch(() => {
+             redrawFailed = true
+-            return null
+           })
+           if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
+           else if (redrawFailed) toast.success('Restored. Refresh to see them.', { id: loadingId, duration: 3000 })
+@@ -4008,12 +4032,14 @@ function ReaderPage() {
+     // nothing had changed. Staying put is the correct restore of prior state.
+     const { ok } = await mark(itemId, 'unread')
+     if (!ok) return
+-    const nextIdx = cur >= 0 && cur + 1 < list.length ? cur + 1 : cur - 1
+-    const successor = nextIdx >= 0 ? list[nextIdx] : null
+-    if (successor) {
+-      await openArticle(historyToItem(successor), { source: 'history', readAt: successor.readAt ?? new Date().toISOString() })
+-    } else {
+-      setOpenItem(null)
++    if (openItemRef.current?.id === itemId) {
++      const nextIdx = cur >= 0 && cur + 1 < list.length ? cur + 1 : cur - 1
++      const successor = nextIdx >= 0 ? list[nextIdx] : null
++      if (successor) {
++        await openArticle(historyToItem(successor), { source: 'history', readAt: successor.readAt ?? new Date().toISOString() })
++      } else {
++        setOpenItem(null)
++      }
+     }
+     setHistory((prev) => prev.filter((h) => h.id !== itemId))
+     fireLoadUnread()
+@@ -5545,8 +5571,11 @@ function ReaderPage() {
+       // Enter and the arrows belong to a focused control. Not while an article is
+       // open: Radix puts focus on a button inside the sheet, and the arrows page
+       // from there on purpose.
+-      const onControl = !openItem && t instanceof Element && t.closest(CONTROL_SELECTOR) !== null
+-      if (onControl && ['Enter', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return
++      const target = !openItem && t instanceof Element ? t : null
++      if (target?.closest(OVERLAY_SELECTOR)) return
++      const onControl = Boolean(target?.closest(CONTROL_SELECTOR))
++      if (onControl && e.key === 'Enter') return
++      if (target?.closest(ARROW_CONTROL_SELECTOR) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+       // reader-v4: keyboard nav operates on the ACTIVE list — the reading list in
+       // the unread/feed/folder views, the Recently Read list in the history view
+       // (which previously had no keyboard nav at all).
+diff --git a/src/app/_frontend/readerPage.test.tsx b/src/app/_frontend/readerPage.test.tsx
+index 3f974c9..214561d 100644
+--- a/src/app/_frontend/readerPage.test.tsx
++++ b/src/app/_frontend/readerPage.test.tsx
+@@ -252,22 +252,22 @@ describe('a shortcut key held with another key', () => {
+ // jsdom does not turn Enter into a click, so a key that reached the control is
+ // read as one nobody cancelled. A real Enter on a real button has no gate yet.
+ describe('Enter and the arrow keys on a focused control', () => {
+-  const OWN_KEYS = ['Enter', 'ArrowLeft', 'ArrowRight']
++  const ARROWS = ['ArrowLeft', 'ArrowRight']
+ 
+   it.each([
+-    '<button>Refresh</button>',
+-    '<button><span tabindex="-1">Refresh</span></button>',
+-    '<a href="/features">Features</a>',
+-    '<select><option>10</option></select>',
+-    '<div role="button" tabindex="0">Refresh</div>',
+-    '<div role="link" tabindex="0">Features</div>',
+-    '<div role="menu" tabindex="-1">Feed menu</div>',
+-    '<div role="menuitem" tabindex="-1">Rename</div>',
+-    '<div role="menuitemradio" tabindex="-1">Compact</div>',
+-    '<div role="tab" tabindex="0">Import</div>',
+-    '<div role="option" tabindex="-1">Folder</div>',
+-    '<div role="combobox" tabindex="0">Folder</div>',
+-  ])('belong to the control: %s', async (markup) => {
++    ['<button>Refresh</button>', []],
++    ['<button><span tabindex="-1">Refresh</span></button>', []],
++    ['<a href="/features">Features</a>', []],
++    ['<select><option>10</option></select>', ARROWS],
++    ['<div role="button" tabindex="0">Refresh</div>', []],
++    ['<div role="link" tabindex="0">Features</div>', []],
++    ['<div role="menu" tabindex="-1">Feed menu</div>', ARROWS],
++    ['<div role="menuitem" tabindex="-1">Rename</div>', ARROWS],
++    ['<div role="menuitemradio" tabindex="-1">Compact</div>', ARROWS],
++    ['<div role="tab" tabindex="0">Import</div>', ARROWS],
++    ['<div role="option" tabindex="-1">Folder</div>', ARROWS],
++    ['<div role="combobox" tabindex="0">Folder</div>', ARROWS],
++  ])('belong to the control that uses them: %s', async (markup, arrows) => {
+     await mountReader()
+     await press('j')
+     await press('j')
+@@ -277,21 +277,22 @@ describe('Enter and the arrow keys on a focused control', () => {
+     control.focus()
+     expect(document.activeElement).toBe(control)
+ 
+-    for (const key of OWN_KEYS) expect(await press(key), key).toBe(true)
++    for (const key of ['Enter', ...arrows]) expect(await press(key), key).toBe(true)
+     host.remove()
+     expect(selected()).toBe('item-1')
+     expect(sheet()).toBeNull()
+   })
+ 
+-  it('go back to the list as soon as j or k moves the selection', async () => {
++  it('go back to the list as soon as a key moves the selection', async () => {
+     await mountReader()
+     await press('j')
+     screen.getByRole('button', { name: 'Mark all read' }).focus()
+     expect(await press('Enter')).toBe(true)
+     expect(sheet()).toBeNull()
+ 
+-    await press('j')
+     await press('ArrowRight')
++    screen.getByRole('button', { name: 'Mark all read' }).focus()
++    await press('j')
+     expect(selected()).toBe('item-2')
+     await press('Enter')
+     expect(openId()).toBe('item-2')
+@@ -346,7 +347,7 @@ describe('a Mark all read that fails', () => {
+   const unreadReads = () => requests.filter((r) => r.startsWith('/app-reader/unread'))
+   const ALL_ROWS = ['item-0', 'item-1', 'item-2']
+   const FAILED = 'Something went wrong with Mark all read. The list now shows what is still unread.'
+-  const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
++  const NOT_RELOADED = 'Something went wrong with Mark all read, and the list or its counts could not reload.'
+ 
+   beforeEach(() => {
+     vi.spyOn(console, 'error').mockImplementation(() => {})

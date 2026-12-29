@@ -125,7 +125,7 @@ import {
   removedHeightAbove,
   type RemovedBox,
 } from './readerRemoval'
-import { ReaderVirtualList, type ReaderVirtualizer, type SavedListOffset } from './ReaderVirtualList'
+import { ReaderVirtualList, type ReaderVirtualizer, type SavedListOffset, useIsomorphicLayoutEffect } from './ReaderVirtualList'
 import { RetirementTracePanel } from './RetirementTracePanel'
 import {
   installScrollWitness,
@@ -318,6 +318,14 @@ const GRID_TEMPLATE = `repeat(auto-fill, minmax(max(${GRID_MIN_COL}px, calc((100
  * normal path — a kick that resolves is consumed the moment its id matches.
  */
 const KICK_WAIT_CEILING_MS = 100_000
+
+/** Controls that use Enter themselves. A row, its title and the list are none of these. */
+const CONTROL_SELECTOR =
+  'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+/** The ones that use the arrows too. A plain button does not, and Chromium leaves focus on it after a click. */
+const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+/** What covers the list. The list's shortcuts are off while focus is in one. */
+const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role^="menu"]'
 
 /*
  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
@@ -727,6 +735,9 @@ function ReaderPage() {
   const foldersRef = useRef<FolderRow[]>(folders)
   foldersRef.current = folders
   const loadSeqRef = useRef(0)
+  const [listReads, setListReads] = useState(0)
+  const staleListNoticesRef = useRef(new Set<string | number>())
+  const newestReadRef = useRef<Promise<UnreadItem[] | null>>(Promise.resolve(null))
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
   const [loaded, setLoaded] = useState(Boolean(initialUnread))
@@ -1155,6 +1166,10 @@ function ReaderPage() {
   const [openContent, setOpenContent] = useState<{ status: 'loading' | 'ok' | 'failed'; html?: string }>({
     status: 'loading',
   })
+  // Counts article opens, so only the newest one may write `openContent`. An item
+  // id is not enough: the same article can be closed and opened again while its
+  // first request is still running.
+  const openSeqRef = useRef(0)
   // Where focus returns when the article sheet closes (AC 26): the originating
   // row's id + its index at open time, so a save/mark that removes the row can
   // fall through to the successor.
@@ -1414,6 +1429,11 @@ function ReaderPage() {
     await kickRefresh({ feed: feedId })
   }
 
+  const dismissStaleListNotices = () => {
+    for (const id of staleListNoticesRef.current) toast.dismiss(id)
+    staleListNoticesRef.current.clear()
+  }
+
   // Loads the unread items for the CURRENT scope (selected feed, folder, or
   // All). A specific feed/folder loads all of its unread from the server so the
   // list matches the sidebar badge exactly; All loads the global newest-first
@@ -1427,7 +1447,7 @@ function ReaderPage() {
     // The URL is built inside the adapter now; the SEQUENCING stays here,
     // because `loadSeqRef` is this component's state and the fixture adapter
     // must not have to reimplement it.
-    return fetchUnread({ feed, folder })
+    const read = fetchUnread({ feed, folder })
       .then((j): UnreadItem[] | null => {
         // Drop a stale response: a newer load (e.g. a quick scope switch) has
         // already started, so this one must not clobber its items.
@@ -1439,6 +1459,7 @@ function ReaderPage() {
         if (seq !== loadSeqRef.current) return null
         const fresh: UnreadItem[] = j?.items ?? []
         listGenRef.current += 1
+        setListReads((n) => n + 1)
         setItems(fresh)
         if (j?.folders) {
           const sorted = sortFolders(j.folders)
@@ -1450,6 +1471,7 @@ function ReaderPage() {
           // would decide the notice.
           foldersRef.current = sorted
           setTotalUnread(j?.totalUnread ?? 0)
+          dismissStaleListNotices()
         }
         // A list read is the ONE seam that advances the cursor, and that is what
         // clears the dot: the next probe finds nothing newer than what was just
@@ -1466,6 +1488,8 @@ function ReaderPage() {
         setLoaded(true)
         return fresh
       })
+    newestReadRef.current = read
+    return read
   }
 
   /**
@@ -1794,6 +1818,61 @@ function ReaderPage() {
     }
   }
 
+  // The sidebar counts alone, for a scoped view: its own list read carries none.
+  const loadCounts = async () => {
+    const page = await fetchUnread({ feed: null, folder: null })
+    if (!page?.folders) throw new Error('the unread counts did not arrive')
+    const sorted = sortFolders(page.folders)
+    setFolders(sorted)
+    foldersRef.current = sorted
+    setTotalUnread(page.totalUnread ?? 0)
+    dismissStaleListNotices()
+  }
+
+  // Waits for whichever list read is newest. The first is always its own: one already
+  // under way may be older than the change the caller made on the server.
+  const reloadListAndCounts = async (): Promise<void> => {
+    let own = loadUnread()
+    let countsLoaded = false
+    for (;;) {
+      const read = newestReadRef.current
+      const overtaken = () => read !== newestReadRef.current
+      try {
+        await read
+        if (overtaken()) continue
+        if (!countsLoaded && (selectedFeedRef.current || selectedFolderRef.current)) {
+          await loadCounts()
+          countsLoaded = true
+        }
+        if (!overtaken()) return
+      } catch (err) {
+        if (overtaken()) continue
+        if (read === own) throw err
+        own = loadUnread()
+      }
+    }
+  }
+
+  // A mark-all with no usable answer: the server may have marked everything or
+  // nothing, so the rows and the counts are read again rather than put back. The
+  // notice stays until a reload works, because until then the screen is wrong.
+  // `loadingId` is a loading toast to take over; without one it raises its own.
+  const reloadAfterFailedMarkAll = async (loadingId?: string | number) => {
+    const id = toast.loading('Something went wrong with Mark all read. Reloading the list…', { id: loadingId })
+    try {
+      await reloadListAndCounts()
+      toast.error('Something went wrong with Mark all read. The list now shows what is still unread.', { id, duration: 5000 })
+    } catch (err) {
+      console.error('reload after a failed mark-all failed', err)
+      staleListNoticesRef.current.add(id)
+      toast.error('Something went wrong with Mark all read, and the list could not reload.', {
+        id,
+        duration: Infinity,
+        action: { label: 'Try again', onClick: asVoidHandler(() => reloadAfterFailedMarkAll()) },
+      })
+    }
+  }
+
   // Mark-all-as-read for the current scope (AC 17), immediate-with-undo variant:
   // clear the scope in the UI right away (drop its items, zero its counts) and
   // offer a 6-second Undo toast, mirroring River's auto-read+undo. The server
@@ -1838,17 +1917,25 @@ function ReaderPage() {
     }
     if (openItem && inScope.has(openItem.feedId)) setOpenItem(null)
     const markPromise = sendMarkAll(scopeBody)
-    toast(`Marked ${count} item${count === 1 ? '' : 's'} as read`, {
+    // A null answer is handled once, below the toast, whether or not Undo was
+    // pressed: Undo only hands over its loading toast.
+    let failed = false
+    let undoToastId: string | number | undefined
+    const markedToastId = toast(`Marked ${count} item${count === 1 ? '' : 's'} as read`, {
       duration: 6000,
       action: {
         label: 'Undo',
         onClick: asVoidHandler(async () => {
+          // Pressed while the notice was already on its way out.
+          if (failed) return
           // Undo restores the batch then reloads the scope, which can take a
           // couple seconds on a big feed — show a loading toast so it's not a
           // dead pause after the click.
           const loadingId = toast.loading('Restoring…')
+          undoToastId = loadingId
           const res = await markPromise
-          const ids = Array.isArray(res?.markedIds) ? res.markedIds : []
+          if (!res) return
+          const ids = Array.isArray(res.markedIds) ? res.markedIds : []
 
           // THREE OUTCOMES, and collapsing the last two into "Restored" is how
           // this told users their items were back when they were not.
@@ -1859,11 +1946,10 @@ function ReaderPage() {
           // have committed the mark. There is no id list to replay, so Undo
           // sends nothing at all; reporting success there is a guess, and the
           // optimistic clear has already emptied the view.
-          //  * res === null            → unknown, nothing sent
+          //  * res === null            → unknown, nothing sent, returned above
           //  * res with markedIds: []  → the server marked nothing, so there is
           //                              genuinely nothing to restore
           //  * ids.length > 0          → a real undo request, judged on its reply
-          const outcomeUnknown = !res
           let restored = true
           if (ids.length > 0) {
             // Both halves matter, and the adapter preserves both. The route
@@ -1883,21 +1969,20 @@ function ReaderPage() {
           // repo's `autoDismissDelay`. The result is a permanent spinner wearing
           // the success text. That shipped once here; `success`/`error` set a
           // type and resolve correctly.
-          //
-          // `null` from `loadUnread` is SUPERSEDED, not failed — a newer read is
-          // already updating the view — so only a rejection is a failed redraw.
           let redrawFailed = false
-          await loadUnread().catch(() => {
+          await reloadListAndCounts().catch(() => {
             redrawFailed = true
-            return null
           })
-          if (outcomeUnknown) toast.error('Could not confirm the undo, refresh to check', { id: loadingId, duration: 4000 })
-          else if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
+          if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
           else if (redrawFailed) toast.success('Restored. Refresh to see them.', { id: loadingId, duration: 3000 })
           else toast.success('Restored', { id: loadingId, duration: 1500 })
         }),
       },
     })
+    if (await markPromise) return
+    failed = true
+    toast.dismiss(markedToastId)
+    await reloadAfterFailedMarkAll(undoToastId)
   }
 
   /**
@@ -2173,9 +2258,13 @@ function ReaderPage() {
   const runAddFeed = async (url: string, postLimit: number, folderId: string | null) => {
     const retry = {
       label: 'Try again',
+      // After this press has finished: it also lands outside a dialog that is
+      // still open, which closes it and clears the address once this returns.
       onClick: () => {
-        setAddFeedPrefill(url)
-        setAddFeedOpen(true)
+        setTimeout(() => {
+          setAddFeedPrefill(url)
+          setAddFeedOpen(true)
+        })
       },
     }
     const started = await addFeed(url, postLimit)
@@ -3902,6 +3991,7 @@ function ReaderPage() {
       const seeded = opts.readAt
       setStateById((prev) => ({ ...prev, [item.id]: { readAt: seeded } }))
     }
+    const seq = ++openSeqRef.current
     setOpenItem(item)
     setOpenContent({ status: 'loading' })
     // ⚠ THE CATCH LANDS ON THE SAME `failed` STATE (RVBD #142), and NO TOAST.
@@ -3920,9 +4010,10 @@ function ReaderPage() {
       json = await openItemContent(item.id)
     } catch (err) {
       console.error('openItemContent failed', err)
-      setOpenContent({ status: 'failed' })
+      if (seq === openSeqRef.current) setOpenContent({ status: 'failed' })
       return
     }
+    if (seq !== openSeqRef.current) return
     setOpenContent(json?.status === 'ok' ? { status: 'ok', html: String(json.html ?? '') } : { status: 'failed' })
   }
 
@@ -4433,7 +4524,10 @@ function ReaderPage() {
   // that recycling). "Scrolled fully past" = the item WAS intersecting, then
   // exits with its bottom edge above the scroll container's own top edge —
   // not merely not-intersecting (which also covers "never scrolled to").
-  const wasVisibleRef = useRef(new Map<string, boolean>())
+  // The value is where the row's bottom edge was in the scrolled content. A row
+  // now above the screen was scrolled past only if that place is above it too:
+  // otherwise the page changed shape and moved it there (riverbed#53).
+  const seenBottomRef = useRef(new Map<string, number>())
   const observerRef = useRef<IntersectionObserver | null>(null)
   const stateByIdRef = useRef(stateById)
   stateByIdRef.current = stateById
@@ -5390,34 +5484,48 @@ function ReaderPage() {
     }
   }, [])
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!scrollRef.current) return
-    // Reset the was-visible map whenever the observer is (re)created for a new
-    // feed/view/layout: a stale `true` left from a previously-rendered list plus
-    // a row that re-mounts already above the viewport would otherwise satisfy
+    // Reset what was seen whenever the observer is (re)created for a new
+    // feed/view/layout: a row left from a previously-rendered list that
+    // re-mounts already above the viewport would otherwise satisfy
     // the "scrolled past" test and auto-mark an item the user never passed.
-    wasVisibleRef.current.clear()
+    const seen = seenBottomRef.current
+    seen.clear()
+    const list = scrollRef.current
+    const recordOnScreen = (rows: Iterable<HTMLElement>) => {
+      const screenBox = list.getBoundingClientRect()
+      for (const row of rows) {
+        const box = row.getBoundingClientRect()
+        if (box.bottom > screenBox.top && box.top <= screenBox.bottom) seen.set(row.dataset.itemId!, box.bottom - screenBox.top + list.scrollTop)
+      }
+    }
+    const mountedRows = () => list.querySelectorAll<HTMLElement>('[data-item-id]')
+    const report = (entries: IntersectionObserverEntry[], reshaping = false) => {
+      const listTop = list.getBoundingClientRect().top
+      for (const entry of entries) {
+        const id = (entry.target as HTMLElement).dataset.itemId
+        if (!id) continue
+        const bottom = entry.boundingClientRect.bottom - (entry.rootBounds?.top ?? 0)
+        if (entry.isIntersecting) {
+          const seenAt = reshaping || !entry.target.isConnected ? bottom : entry.target.getBoundingClientRect().bottom - listTop
+          if (!seen.has(id)) seen.set(id, seenAt + list.scrollTop)
+          continue
+        }
+        const wasScrolledPast = bottom < 0 && (seen.get(id) ?? Infinity) < list.scrollTop
+        const s = stateByIdRef.current[id]
+        if (wasScrolledPast && defaultModeRef.current === 'river' && !s?.readAt) {
+          autoMarkRead(id)
+        }
+        seen.delete(id)
+      }
+      recordOnScreen([...seen.keys()].flatMap((id) => document.getElementById(`reader-opt-${id}`) ?? []))
+    }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (observerRef.current !== observer) return
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.itemId
-          if (!id) continue
-          if (entry.isIntersecting) {
-            wasVisibleRef.current.set(id, true)
-            continue
-          }
-          const wasVisible = wasVisibleRef.current.get(id)
-          const rootTop = entry.rootBounds?.top ?? 0
-          const scrolledPastUpward = entry.boundingClientRect.bottom < rootTop
-          const s = stateByIdRef.current[id]
-          if (wasVisible && scrolledPastUpward && defaultModeRef.current === 'river' && !s?.readAt) {
-            autoMarkRead(id)
-          }
-          wasVisibleRef.current.set(id, false)
-        }
+        if (observerRef.current === observer) report(entries)
       },
-      { root: scrollRef.current, threshold: 0 },
+      { root: list, threshold: 0 },
     )
     observerRef.current = observer
     // Re-observe rows that are ALREADY mounted when this observer is (re)created.
@@ -5426,13 +5534,30 @@ function ReaderPage() {
     // leave the currently on-screen rows unobserved until they remount, and River
     // would stop auto-marking them mid-scroll. observe() is idempotent, so this
     // never double-counts against rowRef's own mount-time observe.
-    scrollRef.current.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => observer.observe(el))
+    //
+    // What is on screen is recorded here, not left to the observer's first report:
+    // a row scrolled away before that report would never be marked (riverbed#53).
+    recordOnScreen(mountedRows())
+    mountedRows().forEach((row) => observer.observe(row))
+    // When the page changes shape, only what is on screen now and what was scrolled
+    // past already stays seen. A browser reports the size before the visibility, so
+    // this is right by the time a row is judged. Reports still waiting are about the
+    // old shape, so they are judged first, by the old places.
+    const reshaped = new ResizeObserver(() => {
+      report(observer.takeRecords(), true)
+      const before = [...seen]
+      seen.clear()
+      recordOnScreen(mountedRows())
+      for (const [id, bottom] of before) if (!seen.has(id) && bottom <= list.scrollTop) seen.set(id, bottom)
+    })
+    if (list.firstElementChild) reshaped.observe(list.firstElementChild)
     return () => {
+      reshaped.disconnect()
       observer.disconnect()
       // Clear the ref on teardown so a remounted list's `rowRef` callbacks
       // during commit never call `.observe()` on this disconnected observer
       // (which would re-activate it against a detached root and wipe
-      // `wasVisibleRef` with `isIntersecting: false` callbacks).
+      // `seenBottomRef` with `isIntersecting: false` callbacks).
       if (observerRef.current === observer) observerRef.current = null
     }
     // Re-create whenever the scroll container itself could have
@@ -5440,7 +5565,7 @@ function ReaderPage() {
     // first load `scrollRef.current` is null until the item list actually
     // renders (the "Loading…" state renders no scroll container at all),
     // and this effect does not otherwise re-run once data arrives.
-  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length])
+  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length, listReads])
 
   // Stable, because React detaches and re-attaches a ref callback whose identity
   // changed, which would re-observe every mounted row on every page render.
@@ -5484,16 +5609,37 @@ function ReaderPage() {
         return
       }
       if (inField) return
+      // Cmd, Ctrl and Alt make it the browser's shortcut (Save, Back). Shift does
+      // not: the letters below are matched in either case.
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      // A focused control gets the keys it uses. Not while an article is open:
+      // Radix puts focus on a button inside the sheet, and the arrows page from
+      // there on purpose.
+      const target = !openItem && t instanceof Element ? t : null
+      if (target?.closest(OVERLAY_SELECTOR)) return
+      const onControl = Boolean(target?.closest(CONTROL_SELECTOR))
+      if (onControl && e.key === 'Enter') return
+      if (target?.closest(ARROW_CONTROL_SELECTOR) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) return
       // reader-v4: keyboard nav operates on the ACTIVE list — the reading list in
       // the unread/feed/folder views, the Recently Read list in the history view
       // (which previously had no keyboard nav at all).
+      // Every other view shows no list, and its rows and selection are only hidden.
+      // The open article's own keys go through from any view.
       const inHistory = view === 'history'
+      if (!openItem && !inHistory && view !== 'unread') return
       const items = inHistory ? history : visibleItems
       if (items.length === 0) return
       const selectAt = (idx: number) => {
         const clamped = Math.max(0, Math.min(items.length - 1, idx))
         const next = items[clamped]
         setSelectedId(next.id)
+        // j, k or an arrow pressed on a control hands the keyboard back to the
+        // list, so the Enter that follows opens the row and does not press the
+        // control again.
+        if (onControl) {
+          const list = inHistory ? document.querySelector<HTMLElement>('[data-testid="history-list"]') : scrollRef.current
+          list?.focus({ preventScroll: true })
+        }
         // Grid + Recently Read are plain (not virtualized), so scroll the element
         // into view directly; the list drives the virtualizer. Item-by-item.
         if (inHistory) document.querySelector(`[data-testid="history-item"][data-item-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
