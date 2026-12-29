@@ -25,9 +25,11 @@ const Parser: typeof ParserType = nativeRequire('rss-parser')
 // (poll job, manual refresh, autodiscovery, OPML). Politeness and the SSRF
 // guard live HERE so every caller inherits them (phase-3 binding stance).
 
-type ParsedItem = {
+export type ParsedItem = {
   guidHash: string
   guid?: string
+  /** Only on an Atom entry with a usable id: its key when another post holds `guidHash`. */
+  idHash?: string
   url?: string
   title?: string
   author?: string
@@ -776,7 +778,9 @@ type AtomEntry = Record<string, unknown[] | undefined>
 type AtomItem = { pubDate?: string }
 
 // `parseItemAtom` is a real method of rss-parser that its types leave out.
-const AtomParser = Parser as unknown as new () => ParserType & { parseItemAtom(entry: AtomEntry): AtomItem }
+const AtomParser = Parser as unknown as new (options: ParserType.ParserOptions<{ id: unknown }, object>) => ParserType<{
+  id: unknown
+}> & { parseItemAtom(entry: AtomEntry): AtomItem }
 
 /**
  * rss-parser calls `toISOString()` on an Atom date with no guard, so one entry with
@@ -803,7 +807,19 @@ class FeedParser extends AtomParser {
   }
 }
 
-const parser = new FeedParser()
+const parser = new FeedParser({ customFields: { feed: ['id'] } })
+
+/**
+ * The id of each Atom entry, by position. An id that cannot tell one post from another
+ * reads as absent, and that entry goes by its link: a blank one, one that is on several
+ * entries, and one that is the feed's own.
+ */
+const atomIds = (entries: Record<string, unknown>[], feedId: unknown): (string | undefined)[] => {
+  const ids = entries.map((entry) => textOf(entry.id)?.trim())
+  const uses = new Map<string | undefined, number>()
+  for (const id of [...ids, textOf(feedId)?.trim()]) uses.set(id, (uses.get(id) ?? 0) + 1)
+  return ids.map((id) => (id && id.length <= LINK_MAX && uses.get(id) === 1 ? id : undefined))
+}
 
 /**
  * RFC 9110 `Retry-After`, in both permitted forms, resolved against `now`.
@@ -900,15 +916,20 @@ export const fetchFeed = async (
     }
     const siteUrl = textOf(parsed.link)
     const base = linkBase(siteUrl, finalUrl)
-    const items: ParsedItem[] = ((parsed.items ?? []) as Record<string, unknown>[]).map((it) => {
+    const entries = (parsed.items ?? []) as Record<string, unknown>[]
+    const ids = atomIds(entries, parsed.id)
+    const items: ParsedItem[] = entries.map((it, i) => {
       const guid = textOf(it.guid)
+      const id = ids[i]
       const link = textOf(it.link)
       const title = textOf(it.title)
       const isoDate = textOf(it.isoDate)
       return {
-        // The RAW link is hashed: the stored hashes were made from it.
+        // The RAW link is hashed: the stored hashes were made from it. An Atom id stays out
+        // of this one, because every Atom item is stored under its link.
         guidHash: itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) }),
-        guid,
+        guid: guid ?? id,
+        ...(id ? { idHash: itemGuidHash({ guid: id }) } : {}),
         url: absoluteLink(link, base),
         title,
         author: textOf(it.creator) ?? textOf(it.author),

@@ -703,6 +703,22 @@ describe('fetchFeed: item hashes stay what they were', () => {
   })
 })
 
+describe('fetchFeed: the id of an Atom entry', () => {
+  const entry = (id: string, n: number) => `<entry>${id}<title>${n}</title><link href="https://odd.example/${n}"/></entry>`
+  const guids = async (body: string) => (await fetchBody(body)).items!.map((item) => item.guid)
+
+  it('is its guid, without the white space around it', async () => {
+    expect(await guids(atom(entry('<id>tag:a,1</id>', 1) + entry('<id>\n  tag:a,2\n</id>', 2)))).toEqual(['tag:a,1', 'tag:a,2'])
+  })
+
+  it('is left out where it cannot tell the entry apart, and the others keep theirs', async () => {
+    const long = `<id>${'x'.repeat(50_000)}</id>`
+    const ids = ['<id>twice</id>', '<id>twice</id>', '<id> </id>', '<id a="b"/>', '', '<id>urn:feed</id>', long, '<id>good</id>']
+
+    expect(await guids(atom(`<id>urn:feed</id>${ids.map(entry).join('')}`))).toEqual([...Array(7).fill(undefined), 'good'])
+  })
+})
+
 describe('fetchFeed: an Atom date that cannot be read', () => {
   it('costs that entry its date only', async () => {
     const result = await fetchBody(
