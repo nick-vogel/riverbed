@@ -16,7 +16,7 @@ import { fetchAndDiscover, fetchFeed, type FetchResult } from './feedFetcher'
 import { pollJitterMinutes } from './pollJitter'
 import { canonicalizeSubredditUrl, subredditOf, subredditPlaceholderTitle } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
-import { storeFeedItem } from './storeFeedItem'
+import { storeFeedItems } from './storeFeedItem'
 
 // Reader-triggered feed creation per the phase-3 access boundary: feeds are
 // found-or-created in system context (readers cannot write the shared
@@ -213,10 +213,7 @@ export const addFeedForUser = async (
     // cron tick fills it through `fetchAndPersistFeed`'s own item loop, and the
     // floor is set so that fill is visible. This is why the add-flow copy says
     // to expect the first batch within a day rather than straight away.
-    let allStored = true
-    for (const item of newestItems(fetched?.items ?? [], postLimit)) {
-      if ((await storeFeedItem(payload, feedDoc, item)) === 'failed') allStored = false
-    }
+    const { allStored } = await storeFeedItems(payload, feedDoc, newestItems(fetched?.items ?? [], postLimit))
     // Written after the seed and not with the feed: once they are stored, an
     // unchanged feed answers 304, and an item that failed above would never be
     // offered again. A failed write here only costs the next poll a full read.

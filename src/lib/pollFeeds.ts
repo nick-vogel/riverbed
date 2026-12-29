@@ -8,7 +8,7 @@ import { pollJitterMinutes } from './pollJitter'
 import { subredditPlaceholderTitleFor } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
 import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
-import { storeFeedItem } from './storeFeedItem'
+import { storeFeedItems } from './storeFeedItem'
 import { subscribedFeedIds } from './subscribedFeedIds'
 
 const HOURLY_MINUTES = 60
@@ -21,9 +21,6 @@ const BACKOFF_CAP_MINUTES = 24 * 60
  * so this number cannot weaken either politeness budget. See `hostPool.ts`.
  */
 export const POLL_CONCURRENCY = 6
-
-// Bounds the `in` list of one pre-check query. An ordinary feed fits in one.
-const GUID_HASH_CHUNK = 500
 
 // Effective interval: per-feed override or hourly default, doubled per
 // consecutive failure, capped at daily; reset happens when a poll succeeds.
@@ -95,42 +92,6 @@ type FetchAndPersistResult = {
 // resolving, so a per-call `import()` would send unit tests to a live database.
 let feedClaimModule: Promise<typeof import('./feedClaim')> | undefined
 const loadFeedClaim = () => (feedClaimModule ??= import('./feedClaim'))
-
-// Which of these hashes this feed already holds, so the caller can skip a create
-// that is certain to fail on the unique (feed, guidHash) index. Nearly every item
-// in a poll is one the feed already has.
-//
-// AN OPTIMISATION, NEVER THE DEDUPE. The unique index is the dedupe, and the
-// caller keeps its duplicate-key catch for an item that lands between this read
-// and its create. That is also why a failed read is logged and not thrown: an
-// empty or partial answer costs some refused inserts, while a throw here would
-// cost the feed its poll and end the whole cycle.
-const existingGuidHashes = async (
-  payload: Payload,
-  feedId: string,
-  hashes: string[],
-): Promise<Set<string>> => {
-  const known = new Set<string>()
-  try {
-    for (let i = 0; i < hashes.length; i += GUID_HASH_CHUNK) {
-      const existing = await payload.find({
-        collection: 'items',
-        where: {
-          and: [{ feed: { equals: feedId } }, { guidHash: { in: hashes.slice(i, i + GUID_HASH_CHUNK) } }],
-        },
-        depth: 0,
-        limit: 0,
-        pagination: false,
-        select: { guidHash: true },
-        overrideAccess: true,
-      })
-      for (const doc of existing.docs) known.add(doc.guidHash)
-    }
-  } catch (err) {
-    payload.logger.warn(`poll: guidHash pre-check failed for feed ${feedId} (${String(err)}); inserting without it`)
-  }
-  return known
-}
 
 // The shared "fetch + dedupe + observation fields" half of a feed fetch —
 // used by BOTH the scheduled poll cycle and a reader's manual refresh
@@ -280,21 +241,13 @@ export const fetchAndPersistFeed = async (
         observation.title = result.feedTitle
       }
     }
-    const items = result.items ?? []
-    let allStored = true
-    const known = await existingGuidHashes(payload, String(feed.id), [...new Set(items.map((i) => i.guidHash))])
-    for (const item of items) {
-      if (known.has(item.guidHash)) continue
-      // `duplicate`: it arrived after the pre-check, or twice in this document.
-      const outcome = await storeFeedItem(payload, feed, item, createdByJob)
-      if (outcome === 'created') newItems += 1
-      if (outcome === 'failed') allStored = false
-    }
+    const stored = await storeFeedItems(payload, feed, result.items ?? [], createdByJob)
+    newItems = stored.newItems
 
     // Only once every item is in. The validators promise the host that this
     // document has been read, and after that promise an unchanged feed answers
     // 304, so an item that failed here would never be offered again.
-    if (allStored) {
+    if (stored.allStored) {
       if (result.etag) observation.etag = result.etag
       if (result.lastModified) observation.lastModified = result.lastModified
     }
