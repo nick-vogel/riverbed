@@ -1,0 +1,10 @@
+--- a/src/lib/newItemsProbe.ts
++++ b/src/lib/newItemsProbe.ts
+@@ -128,6 +128,7 @@
+   }
+ 
+   const floorByFeed = floorsFromSubscriptions(subs.docs)
++  await Promise.all(inScope.map((id) => payload.find({ collection: 'items', where: { and: [{ feed: { equals: id } }, { createdAt: { greater_than: cursor } }] }, depth: 0, limit: 1, pagination: false, select: { createdAt: true }, overrideAccess: false, req })))
+ 
+   // The scheduled cycle currently persisting items, if one is. Its own items are
+   // held back until it settles, so the dot rises ONCE for a finished crawl rather
