@@ -92,9 +92,13 @@ describe('run-gates', () => {
       closeSync(fd)
       return fd
     }
-    const before = nextFd()
     const files = [join(root, 'scripts', 'gate-a.mjs')]
-    await expect(runGates({ files, logDir: root, cwd: root, env: { BAD: 'a\0b' } })).rejects.toThrow(/null bytes/)
+    const launch = () =>
+      expect(runGates({ files, logDir: root, cwd: root, env: { BAD: 'a\0b' } })).rejects.toThrow(/null bytes/)
+    // Node opens descriptors of its own the first time a process listens for a signal.
+    await launch()
+    const before = nextFd()
+    await launch()
     expect(nextFd()).toBe(before)
   })
 
