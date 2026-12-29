@@ -735,6 +735,7 @@ function ReaderPage() {
   foldersRef.current = folders
   const loadSeqRef = useRef(0)
   const [listReads, setListReads] = useState(0)
+  const staleListNoticesRef = useRef(new Set<string | number>())
   const newestReadRef = useRef<Promise<UnreadItem[] | null>>(Promise.resolve(null))
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
@@ -1427,6 +1428,11 @@ function ReaderPage() {
     await kickRefresh({ feed: feedId })
   }
 
+  const dismissStaleListNotices = () => {
+    for (const id of staleListNoticesRef.current) toast.dismiss(id)
+    staleListNoticesRef.current.clear()
+  }
+
   // Loads the unread items for the CURRENT scope (selected feed, folder, or
   // All). A specific feed/folder loads all of its unread from the server so the
   // list matches the sidebar badge exactly; All loads the global newest-first
@@ -1464,6 +1470,7 @@ function ReaderPage() {
           // would decide the notice.
           foldersRef.current = sorted
           setTotalUnread(j?.totalUnread ?? 0)
+          dismissStaleListNotices()
         }
         // A list read is the ONE seam that advances the cursor, and that is what
         // clears the dot: the next probe finds nothing newer than what was just
@@ -1818,6 +1825,7 @@ function ReaderPage() {
     setFolders(sorted)
     foldersRef.current = sorted
     setTotalUnread(page.totalUnread ?? 0)
+    dismissStaleListNotices()
   }
 
   // Waits for whichever list read is newest. The first is always its own: one already
@@ -1855,6 +1863,7 @@ function ReaderPage() {
       toast.error('Something went wrong with Mark all read. The list now shows what is still unread.', { id, duration: 5000 })
     } catch (err) {
       console.error('reload after a failed mark-all failed', err)
+      staleListNoticesRef.current.add(id)
       toast.error('Something went wrong with Mark all read, and the list could not reload.', {
         id,
         duration: Infinity,

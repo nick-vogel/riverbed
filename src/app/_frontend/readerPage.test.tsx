@@ -425,6 +425,51 @@ describe('a Mark all read that fails', () => {
   })
 })
 
+describe('the notice that the list could not reload', () => {
+  const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
+  const refused = () => Response.json({}, { status: 500 })
+
+  /** Mark all read fails, and so does every list read while it reloads. */
+  const failTheReload = async () => {
+    const { '/app-items/mark-all': marking, '/app-reader/unread': reading } = routes
+    routes['/app-items/mark-all'] = routes['/app-reader/unread'] = refused
+    await click(screen.getByRole('button', { name: 'Mark all read' }))
+    await advance(500)
+    expect(notices()).toContain(NOT_RELOADED)
+    Object.assign(routes, { '/app-items/mark-all': marking, '/app-reader/unread': reading })
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('goes when Refresh brings the list and the counts', async () => {
+    await mountReader()
+    await failTheReload()
+    await click(screen.getByTestId('refresh-scope'))
+    await advance(500)
+    expect(rows()).toEqual(['item-0', 'item-1', 'item-2'])
+    expect(notices()).not.toContain(NOT_RELOADED)
+  })
+
+  it('goes when an Undo in one feed brings the list and the counts', async () => {
+    routes['/app-items/mark-all'] = (_url, init) =>
+      Response.json(String(init?.body).includes('undo') ? { restored: 3 } : { ok: true, markedIds: ['item-0', 'item-1', 'item-2'] })
+    await mountReader({ feed: FEED, folder: null })
+    await click(screen.getByRole('button', { name: 'Mark all read' }))
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    await click(screen.getByTestId('feed-row-all'))
+    await click(screen.getByTestId('feed-row'))
+    await failTheReload()
+
+    await click(undo)
+    await advance(500)
+    expect(rows()).toEqual(['item-0', 'item-1', 'item-2'])
+    expect(screen.getByTestId('all-unread-count').textContent).toBe('3')
+    expect(notices()).not.toContain(NOT_RELOADED)
+  })
+})
+
 describe('a reload after Mark all read that another list read overtakes', () => {
   const ONE_FEED = { feed: FEED, folder: null }
   const ALL_ROWS = ['item-0', 'item-1', 'item-2']
