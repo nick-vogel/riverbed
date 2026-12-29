@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import { parseOpml } from './opml'
 
 // CHARACTERIZATION TESTS — the regression net for the entity-decoding change.
@@ -298,4 +299,16 @@ describe('parseOpml — a document with no entities parses byte-identically', ()
       { url: 'https://gamma.example/feed.xml', title: 'Gamma', folder: undefined },
     ])
   })
+})
+
+describe('parseOpml: a file full of open outline tags', () => {
+  it('is read in one pass, and keeps the feeds before them', async () => {
+    const text = doc('<outline xmlUrl="https://a.example/feed"/>') + '<outline '.repeat(45_000)
+    let entries: ReturnType<typeof parseOpml> = null
+    const ms = await cpuMs(() => {
+      entries = parseOpml(text)
+    })
+    expect(entries).toEqual([{ url: 'https://a.example/feed', title: undefined, folder: undefined }])
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
 })

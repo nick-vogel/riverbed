@@ -7,7 +7,11 @@ import { createOrRecoverFromRace } from '../lib/createOrRecoverFromRace'
 // — this route is the only path in). Email normalization happens in the
 // collection's beforeValidate hook, not here, so the create/re-find below
 // both see the same normalized value regardless of entry point.
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+//
+// The address needs a dot inside its domain. The pattern takes the first one that is not at the
+// start, so an address of many dots is not tried once for each.
+const EMAIL_RE = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/
+const EMAIL_MAX = 254
 
 export const Route = createFileRoute('/app-waitlist')({
   server: {
@@ -20,7 +24,7 @@ export const Route = createFileRoute('/app-waitlist')({
           /* fallthrough */
         }
         const rawEmail = body.email?.trim()
-        if (!rawEmail || !EMAIL_RE.test(rawEmail)) {
+        if (!rawEmail || rawEmail.length > EMAIL_MAX || !EMAIL_RE.test(rawEmail)) {
           return Response.json({ ok: false, error: 'A valid email address is required' }, { status: 400 })
         }
 

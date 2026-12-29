@@ -61,8 +61,11 @@ export function decodeEntities(s?: string | null): string {
 //
 // **Revisit when a real feed surfaces the bare form.** That is the trigger — not
 // a hypothetical, and not a periodic review.
+//
+// The pattern starts at the pipe and `trim` drops the spaces before it. Starting at the
+// spaces searches a long run of them again from each one.
 export function cleanExcerpt(s?: string | null): string {
-  return decodeEntities(s)
-    .replace(/\s*\|\s*(?:Image|Photo|Illustration|Credit|Screenshot):\s.*$/is, '')
-    .trim()
+  const text = decodeEntities(s)
+  const credit = text.search(/\|\s*(?:Image|Photo|Illustration|Credit|Screenshot):\s/i)
+  return (credit === -1 ? text : text.slice(0, credit)).trim()
 }

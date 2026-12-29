@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import type { FetchDeps } from './feedFetcher'
 import { _internals, fetchAndDiscover, fetchBinary, fetchFeed, fetchPageHtml, itemGuidHash, parseRetryAfter } from './feedFetcher'
 
@@ -1031,4 +1032,85 @@ describe('the charset of a text body', () => {
 
     expect([...result.buffer!]).toEqual([...bytes])
   })
+})
+
+describe('fetchFeed: the summary of a text full of open tags', () => {
+  // Every rule of rss-parser's own code that the text below meets, and what that code gives: a
+  // block tag is a new line, another tag is nothing, a tag may hold a new line but not a carriage
+  // return, a block tag before a new line takes the text up to the next tag with it, and a code
+  // is its character. A changed summary is a changed item on screen.
+  const HTML = '<p>One</p><p>Two</p>a <img\nsrc="x"> b <img\rsrc="y"> c<p>\nlost <b>kept &eacute;'
+  const TEXT = 'One\nTwo\na  b <img\rsrc="y"> c\nkept \u00e9'
+
+  const field = (name: string) => (text: string) => `<${name}><![CDATA[${text}]]></${name}>`
+  it.each([
+    ['description', (text: string) => rss(`<item>${field('description')(text)}</item>`)],
+    ['content:encoded', (text: string) => rss(`<item>${field('content:encoded')(text)}</item>`)],
+    ['Atom content', (text: string) => atom(`<entry>${field('content')(text)}</entry>`)],
+  ])('is right, and takes one pass (%s)', async (label, feed) => {
+    for (const tag of ['<', 'a<p']) {
+      const body = feed(`${HTML}${tag.repeat(100_000 / tag.length)}`)
+      let summary: string | undefined
+      const ms = await cpuMs(async () => {
+        summary = (await fetchBody(body)).items?.[0].summary
+      })
+      // `content:encoded` costs the same work, and the summary comes from the description.
+      if (label !== 'content:encoded') expect(summary!.slice(0, TEXT.length)).toBe(TEXT)
+      expect(ms).toBeLessThan(ONE_PASS_MS)
+    }
+  }, 60_000)
+})
+
+describe('fetchFeed: a feed with text after its end', () => {
+  it('does not change how the next broken feed is read', async () => {
+    await fetchBody(`${rss('<item><guid>1</guid></item>')}text after the end`)
+
+    const broken = `<rss>${'<b>'.repeat(2_000)}${'</c>'.repeat(2_000)}`
+    let error: string | undefined
+    const ms = await cpuMs(async () => {
+      error = (await fetchBody(broken)).error
+    })
+    expect(error).toMatch(/Unexpected close tag/)
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
+})
+
+describe('fetchFeed: a feed full of long declarations', () => {
+  // U+0390 becomes three characters in upper case, which costs the parser the most.
+  it.each([
+    ['one with no end', `<!${'a'.repeat(200_000)}`],
+    ['one with no end, and white space before the `!`', `<rss>< \r\n\t!${'a'.repeat(200_000)}`],
+    ['many that end', rss(`<!${'\u0390'.repeat(1_000)}>`.repeat(300))],
+  ])('is refused before it is parsed, %s', async (_label, body) => {
+    let result: Awaited<ReturnType<typeof fetchBody>> | undefined
+    const ms = await cpuMs(async () => {
+      result = await fetchBody(body)
+    })
+    expect(result).toMatchObject({ status: 200, error: 'The declarations in this feed are too long to read' })
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
+
+  it('is read when its declarations are the ones of a real page in an item', async () => {
+    const page = '<!doctype html><!--[if mso]><p>Old</p><![endif]--><![if !mso]><p>New</p><![endif]><!-- a > b -->'
+    const item = `<item><title>One</title><description><![CDATA[${page}]]></description></item>`
+    const body = rss(item.repeat(2_000)).replace('<rss', `<!DOCTYPE rss [<!ENTITY note "${'long '.repeat(300)}">]><rss`)
+    expect((await fetchBody(body)).items).toHaveLength(2_000)
+  })
+})
+
+describe('fetchAndDiscover: a page full of open link tags', () => {
+  const LINK = '<link rel="alternate" type="application/rss+xml" href="/feed">'
+
+  it.each([
+    ['its feed named first', `${LINK}${'<link '.repeat(50_000)}`, 'https://odd.example/feed'],
+    ['its only feed tag not closed', `${LINK.replace('>', ' ')}${'<link '.repeat(50_000)}`, undefined],
+  ])('is read in one pass, %s', async (_label, page, feedUrl) => {
+    const fetchImpl = async () => okResponse(page)
+    let found: string | undefined
+    const ms = await cpuMs(async () => {
+      found = (await fetchAndDiscover('https://odd.example/', 'interactive', mkDeps({ fetchImpl }))).feedUrl
+    })
+    expect(found).toBe(feedUrl)
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
 })
