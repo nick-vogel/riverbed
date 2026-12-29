@@ -4,7 +4,7 @@
 **Reviewed at:** HEAD `96a05ae5ddce842c709263a792c7a084afa8a724` (`riverbed#61 pre-PR review 3`), no uncommitted changes and no untracked files, 23 files total, +1296 / -79
 **Reviewed against:** `nick-vogel/riverbed#61`, `CLAUDE.md` and `.claude/rules/no-test-database.md`. The earlier review docs were not used, apart from the header and check table of review 3, read for the format.
 **Date:** 2026-12-29
-**Reviewer:** Claude Opus 5.6 (low effort), adversarial pass
+**Reviewer:** Claude Opus 5.6 (high effort), adversarial pass
 
 ## What was verified and how
 

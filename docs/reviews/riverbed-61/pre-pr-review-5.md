@@ -5,7 +5,7 @@
 **Delta under review:** the fixes for `docs/reviews/riverbed-61/pre-pr-review-4.md`: `358e6e1` (`Drop the dead link message once a new sign-in has started`, the code and its tests) and `e900f87` (`Record the fix in the review`, the doc only). The closure table names `358e6e1`, the only one of the two that changes code
 **Reviewed against:** finding 1 of review 4, `nick-vogel/riverbed#61` and `CLAUDE.md`
 **Date:** 2026-12-29
-**Reviewer:** Claude Opus 5.6 (low effort), adversarial pass, re-check
+**Reviewer:** Claude Opus 5.6 (high effort), adversarial pass, re-check
 
 ## What was verified and how
 
