@@ -358,3 +358,32 @@ One MEDIUM and six LOW.
 Finding 1 blocks the merge by the severity rule. It is older than this branch, and the branch only adds a rare way to reach it, so fixing it in its own issue first is a fair choice, and Nick's to make. The fix is a few lines and was proved in both browsers.
 
 Findings 2 to 7 are follow-ups. Of these, 3 and 4 come from this branch. Finding 4's fix should not go in before finding 1's.
+
+## Remediation — 2026-12-28
+
+Scope: finding 1 only. Findings 2 to 7 are LOW and stay open, as do the LOW findings of reviews 1 and 2.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `95b181f` riverbed#53 pre-PR review 3 finding 1 | red→green: `readerPage.test.tsx` and the repro with `"articles on screen"` in both browsers, 0 marked in all four settings | 2 lines, on why the rows on screen are recorded there | proved by execution |
+| 2 to 7 (LOW) | skipped | | | deferred, not approved for this pass |
+
+No verify agents ran: the brief for this pass ruled out subagents.
+
+**The fix differs from the recommended diff.** That diff forgets what was visible and waits for the new observer's first report. An article scrolled away in between was never marked, which breaks the brief's own "must preserve". Measured with `repro/reload-paths-live.mjs` in the list layout with 700 unread: 1 of 68 articles scrolled past was missed in each browser with the recommended diff. In Chromium without any fix, none of 68 was. In one later Chromium run the miss came 54 ms after a list read. Below 500 unread the gap was there before any fix (Chromium: 3 of 108 in the grid and 1 of 67 in the list, one run each).
+
+So the effect that makes the observer now runs before paint and records the rows on screen itself. The `clear()` in `loadUnread` is not needed then, and is left out.
+
+`repro/reload-paths-live.mjs` follows each article frame by frame through an add, Refresh, a feed and back, and Recently read and back. In the final run all 16 setups were `ok` in both browsers (n=1 each): no article was marked that was not scrolled past, and none scrolled past was missed. With `UNFIXED=1` its River setups at 700 unread print `BROKEN` in both. An article that the list and the scroll moved in the same frame is counted as `either` and not judged: 1 to 30 for each River setup in that run.
+
+After the code commit: 145 files and 1994 tests pass, typecheck and lint pass. These gates pass, run one at a time: retirement, grid, optimistic-mark, keyboard, mark-all, mode, swipe-feedback, dot, pwa-touch, ribbon.
+
+### Notes for the next round
+
+- The list layout had the bug too, which finding 1 says it did not. It shows when few articles were read since the last reload, because the rows are then still mounted: 12 marked in Chromium and 16 in WebKit with `UNFIXED=1` at 700 unread.
+- Still open, as the brief says: a reload does not correct the scroll position, so the articles that were on screen end up above it, unread.
+- `/demo` has the same rule in its own observer (`demo.tsx:1234-1290`). The bug did not show there in either browser, with a feed and back or with Undo after a swipe. Its list holds 6 articles and only 2 can be scrolled past, so this says little about a longer demo list.
+
+## Approach decisions
+
+- Which rows River has seen: recorded from the page's own geometry in a layout effect each time the observer is made, and the observer is made again after every list read. The layout effect is `useIsomorphicLayoutEffect` from `ReaderVirtualList.tsx`.
