@@ -1970,13 +1970,9 @@ function ReaderPage() {
           // repo's `autoDismissDelay`. The result is a permanent spinner wearing
           // the success text. That shipped once here; `success`/`error` set a
           // type and resolve correctly.
-          //
-          // `null` from `loadUnread` is SUPERSEDED, not failed — a newer read is
-          // already updating the view — so only a rejection is a failed redraw.
           let redrawFailed = false
-          await loadUnread().catch(() => {
+          await reloadListAndCounts().catch(() => {
             redrawFailed = true
-            return null
           })
           if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
           else if (redrawFailed) toast.success('Restored. Refresh to see them.', { id: loadingId, duration: 3000 })

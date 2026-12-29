@@ -12,6 +12,7 @@ import type React from 'react'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { UNGROUPED_FOLDER } from '../../lib/ungroupedFolder'
 import { renderDom } from '../../test/renderDom'
 
 const FEED = 'feed-1'
@@ -416,6 +417,7 @@ describe('a reload after Mark all read that another list read overtakes', () => 
   const FAILED = 'Something went wrong with Mark all read. The list now shows what is still unread.'
   const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
   const refused = () => Response.json({}, { status: 500 })
+  const unreadReads = () => requests.filter((r) => r.startsWith('/app-reader/unread'))
   const openFeed = () => click(screen.getByTestId('feed-row'))
   const openAll = () => click(screen.getByTestId('feed-row-all'))
 
@@ -489,6 +491,60 @@ describe('a reload after Mark all read that another list read overtakes', () => 
     expect(waiting).toHaveLength(0)
     expect(notices()).toEqual([NOT_RELOADED])
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeNull()
+  })
+
+  it('shares one reload between an Undo and a failure, and reads once more for the second', async () => {
+    await mountReader(ONE_FEED)
+    routes['/app-items/mark-all'] = () => Response.json({ ok: true, markedIds: ALL_ROWS })
+    await click(screen.getByRole('button', { name: 'Mark all read' }))
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    await openAll()
+    expect(rows()).toEqual(ALL_ROWS)
+
+    routes['/app-items/mark-all'] = () => Response.json({ restored: 3 })
+    const { answerAll } = holdReads()
+    requests = []
+    await click(undo)
+    expect(unreadReads()).toHaveLength(1)
+    await failMarkAll()
+    for (let i = 0; i < 6; i++) await answerAll()
+    expect(unreadReads()).toHaveLength(2)
+    expect(rows()).toEqual(ALL_ROWS)
+    expect(notices().sort()).toEqual(['Restored', FAILED])
+  })
+})
+
+describe('Undo of Mark all read', () => {
+  const markAllThenUndo = async (scope: { feed: string | null; folder: string | null }, restored: number) => {
+    routes['/app-items/mark-all'] = (_url, init) =>
+      Response.json(String(init?.body).includes('undo') ? { restored } : { ok: true, markedIds: ['item-0', 'item-1', 'item-2'] })
+    await mountReader(scope)
+    await click(screen.getByRole('button', { name: 'Mark all read' }))
+    expect(rows()).toEqual([])
+    expect(screen.queryByTestId('all-unread-count')).toBeNull()
+    await click(screen.getByRole('button', { name: 'Undo' }))
+  }
+
+  it.each([
+    ['All', { feed: null, folder: null }],
+    ['one feed', { feed: FEED, folder: null }],
+    ['one folder', { feed: null, folder: UNGROUPED_FOLDER }],
+  ])('brings the rows and the counts back, in %s', async (_name, scope) => {
+    await markAllThenUndo(scope, 3)
+    expect(rows()).toEqual(['item-0', 'item-1', 'item-2'])
+    expect(screen.getByTestId('all-unread-count').textContent).toBe('3')
+    expect(notices()).toEqual(['Restored'])
+  })
+
+  it('asks for a refresh when the counts do not load', async () => {
+    routes['/app-reader/unread'] = (url) => (url.search ? Response.json(unreadAnswer(url)) : Response.json({}, { status: 500 }))
+    await markAllThenUndo({ feed: FEED, folder: null }, 3)
+    expect(notices()).toEqual(['Restored. Refresh to see them.'])
+  })
+
+  it('says so when the server did not restore every item', async () => {
+    await markAllThenUndo({ feed: FEED, folder: null }, 2)
+    expect(notices()).toEqual(['Could not restore, try again'])
   })
 })
 
