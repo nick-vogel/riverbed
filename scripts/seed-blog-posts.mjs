@@ -508,15 +508,22 @@ if (!token) {
   }
 }
 
+const failed = []
 for (const post of POSTS) {
   const existing = (await api('GET', `/posts?where[slug][equals]=${post.slug}&limit=1&depth=0`, { token })).json?.docs?.[0]
   const payloadBody = { ...post, _status: 'published' }
   if (existing) {
     const r = await api('PATCH', `/posts/${existing.id}`, { token, body: payloadBody })
     console.log(`updated  ${post.slug} (${r.status})`)
+    if (r.status >= 400) failed.push(`${post.slug} (${r.status})`)
   } else {
     const r = await api('POST', '/posts', { token, body: payloadBody })
     console.log(`created  ${post.slug} (${r.status})`)
+    if (r.status >= 400) failed.push(`${post.slug} (${r.status})`)
   }
+}
+if (failed.length) {
+  console.error(`seed-blog-posts: ${failed.length} of ${POSTS.length} writes failed: ${failed.join(', ')}`)
+  process.exit(1)
 }
 console.log(`seed-blog-posts: ${POSTS.length} posts seeded`)
