@@ -268,3 +268,14 @@ export function summary({ results, total }) {
 ## Verdict
 
 **Not ready to merge: 1 MEDIUM merge blocker (finding 1), plus 2 LOW follow-ups (findings 2 and 3).** Fix finding 1 before merging; findings 2 and 3 can be addressed alongside it or tracked as follow-ups.
+
+## Remediation — 2026-12-29
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `953d978` riverbed#69 pre-PR review 3 finding 1 | red→green: `pnpm exec vitest run scripts/lib/gate-launch.test.mjs` (10 failed before), and `node docs/reviews/riverbed-69/repro/review-3-finding-1-second-gate-skip.mjs` exits 0 | 1 (why most bare words are refused) | proved by execution |
+| 2 (LOW) | not worked | | | deferred, LOW |
+| 3 (LOW) | not worked | | | deferred, LOW |
+
+## Approach decisions
+- A bare word after a gate: it must name a gate, unless it is a mode in the `MODES` map in `scripts/lib/gate-launch.mjs`. This replaces both reviews' approach of matching what looks like a gate name, which needs no map but lets any other misspelling through (`dott`, `gat-dot`). A new gate with a mode word that is missing from the map is refused with a message, never skipped.
+- A word after a flag is refused too. Every gate that takes a flag value takes it with an equals sign.
