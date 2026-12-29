@@ -319,9 +319,11 @@ const GRID_TEMPLATE = `repeat(auto-fill, minmax(max(${GRID_MIN_COL}px, calc((100
  */
 const KICK_WAIT_CEILING_MS = 100_000
 
-/** Controls that use Enter or the arrow keys themselves. A row, its title and the list are none of these. */
+/** Controls that use Enter themselves. A row, its title and the list are none of these. */
 const CONTROL_SELECTOR =
   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+/** The ones that use the arrows too. A plain button does not, and Chromium leaves focus on it after a click. */
+const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
 
 /*
  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
@@ -5542,11 +5544,13 @@ function ReaderPage() {
       // Cmd, Ctrl and Alt make it the browser's shortcut (Save, Back). Shift does
       // not: the letters below are matched in either case.
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      // Enter and the arrows belong to a focused control. Not while an article is
-      // open: Radix puts focus on a button inside the sheet, and the arrows page
-      // from there on purpose.
-      const onControl = !openItem && t instanceof Element && t.closest(CONTROL_SELECTOR) !== null
-      if (onControl && ['Enter', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return
+      // A focused control gets the keys it uses. Not while an article is open:
+      // Radix puts focus on a button inside the sheet, and the arrows page from
+      // there on purpose.
+      const target = !openItem && t instanceof Element ? t : null
+      const onControl = Boolean(target?.closest(CONTROL_SELECTOR))
+      if (onControl && e.key === 'Enter') return
+      if (target?.closest(ARROW_CONTROL_SELECTOR) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) return
       // reader-v4: keyboard nav operates on the ACTIVE list — the reading list in
       // the unread/feed/folder views, the Recently Read list in the history view
       // (which previously had no keyboard nav at all).
@@ -5560,8 +5564,9 @@ function ReaderPage() {
         const clamped = Math.max(0, Math.min(items.length - 1, idx))
         const next = items[clamped]
         setSelectedId(next.id)
-        // j or k pressed on a control hands the keyboard back to the list, so the
-        // Enter that follows opens the row and does not press the control again.
+        // j, k or an arrow pressed on a control hands the keyboard back to the
+        // list, so the Enter that follows opens the row and does not press the
+        // control again.
         if (onControl) {
           const list = inHistory ? document.querySelector<HTMLElement>('[data-testid="history-list"]') : scrollRef.current
           list?.focus({ preventScroll: true })

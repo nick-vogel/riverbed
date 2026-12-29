@@ -252,22 +252,23 @@ describe('a shortcut key held with another key', () => {
 // jsdom does not turn Enter into a click, so a key that reached the control is
 // read as one nobody cancelled. A real Enter on a real button has no gate yet.
 describe('Enter and the arrow keys on a focused control', () => {
-  const OWN_KEYS = ['Enter', 'ArrowLeft', 'ArrowRight']
+  const ARROWS = ['ArrowLeft', 'ArrowRight']
 
   it.each([
-    '<button>Refresh</button>',
-    '<button><span tabindex="-1">Refresh</span></button>',
-    '<a href="/features">Features</a>',
-    '<select><option>10</option></select>',
-    '<div role="button" tabindex="0">Refresh</div>',
-    '<div role="link" tabindex="0">Features</div>',
-    '<div role="menu" tabindex="-1">Feed menu</div>',
-    '<div role="menuitem" tabindex="-1">Rename</div>',
-    '<div role="menuitemradio" tabindex="-1">Compact</div>',
-    '<div role="tab" tabindex="0">Import</div>',
-    '<div role="option" tabindex="-1">Folder</div>',
-    '<div role="combobox" tabindex="0">Folder</div>',
-  ])('belong to the control: %s', async (markup) => {
+    ['<button>Refresh</button>', []],
+    ['<button><span tabindex="-1">Refresh</span></button>', []],
+    ['<a href="/features">Features</a>', []],
+    ['<select><option>10</option></select>', ARROWS],
+    ['<div role="button" tabindex="0">Refresh</div>', []],
+    ['<div role="link" tabindex="0">Features</div>', []],
+    ['<div role="menu" tabindex="-1">Feed menu</div>', ARROWS],
+    ['<div role="menuitem" tabindex="-1">Rename</div>', ARROWS],
+    ['<div role="menuitemradio" tabindex="-1">Compact</div>', ARROWS],
+    ['<div role="tab" tabindex="0">Import</div>', ARROWS],
+    ['<div role="option" tabindex="-1">Folder</div>', ARROWS],
+    ['<div role="listbox" tabindex="0">Folders</div>', ARROWS],
+    ['<div role="combobox" tabindex="0">Folder</div>', ARROWS],
+  ])('belong to the control that uses them: %s', async (markup, arrows) => {
     await mountReader()
     await press('j')
     await press('j')
@@ -277,24 +278,29 @@ describe('Enter and the arrow keys on a focused control', () => {
     control.focus()
     expect(document.activeElement).toBe(control)
 
-    for (const key of OWN_KEYS) expect(await press(key), key).toBe(true)
+    for (const key of ['Enter', ...arrows]) expect(await press(key), key).toBe(true)
     host.remove()
     expect(selected()).toBe('item-1')
     expect(sheet()).toBeNull()
   })
 
-  it('go back to the list as soon as j or k moves the selection', async () => {
+  it.each([
+    ['j', 'item-2'],
+    ['k', 'item-0'],
+    ['ArrowRight', 'item-2'],
+    ['ArrowLeft', 'item-0'],
+  ])('go back to the list as soon as %s on a button moves the selection', async (key, moved) => {
     await mountReader()
+    await press('j')
     await press('j')
     screen.getByRole('button', { name: 'Mark all read' }).focus()
     expect(await press('Enter')).toBe(true)
     expect(sheet()).toBeNull()
 
-    await press('j')
-    await press('ArrowRight')
-    expect(selected()).toBe('item-2')
+    await press(key)
+    expect(selected()).toBe(moved)
     await press('Enter')
-    expect(openId()).toBe('item-2')
+    expect(openId()).toBe(moved)
   })
 })
 
