@@ -7,11 +7,12 @@
 // WHAT THIS CANNOT OBSERVE. `/app-waitlist` is a stub here, so nothing below says
 // what the route stores or how it answers. `scripts/gate-waitlist.mjs` covers that.
 
-import { act, fireEvent, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { hydrateRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { applyThemePref } from '../providers/Theme/shared'
 import { stubMatchMedia } from '../test/renderDom'
 import { MarketingBlocks } from './MarketingBlocks'
 
@@ -20,8 +21,12 @@ const EMAIL = 'early@example.com'
 let root: Root | undefined
 
 afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
   act(() => root?.unmount())
   root = undefined
+  window.localStorage.clear()
+  document.documentElement.removeAttribute('data-theme')
   document.body.replaceChildren()
   vi.unstubAllGlobals()
 })
@@ -85,5 +90,32 @@ describe('the waitlist form', () => {
     const { sent, form } = await submitWaitlist({ typed: 'never' })
     expect(sent).toEqual([])
     expect(form.getByRole('alert').textContent).toBe('Enter your email to join.')
+  })
+})
+
+// WHAT THIS CANNOT OBSERVE. jsdom plays no media, so the test reads whether the
+// browser is told to play the file it is given. A page that asks for less motion
+// and then switches theme has no gate: open `/` with reduced motion on, press play,
+// switch the theme, and see the video run on.
+describe('the hero video for a visitor who asks for less motion', () => {
+  const openHero = () => {
+    stubMatchMedia(1280)
+    const forWidth = window.matchMedia
+    window.matchMedia = (query) => ({ ...forWidth(query), matches: query === '(prefers-reduced-motion: reduce)' })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+    applyThemePref('light')
+    const { container } = render(<MarketingBlocks blocks={[{ blockType: 'heroWithVideo', heading: 'Riverbed' }]} />)
+    return container.querySelector('video')!
+  }
+
+  it('waits for the play button, then goes on playing when the theme changes', async () => {
+    const video = openHero()
+    expect({ file: video.getAttribute('src'), plays: video.autoplay }).toEqual({ file: null, plays: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Play walkthrough video' }))
+    await act(async () => applyThemePref('dark'))
+    expect({ file: video.getAttribute('src'), plays: video.autoplay }).toEqual({
+      file: '/video/riverbed-walkthrough-dark.mp4',
+      plays: true,
+    })
   })
 })

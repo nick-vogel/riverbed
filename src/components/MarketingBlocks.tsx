@@ -163,7 +163,8 @@ function HeroVideo() {
         ref={videoRef}
         data-testid="hero-video"
         src={src}
-        autoPlay={!reducedMotion}
+        // A theme change gives the element another file, which stops it. This starts it again.
+        autoPlay={playing}
         muted
         loop
         playsInline
