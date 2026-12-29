@@ -78,6 +78,7 @@ export const auth = betterAuth({
   baseURL: process.env.APP_URL || 'http://localhost:3000',
   trustedOrigins: devTrustedOrigins(),
   basePath: '/auth',
+  disabledPaths: ['/email-otp/request-password-reset', '/forget-password/email-otp'],
   secret: (() => {
     if (process.env.BETTER_AUTH_SECRET) return process.env.BETTER_AUTH_SECRET
     if (process.env.NODE_ENV === 'production') {

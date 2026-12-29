@@ -58,7 +58,8 @@ const post = async (path: string, body: unknown) => {
       body: JSON.stringify(body),
     }),
   )
-  return { status: res.status, body: await res.json() }
+  const isJson = res.headers.get('content-type')?.includes('json')
+  return { status: res.status, body: isJson ? await res.json() : await res.text() }
 }
 const askForCode = (email: string) => post(SEND_CODE, { email, type: 'sign-in' })
 const times = async <T>(n: number, ask: () => Promise<T>) => {
@@ -144,16 +145,23 @@ describe('asking for a sign-in code', () => {
   })
 })
 
-describe('the other ways a code is sent', () => {
+describe('the reset routes the app does not use', () => {
   it.each(['/email-otp/request-password-reset', '/forget-password/email-otp'])(
-    '%s shares the limit of five',
+    'a request on %s takes nothing from the five sign-in codes',
     async (path) => {
-      await times(6, () => post(path, { email: KNOWN }))
+      await post(path, { email: KNOWN })
+      await post(path, { email: NEW })
 
-      expect(mailed).toEqual(Array(5).fill(KNOWN))
+      const known = await times(5, () => askForCode(KNOWN))
+      const unknown = await times(5, () => askForCode(NEW))
+
+      expect(known).toEqual(Array(5).fill(SENT))
+      expect(unknown).toEqual(known)
     },
   )
+})
 
+describe('the check in the callback', () => {
   it.each([
     ['no context', undefined],
     ['an unknown path', { path: '/some/other-route' }],
