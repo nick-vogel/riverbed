@@ -1,0 +1,225 @@
+diff --git a/src/lib/feedFetcher.ts b/src/lib/feedFetcher.ts
+index 9f7361b..9398b69 100644
+--- a/src/lib/feedFetcher.ts
++++ b/src/lib/feedFetcher.ts
+@@ -493,16 +493,27 @@ const CHARSET_HEAD_BYTES = 1024
+  * obeying the label would garble them and change the hash of every item whose guid
+  * or link is not plain ASCII, which stores it a second time.
+  */
++const mostlyUtf8 = (bytes: Buffer): boolean => {
++  if (isUtf8(bytes)) return true
++  const text = bytes.toString('utf8')
++  const broken = text.split('\ufffd').length - 1
++  const whole = text.match(/[^\x00-\x7f\ufffd]/g)?.length ?? 0
++  return whole > broken
++}
++
+ const decodeText = (bytes: Buffer, contentType: string | null, html: boolean): string => {
+   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
+   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
+ 
++  if (bytes[0] === 0x3c && bytes[1] === 0x00) return new TextDecoder('utf-16le').decode(bytes)
++  if (bytes[0] === 0x00 && bytes[1] === 0x3c) return new TextDecoder('utf-16be').decode(bytes)
++
+   const head = bytes.toString('latin1', 0, CHARSET_HEAD_BYTES)
+   const utf8Mark = head.startsWith('\xef\xbb\xbf')
+   // Markup in UTF-16 has a zero byte beside every `<`. Text in any other charset has none.
+   const wide = head.includes('\0')
+   // Plain ASCII goes on to the labels, because ISO-2022-JP is ASCII until it is decoded.
+-  if (utf8Mark || (!wide && !isAscii(bytes) && isUtf8(bytes))) return bytes.toString('utf8')
++  if (utf8Mark || (!wide && !isAscii(bytes) && mostlyUtf8(bytes))) return bytes.toString('utf8')
+ 
+   const labels = [
+     contentType?.match(/;\s*charset\s*=\s*["']?([^\s"';]+)/i)?.[1],
+@@ -732,19 +743,45 @@ const shortenSummary = (text: string | undefined): string | undefined => {
+ // text field, so it reads as absent.
+ const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+ 
++const flatText = (value: unknown): string => {
++  if (typeof value === 'string') return value
++  if (Array.isArray(value)) return value.map(flatText).join('')
++  if (typeof value !== 'object' || value === null) return ''
++  return Object.entries(value).map(([key, child]) => (key === '$' ? '' : flatText(child))).join('')
++}
++
++const attributeOf = (value: unknown, name: string): string | undefined =>
++  textOf((value as { $?: Record<string, unknown> } | undefined)?.$?.[name])
++
++const withHref = (links: unknown[] | undefined): unknown[] | undefined =>
++  links?.map((link) => (typeof link === 'string' ? { $: { href: link } } : link))
++
+ // A full link stays exactly as published. A relative one is resolved against the site
+ // the feed names, when that is a web address, or against where the feed came from.
+-const absoluteLink = (link: string | undefined, siteUrl: string | undefined, feedUrl: string): string | undefined => {
++const absoluteLink = (
++  link: string | undefined,
++  siteUrl: string | undefined,
++  feedUrl: string,
++  xmlBases: (string | undefined)[] = [],
++): string | undefined => {
+   if (!link || URL.canParse(link)) return link
+-  const base = siteUrl && URL.canParse(siteUrl) && /^https?:/i.test(siteUrl.trim()) ? siteUrl : feedUrl
++  const named = xmlBases.filter((base) => base !== undefined)
++  const site = siteUrl && URL.canParse(siteUrl) && /^https?:/i.test(siteUrl.trim()) ? siteUrl : feedUrl
++  const base = named.length > 0
++    ? named.reduce((outer, inner) => (URL.canParse(inner, outer) ? new URL(inner, outer).toString() : outer), feedUrl)
++    : site
+   return URL.canParse(link, base) ? new URL(link, base).toString() : link
+ }
+ 
+ type AtomEntry = Record<string, unknown[] | undefined>
+-type AtomItem = { pubDate?: string }
++type AtomItem = { pubDate?: string; xmlBase?: string }
++type AtomDocument = { feed: Record<string, unknown[] | undefined> }
+ 
+ // `parseItemAtom` is a real method of rss-parser that its types leave out.
+-const AtomParser = Parser as unknown as new () => ParserType & { parseItemAtom(entry: AtomEntry): AtomItem }
++const AtomParser = Parser as unknown as new () => ParserType & {
++  buildAtomFeed(xml: AtomDocument): Record<string, unknown>
++  parseItemAtom(entry: AtomEntry): AtomItem
++}
+ 
+ /**
+  * rss-parser calls `toISOString()` on an Atom date with no guard, so one entry with
+@@ -754,19 +791,28 @@ const AtomParser = Parser as unknown as new () => ParserType & { parseItemAtom(e
+  * stored, but it keeps two entries with one title apart in `itemGuidHash`.
+  */
+ class FeedParser extends AtomParser {
++  buildAtomFeed(xml: AtomDocument): Record<string, unknown> {
++    const feed = super.buildAtomFeed({ feed: { ...xml.feed, link: withHref(xml.feed.link) } })
++    return { ...feed, xmlBase: attributeOf(xml.feed, 'xml:base') }
++  }
++
+   parseItemAtom(entry: AtomEntry): AtomItem {
+-    const unreadable = (dates: unknown[] | undefined): string | undefined => {
+-      const date = dates?.[0]
+-      return typeof date === 'string' && Number.isNaN(new Date(date).getTime()) ? date : undefined
++    const read = (dates: unknown[] | undefined): { dates?: unknown[]; unreadable?: string } => {
++      const raw = dates?.[0]
++      if (typeof raw !== 'string') return { dates }
++      const date = [raw, raw.trim()].find((text) => !Number.isNaN(new Date(text).getTime()))
++      return date === undefined ? { unreadable: raw } : { dates: [date] }
+     }
+-    const published = unreadable(entry.published)
+-    const updated = unreadable(entry.updated)
++    const published = read(entry.published)
++    const updated = read(entry.updated)
+     const item = super.parseItemAtom({
+       ...entry,
+-      published: published === undefined ? entry.published : undefined,
+-      updated: updated === undefined ? entry.updated : undefined,
++      link: withHref(entry.link),
++      published: published.dates,
++      updated: updated.dates,
+     })
+-    item.pubDate ||= published || updated
++    item.xmlBase = attributeOf(entry, 'xml:base')
++    item.pubDate ||= published.unreadable || updated.unreadable
+     return item
+   }
+ }
+@@ -868,15 +914,16 @@ export const fetchFeed = async (
+     }
+     const siteUrl = textOf(parsed.link)
+     const items: ParsedItem[] = ((parsed.items ?? []) as Record<string, unknown>[]).map((it) => {
+-      const guid = textOf(it.guid)
+-      const link = textOf(it.link)
+-      const title = textOf(it.title)
++      const rawGuid = textOf(it.guid)
++      const guid = rawGuid?.trim() ? rawGuid : undefined
++      const link = textOf(it.link) ?? attributeOf(it.link, 'href')
++      const title = textOf(it.title) ?? (flatText(it.title).trim() || undefined)
+       const isoDate = textOf(it.isoDate)
+       return {
+         // The RAW link is hashed: the stored hashes were made from it.
+         guidHash: itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) }),
+         guid,
+-        url: absoluteLink(link, siteUrl, finalUrl),
++        url: absoluteLink(link, siteUrl, finalUrl, [textOf((parsed as Record<string, unknown>).xmlBase), textOf(it.xmlBase)]),
+         title,
+         author: textOf(it.creator) ?? textOf(it.author),
+         summary: shortenSummary(textOf(it.contentSnippet) ?? textOf(it.summary)),
+@@ -888,8 +935,8 @@ export const fetchFeed = async (
+       status: res.status,
+       notModified: false,
+       items,
+-      feedTitle: parsed.title,
+-      feedDescription: parsed.description,
++      feedTitle: textOf(parsed.title),
++      feedDescription: textOf(parsed.description),
+       siteUrl,
+       etag: res.headers.get('etag') ?? undefined,
+       lastModified: res.headers.get('last-modified') ?? undefined,
+diff --git a/src/lib/pollFeeds.ts b/src/lib/pollFeeds.ts
+index 26fbf77..6eb8c74 100644
+--- a/src/lib/pollFeeds.ts
++++ b/src/lib/pollFeeds.ts
+@@ -87,6 +87,7 @@ type FetchAndPersistResult = {
+   rateLimited: boolean
+   /** The upstream `Retry-After` as an absolute instant, when it gave a usable one. */
+   retryAfter: Date | null
++  observationError?: unknown
+ }
+ 
+ // One shared import, still lazy because `feedClaim` opens a Mongo client as it
+@@ -300,9 +301,16 @@ export const fetchAndPersistFeed = async (
+     }
+   }
+ 
+-  await payload.update({ collection: 'feeds', id: feed.id, data: observation, overrideAccess: true })
++  let observationError: unknown
++  try {
++    await payload.update({ collection: 'feeds', id: feed.id, data: observation, overrideAccess: true })
++  } catch (err) {
++    if (source === 'manual') throw err
++    observationError = err
++  }
+ 
+   return {
++    ...(observationError ? { observationError } : {}),
+     status: result.status,
+     error: result.error,
+     notModified: result.notModified,
+@@ -404,6 +412,10 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
+   // finishing in any order cannot lose a count.
+   const pollFeed = async (feed: Feed, record: (data: Bookkeeping) => Promise<unknown>): Promise<void> => {
+     const result = await fetchAndPersistFeed(payload, feed, 'scheduled', jobId)
++    const settle = async (data: Bookkeeping) => {
++      await record(data)
++      if (result.observationError) throw result.observationError
++    }
+ 
+     // A denied claim means someone else fetched this feed seconds ago. It is
+     // neither a success nor a failure, and it must leave the feed's bookkeeping
+@@ -528,7 +540,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
+       // nextDueAt ONLY. Writing `consecutiveFailures` here at all, even with
+       // its current value, would make this branch look like bookkeeping it is
+       // deliberately not doing.
+-      await record({ nextDueAt: nextDueAt.toISOString() })
++      await settle({ nextDueAt: nextDueAt.toISOString() })
+       summary.rateLimited += 1
+       return
+     }
+@@ -556,7 +568,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
+     // Before the write, unlike the outcome: these items are stored either way.
+     summary.newItems += result.newItems
+ 
+-    await record({ consecutiveFailures: failures, nextDueAt: nextDueAt.toISOString() })
++    await settle({ consecutiveFailures: failures, nextDueAt: nextDueAt.toISOString() })
+ 
+     // After the write, because a throw there is counted by `pollOne`, and a feed
+     // is counted once.
+@@ -593,9 +605,10 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
+       payload.logger.error(`poll: ${feed.canonicalUrl} threw (${String(err)}); the cycle continues`)
+       try {
+         const interval = effectiveIntervalMinutes(feed.pollIntervalMinutes, feed.consecutiveFailures ?? 0)
+-        await record(
+-          bookkeeping ?? { nextDueAt: nextPollAt(feed, interval, feed.rateLimitedAt != null).toISOString() },
+-        )
++        const nextDueAt = isRedditUrl(feed.url)
++          ? new Date(Date.now() + HOURLY_MINUTES * 60_000)
++          : nextPollAt(feed, interval, false)
++        await record(bookkeeping ?? { nextDueAt: nextDueAt.toISOString() })
+       } catch (recordErr) {
+         payload.logger.error(`poll: ${feed.canonicalUrl} could not be rescheduled (${String(recordErr)})`)
+       }

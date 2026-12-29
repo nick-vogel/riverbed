@@ -1,8 +1,10 @@
 import { betterAuth } from 'better-auth'
 import { mongodbAdapter } from 'better-auth/adapters/mongodb'
+import { createAuthMiddleware } from 'better-auth/api'
 import { passkey } from '@better-auth/passkey'
 import { emailOTP, magicLink } from 'better-auth/plugins'
 import { randomBytes } from 'node:crypto'
+import { z } from 'zod'
 
 import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
 import { sendAuthEmail } from './authEmail'
@@ -20,6 +22,7 @@ import { appDb, countInWindow } from './ttlWindow'
 // handled by Better Auth's database-backed rateLimit below.
 const OTP_WINDOW_SECONDS = 15 * 60
 const OTP_MAX_PER_ACCOUNT = 5
+const SEND_CODE_PATH = '/email-otp/send-verification-otp'
 const assertOtpAllowance = async (rawEmail: string): Promise<void> => {
   const requests = await countInWindow(
     appDb.collection('authOtpCounters'),
@@ -75,6 +78,7 @@ export const auth = betterAuth({
   baseURL: process.env.APP_URL || 'http://localhost:3000',
   trustedOrigins: devTrustedOrigins(),
   basePath: '/auth',
+  disabledPaths: ['/email-otp/request-password-reset', '/forget-password/email-otp'],
   secret: (() => {
     if (process.env.BETTER_AUTH_SECRET) return process.env.BETTER_AUTH_SECRET
     if (process.env.NODE_ENV === 'production') {
@@ -124,6 +128,18 @@ export const auth = betterAuth({
       '/sign-in/email-otp': { window: 3600, max: 5 },
     },
   },
+  // Better Auth logs an error thrown by `sendVerificationOTP` and answers 200, so
+  // the sign-in page only hears about the limit when it is checked here.
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== SEND_CODE_PATH) return
+      const email: unknown = ctx.body?.email
+      if (typeof email !== 'string') return
+      // The plugin's own check, on the lower-cased address as there: a malformed
+      // address keeps its "Invalid email" answer and is not counted.
+      if (z.email().safeParse(email.toLowerCase()).success) await assertOtpAllowance(email)
+    }),
+  },
   plugins: [
     passkey(),
     magicLink({
@@ -140,8 +156,9 @@ export const auth = betterAuth({
       disableSignUp: process.env.REGISTRATION_OPEN === 'false',
     }),
     emailOTP({
-      sendVerificationOTP: async ({ email, otp }) => {
-        await assertOtpAllowance(email)
+      sendVerificationOTP: async ({ email, otp }, ctx) => {
+        // The hook above has counted a request on its path. Every other route is counted here.
+        if (ctx?.path !== SEND_CODE_PATH) await assertOtpAllowance(email)
         await sendAuthEmail(email, 'otp', otp)
       },
       disableSignUp: process.env.REGISTRATION_OPEN === 'false',

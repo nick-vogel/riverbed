@@ -484,7 +484,7 @@ export interface Item {
   id: string;
   feed: string | Feed;
   /**
-   * Hash of GUID, falling back to link, then title+published.
+   * Hash of GUID, falling back to link, then title+published. When Atom entries share a link, one has the hash of the link and the others a hash of link+title.
    */
   guidHash: string;
   guid?: string | null;

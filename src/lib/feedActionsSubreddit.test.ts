@@ -68,6 +68,9 @@ const mkPayload = (
       if (collection === 'subscriptions') written.subscriptions.push(data)
       return { id: `${collection}-1`, ...data }
     },
+    update: async ({ data }: { data: Record<string, unknown> }) => {
+      Object.assign(written.feeds[0], data)
+    },
   }) as unknown as Payload
 
 const blank = (): Written => ({ feeds: [], items: [], subscriptions: [] })

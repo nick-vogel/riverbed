@@ -1,0 +1,19 @@
+--- a/src/app/_frontend/demoReading.test.tsx
++++ b/src/app/_frontend/demoReading.test.tsx
+@@ -335,6 +335,16 @@
+     fireEvent.click(screen.getByTestId('feed-row-all'))
+     expect(await screen.findByRole('heading', { name: STORY })).toBeTruthy()
+     expect(screen.queryByRole('textbox', { name: 'Why keep this?' })).toBeNull()
++  })
++
++  it.each(['j', 'k'])('%s moves no hidden selection', async (key) => {
++    await renderDemo()
++    fireEvent.click(screen.getByTestId(nav))
++    await waitFor(() => expect(screen.queryByRole('heading', { name: STORY })).toBeNull())
++    fireEvent.keyDown(document, { key })
++
++    fireEvent.click(screen.getByTestId('feed-row-all'))
++    expect((await screen.findByTestId('unread-list')).getAttribute('aria-activedescendant')).toBeNull()
+   })
+ })
+ 

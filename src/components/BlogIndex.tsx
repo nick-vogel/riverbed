@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react'
 
 import type { PostSummary } from '../functions/post.functions'
 import { BlogCover } from './BlogCover'
+import { JsonLd } from './JsonLd'
 
 // How many grid cards per page (the featured lead sits above page 1 only).
 const PAGE_SIZE = 9
@@ -67,7 +68,7 @@ export function BlogIndex({ posts, origin }: { posts: PostSummary[]; origin: str
 
   return (
     <div data-testid="blog-index" className="font-sans">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(blogJsonLd(posts, origin)) }} />
+      <JsonLd data={blogJsonLd(posts, origin)} />
       <div className="mx-auto w-full max-w-5xl px-6 pt-16 sm:pt-20">
         <div className="mb-3 flex items-center gap-2 text-xs font-bold tracking-[0.1em] text-primary uppercase">
           <Rss aria-hidden="true" className="h-4 w-4 shrink-0 text-ember-strong" />

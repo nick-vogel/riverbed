@@ -69,10 +69,10 @@ const VIDEO_SRC = {
   dark: '/video/riverbed-walkthrough-dark.mp4',
 } as const
 
-const POSTER_SRC = {
-  light: '/video/riverbed-walkthrough-light-poster.jpg',
-  dark: '/video/riverbed-walkthrough-dark-poster.jpg',
-} as const
+const POSTER_STYLE = {
+  '--poster-light': 'url(/video/riverbed-walkthrough-light-poster.jpg)',
+  '--poster-dark': 'url(/video/riverbed-walkthrough-dark-poster.jpg)',
+} as React.CSSProperties
 
 type HeroTheme = keyof typeof VIDEO_SRC
 
@@ -87,9 +87,9 @@ type HeroTheme = keyof typeof VIDEO_SRC
  * hydration, so there is no unset-attribute flash to handle.
  */
 function useDocumentTheme(): HeroTheme {
-  // Light on the server and during hydration, then the real theme. The <video>
-  // carries no src until after mount, so the server value never reaches the
-  // network.
+  // Light on the server and during hydration, then the real theme. That first
+  // value is a guess, so nothing that loads a file may use it: the <video> has no
+  // src until after mount, and CSS chooses the poster.
   return useSyncExternalStore<HeroTheme>(subscribeDocumentTheme, readDocumentTheme, () => 'light')
 }
 
@@ -117,13 +117,10 @@ function subscribeDocumentTheme(onChange: () => void): () => void {
 // so moving the poster there keeps the exact same poster-first visual
 // while letting the H1 heading be the LCP element instead.
 //
-// The poster USED to live in a `bg-[url(...)]` utility so it stayed a class
-// rather than an inline style (AC 6). It cannot any more: the URL now depends
-// on the active theme, and a per-theme URL is not a static class. It moves to
-// an inline `backgroundImage`, which is a deliberate, recorded deviation from
-// AC 6 and costs nothing in verification, because the gate asserts the
-// container's COMPUTED background-image and an inline style satisfies that
-// identically.
+// The server does not know the theme, so the frame carries both poster URLs as
+// custom properties and CSS picks one by `data-theme`, which `InitTheme` sets
+// before the first paint. A custom property loads nothing until it is used, so a
+// visitor loads only the poster of their own theme.
 //
 // The poster swapping matters more than it looks: under
 // `prefers-reduced-motion` the poster is the ONLY thing a visitor ever sees, so
@@ -156,14 +153,15 @@ function HeroVideo() {
   return (
     <div
       data-testid="hero-video-frame"
-      style={{ backgroundImage: `url(${POSTER_SRC[theme]})` }}
-      className="relative mx-auto aspect-video w-full max-w-3xl overflow-hidden rounded-xl border border-border bg-cover bg-center shadow-lg ring-1 ring-foreground/5"
+      style={POSTER_STYLE}
+      className="relative mx-auto aspect-video w-full max-w-3xl overflow-hidden rounded-xl border border-border bg-(image:--poster-light) bg-cover bg-center dark:bg-(image:--poster-dark) shadow-lg ring-1 ring-foreground/5"
     >
       <video
         ref={videoRef}
         data-testid="hero-video"
         src={src}
-        autoPlay={!reducedMotion}
+        // A theme change gives the element another file, which stops it. This starts it again.
+        autoPlay={playing}
         muted
         loop
         playsInline

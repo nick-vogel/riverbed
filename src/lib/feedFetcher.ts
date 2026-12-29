@@ -1,3 +1,4 @@
+import { isAscii, isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { createRequire } from 'node:module'
@@ -16,6 +17,7 @@ import { Agent, fetch as undiciFetch } from 'undici'
 import type ParserType from 'rss-parser'
 
 import { isRedditHostname } from './redditHostClass'
+import { decodeEntities } from './textDecode'
 
 const nativeRequire = createRequire(import.meta.url)
 const Parser: typeof ParserType = nativeRequire('rss-parser')
@@ -26,6 +28,8 @@ const Parser: typeof ParserType = nativeRequire('rss-parser')
 
 type ParsedItem = {
   guidHash: string
+  /** Set on Atom entries that share a link under different titles. See `settleSharedLinks`. */
+  sharedLinkHash?: string
   guid?: string
   url?: string
   title?: string
@@ -458,8 +462,8 @@ const politeWait = async (group: string, scope: FetchScope, deps: FetchDeps): Pr
 }
 
 // Read the response body up to `cap` bytes. The Buffer form is the ground
-// truth; the string form is a UTF-8 decode of it. Binary callers (favicons)
-// MUST take the Buffer — decoding to UTF-8 silently corrupts image bytes.
+// truth; the string form is `decodeText` of it. Binary callers (favicons)
+// MUST take the Buffer — decoding to text silently corrupts image bytes.
 const readCappedBuffer = async (res: Response, cap: number): Promise<Buffer> => {
   const reader = res.body?.getReader()
   if (!reader) return Buffer.alloc(0)
@@ -478,13 +482,70 @@ const readCappedBuffer = async (res: Response, cap: number): Promise<Buffer> => 
   return Buffer.concat(chunks)
 }
 
-const readCapped = async (res: Response, cap: number): Promise<string> =>
-  (await readCappedBuffer(res, cap)).toString('utf8')
+// How far into a body a charset may be declared, which is the HTML standard's figure.
+const CHARSET_HEAD_BYTES = 1024
 
-type GuardedFetchOpts = { bodyMode?: 'text' | 'binary'; timeoutMs?: number }
+const isMostlyUtf8 = (bytes: Buffer): boolean => {
+  if (isUtf8(bytes)) return true
+  const text = bytes.toString('utf8')
+  let wholeMinusBroken = 0
+  // Counted in place: a match array holds one string per character, for a body of up to 5 MB.
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code === 0xfffd) wholeMinusBroken--
+    else if (code > 0x7f) wholeMinusBroken++
+  }
+  return wholeMinusBroken > 0
+}
+
+/**
+ * A text body as a string: a byte order mark decides, then the `Content-Type`
+ * charset, then the XML declaration (for a page, also a meta tag), then UTF-8. A
+ * label nobody knows is passed over, so this never throws.
+ *
+ * BYTES THAT ARE MOSTLY UTF-8 ARE READ AS UTF-8, whatever the label says: outside
+ * ASCII, more whole characters than broken ones. Text in another charset is almost
+ * never that, while a server that puts one default label on every file is ordinary.
+ * Those feeds are stored correctly today, and obeying the label would garble them and
+ * change the hash of every item whose guid or link is not plain ASCII, which stores it
+ * a second time. One character cut in half must not do that to the whole feed.
+ */
+const decodeText = (bytes: Buffer, contentType: string | null, html: boolean): string => {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
+
+  const head = bytes.toString('latin1', 0, CHARSET_HEAD_BYTES)
+  const utf8Mark = head.startsWith('\xef\xbb\xbf')
+  // Markup in UTF-16 has a zero byte beside every `<`. Text in any other charset has none.
+  const wide = head.includes('\0')
+  // Plain ASCII goes on to the labels, because ISO-2022-JP is ASCII until it is decoded.
+  if (utf8Mark || (!wide && !isAscii(bytes) && isMostlyUtf8(bytes))) return bytes.toString('utf8')
+
+  const labels = [
+    contentType?.match(/;\s*charset\s*=\s*["']?([^\s"';]+)/i)?.[1],
+    head.match(/^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([^"']+)["']/i)?.[1],
+    html ? head.match(/<meta\s[^>]*?\bcharset\s*=\s*["']?\s*([^\s"'/>;]+)/i)?.[1] : undefined,
+  ]
+  for (const label of labels) {
+    if (!label) continue
+    let decoder: TextDecoder
+    try {
+      decoder = new TextDecoder(label)
+    } catch {
+      continue
+    }
+    // A UTF-16 label on 8-bit text is wrong by the bytes themselves.
+    if (decoder.encoding.startsWith('utf-16') && !wide) continue
+    return decoder.decode(bytes)
+  }
+  return bytes.toString('utf8')
+}
+
+type GuardedFetchOpts = { bodyMode?: 'text' | 'html' | 'binary'; timeoutMs?: number }
 
 // The single fetch boundary. The trailing options bag carries `bodyMode`
-// ('text' default → string body; 'binary' → raw Buffer, for image bytes) and a
+// ('text' default → string body; 'html' → the same, and a meta tag may name the
+// charset; 'binary' → raw Buffer, for image bytes) and a
 // per-call `timeoutMs` (default the 10s feed ceiling). The favicon calls
 // pass their own shorter timeout. Overloads narrow the body type to the caller's
 // chosen mode.
@@ -502,7 +563,7 @@ async function guardedFetch(
   cap: number,
   deps: FetchDeps,
   scope: FetchScope,
-  opts?: { bodyMode?: 'text'; timeoutMs?: number },
+  opts?: { bodyMode?: 'text' | 'html'; timeoutMs?: number },
 ): Promise<{ res: Response; finalUrl: string; body?: string }>
 async function guardedFetch(
   rawUrl: string,
@@ -641,7 +702,8 @@ async function guardedFetch(
         await releaseBody()
         return { res, finalUrl: current }
       }
-      const body = binary ? await readCappedBuffer(res, cap) : await readCapped(res, cap)
+      const bytes = await readCappedBuffer(res, cap)
+      const body = binary ? bytes : decodeText(bytes, res.headers.get('content-type'), opts?.bodyMode === 'html')
       return { res, finalUrl: current, body }
     } finally {
       // Swallowed on purpose: a pool that fails to tear down is not a fetch
@@ -671,7 +733,81 @@ export const itemGuidHash = (item: {
   return sha256(`tp:${item.title ?? ''}|${item.isoDate ?? item.pubDate ?? ''}`)
 }
 
-const parser = new Parser()
+// Below the 40,000 characters Payload allows a textarea with no `maxLength` of its
+// own, which `Items.summary` is. One character over and the whole item is refused.
+const SUMMARY_MAX = 39_999
+
+const shortenSummary = (text: string | undefined): string | undefined => {
+  if (!text || text.length <= SUMMARY_MAX) return text
+  const cut = text.slice(0, SUMMARY_MAX)
+  // A cut inside a surrogate pair leaves half a character, so drop that half.
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+}
+
+// xml2js gives an element with attributes and no text as an object: an empty
+// `<guid isPermaLink="false"/>` is one. Hashing it throws, and Payload refuses it in a
+// text field, so it reads as absent.
+const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+
+// Every relative link in a feed copies the base and parses it again, and a host name of
+// many different characters is slow to parse. Without limits, a body under the cap can
+// use gigabytes or minutes.
+const LINK_MAX = 1_024
+// The longest name DNS allows.
+const HOST_MAX = 253
+
+// The site the feed names, when that is a web address, or where the feed came from.
+const linkBase = (siteUrl: string | undefined, feedUrl: string): string | undefined => {
+  for (const url of [siteUrl, feedUrl]) {
+    if (!url || url.length > LINK_MAX || !/^https?:/i.test(url.trim()) || !URL.canParse(url)) continue
+    const { href, hostname } = new URL(url)
+    if (href.length <= LINK_MAX && hostname.length <= HOST_MAX) return href
+  }
+  return undefined
+}
+
+// A full link stays exactly as published, and so does a relative one over the limits.
+const absoluteLink = (link: string | undefined, base: string | undefined): string | undefined => {
+  if (!link || !base || link.length > LINK_MAX) return link
+  // `new URL` drops these characters, so they must not hide a scheme or a host from the checks.
+  const seen = link.replace(/[\t\n\r]/g, '').replace(/^[\0-\x20]+/, '')
+  if (/^[a-z][a-z\d+.-]*:/i.test(seen) || /^[\\/]{2,}[^\\/?#]{257}/.test(seen)) return link
+  return URL.canParse(link, base) ? new URL(link, base).toString() : link
+}
+
+type AtomEntry = Record<string, unknown[] | undefined>
+type AtomItem = { pubDate?: string; atom?: true }
+
+// `parseItemAtom` is a real method of rss-parser that its types leave out.
+const AtomParser = Parser as unknown as new () => ParserType & { parseItemAtom(entry: AtomEntry): AtomItem }
+
+/**
+ * rss-parser calls `toISOString()` on an Atom date with no guard, so one entry with
+ * an unreadable date throws and the whole feed is lost. This hides such a date from
+ * it, so that entry alone goes without. The raw text is then put back as `pubDate`,
+ * which is what rss-parser itself does for an RSS date it cannot read: it is not
+ * stored, but it keeps two entries with one title apart in `itemGuidHash`.
+ */
+class FeedParser extends AtomParser {
+  parseItemAtom(entry: AtomEntry): AtomItem {
+    const unreadable = (dates: unknown[] | undefined): string | undefined => {
+      const date = dates?.[0]
+      return typeof date === 'string' && Number.isNaN(new Date(date).getTime()) ? date : undefined
+    }
+    const published = unreadable(entry.published)
+    const updated = unreadable(entry.updated)
+    const item = super.parseItemAtom({
+      ...entry,
+      published: published === undefined ? entry.published : undefined,
+      updated: updated === undefined ? entry.updated : undefined,
+    })
+    item.pubDate ||= published || updated
+    item.atom = true
+    return item
+  }
+}
+
+const parser = new FeedParser()
 
 /**
  * RFC 9110 `Retry-After`, in both permitted forms, resolved against `now`.
@@ -766,34 +902,43 @@ export const fetchFeed = async (
         error: err instanceof Error ? err.message : String(err),
       }
     }
-    type RawItem = {
-      guid?: string
-      link?: string
-      title?: string
-      isoDate?: string
-      pubDate?: string
-      creator?: string
-      author?: string
-      contentSnippet?: string
-      summary?: string
+    const siteUrl = textOf(parsed.link)
+    const base = linkBase(siteUrl, finalUrl)
+    const firstTitles = new Map<string, string | undefined>()
+    const sharedLinks = new Set<string>()
+    const items: ParsedItem[] = ((parsed.items ?? []) as Record<string, unknown>[]).map((it) => {
+      const guid = textOf(it.guid)
+      const link = textOf(it.link)
+      const title = textOf(it.title)
+      const isoDate = textOf(it.isoDate)
+      // The RAW link is hashed: the stored hashes were made from it.
+      const guidHash = itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) })
+      if (it.atom && link) {
+        if (!firstTitles.has(guidHash)) firstTitles.set(guidHash, title)
+        else if (firstTitles.get(guidHash) !== title) sharedLinks.add(guidHash)
+      }
+      return {
+        guidHash,
+        guid,
+        url: absoluteLink(link, base),
+        title,
+        author: textOf(it.creator) ?? textOf(it.author),
+        summary: shortenSummary(textOf(it.contentSnippet) ?? textOf(it.summary)),
+        publishedAt: isoDate,
+      }
+    })
+    for (const item of items) {
+      // From the hash of the link, so that a long link is not copied for every entry.
+      if (sharedLinks.has(item.guidHash)) item.sharedLinkHash = sha256(`shared:${item.guidHash}|${item.title ?? ''}`)
     }
-    const items: ParsedItem[] = ((parsed.items ?? []) as RawItem[]).map((it) => ({
-      guidHash: itemGuidHash({ guid: it.guid, link: it.link, title: it.title, isoDate: it.isoDate, pubDate: it.pubDate }),
-      guid: it.guid,
-      url: it.link,
-      title: it.title,
-      author: it.creator ?? it.author,
-      summary: it.contentSnippet ?? it.summary,
-      publishedAt: it.isoDate,
-    }))
 
     return {
       status: res.status,
       notModified: false,
       items,
-      feedTitle: parsed.title,
-      feedDescription: parsed.description,
-      siteUrl: parsed.link,
+      feedTitle: textOf(parsed.title),
+      feedDescription: textOf(parsed.description),
+      siteUrl,
       etag: res.headers.get('etag') ?? undefined,
       lastModified: res.headers.get('last-modified') ?? undefined,
       resolvedUrl: finalUrl,
@@ -803,6 +948,17 @@ export const fetchFeed = async (
   }
 }
 
+// One attribute of a tag, as HTML reads it: a value without quotes ends at white
+// space or `>`, so a slash before `>` belongs to the value. Whole attributes are
+// matched, so `data-href` or a title that holds `href=` is never read as the href.
+// A name starts only after a separator, which keeps a long tag to one pass.
+const ATTRIBUTE = /(?<![^\s"'/])([^\s"'/>=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*))/g
+
+const hrefOf = (tag: string): string => {
+  const href = [...tag.matchAll(ATTRIBUTE)].find(([, name]) => name.toLowerCase() === 'href')
+  return decodeEntities(href?.[2] ?? href?.[3] ?? href?.[4]).trim()
+}
+
 // Autodiscovery: fetch an HTML page (capped) and find the first feed link.
 export const fetchAndDiscover = async (
   pageUrl: string,
@@ -810,14 +966,17 @@ export const fetchAndDiscover = async (
   deps: FetchDeps = defaultDeps,
 ): Promise<DiscoverResult> => {
   try {
-    const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope)
+    const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope, { bodyMode: 'html' })
     if (!res.ok || !body) return { error: `HTTP ${res.status}` }
     const linkTags = body.match(/<link\b[^>]*>/gi) ?? []
     for (const tag of linkTags) {
       if (!/rel=["']?alternate["']?/i.test(tag)) continue
-      if (!/application\/(rss|atom)\+xml/i.test(tag)) continue
-      const href = tag.match(/href=["']([^"']+)["']/i)?.[1]
-      if (href) return { feedUrl: new URL(href, finalUrl).toString() }
+      if (!/application\/(rss|atom)\+xml/i.test(decodeEntities(tag))) continue
+      const href = hrefOf(tag)
+      if (!href || href.length > LINK_MAX) continue
+      const feedUrl = URL.parse(href, finalUrl)
+      if (!feedUrl) break
+      return { feedUrl: feedUrl.toString() }
     }
     return { error: 'no feed link found' }
   } catch (err) {
@@ -838,7 +997,7 @@ export const fetchPageHtml = async (
   timeoutMs?: number,
 ): Promise<{ html: string; finalUrl: string } | { error: string }> => {
   try {
-    const { res, finalUrl, body } = await guardedFetch(url, {}, HTML_BODY_CAP, deps, scope, { timeoutMs })
+    const { res, finalUrl, body } = await guardedFetch(url, {}, HTML_BODY_CAP, deps, scope, { bodyMode: 'html', timeoutMs })
     if (!res.ok || !body) return { error: `HTTP ${res.status}` }
     return { html: body, finalUrl }
   } catch (err) {
