@@ -1,3 +1,4 @@
+import { isAscii, isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { createRequire } from 'node:module'
@@ -458,8 +459,8 @@ const politeWait = async (group: string, scope: FetchScope, deps: FetchDeps): Pr
 }
 
 // Read the response body up to `cap` bytes. The Buffer form is the ground
-// truth; the string form is a UTF-8 decode of it. Binary callers (favicons)
-// MUST take the Buffer — decoding to UTF-8 silently corrupts image bytes.
+// truth; the string form is `decodeText` of it. Binary callers (favicons)
+// MUST take the Buffer — decoding to text silently corrupts image bytes.
 const readCappedBuffer = async (res: Response, cap: number): Promise<Buffer> => {
   const reader = res.body?.getReader()
   if (!reader) return Buffer.alloc(0)
@@ -478,13 +479,56 @@ const readCappedBuffer = async (res: Response, cap: number): Promise<Buffer> => 
   return Buffer.concat(chunks)
 }
 
-const readCapped = async (res: Response, cap: number): Promise<string> =>
-  (await readCappedBuffer(res, cap)).toString('utf8')
+// How far into a body a charset may be declared, which is the HTML standard's figure.
+const CHARSET_HEAD_BYTES = 1024
 
-type GuardedFetchOpts = { bodyMode?: 'text' | 'binary'; timeoutMs?: number }
+/**
+ * A text body as a string: a byte order mark decides, then the `Content-Type`
+ * charset, then the XML declaration (for a page, also a meta tag), then UTF-8. A
+ * label nobody knows is passed over, so this never throws.
+ *
+ * BYTES THAT ARE VALID UTF-8 ARE READ AS UTF-8, whatever the label says. Text in
+ * another charset is almost never valid UTF-8, while a server that puts one default
+ * label on every file is ordinary. Those feeds are stored correctly today, and
+ * obeying the label would garble them and change the hash of every item whose guid
+ * or link is not plain ASCII, which stores it a second time.
+ */
+const decodeText = (bytes: Buffer, contentType: string | null, html: boolean): string => {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
+
+  const head = bytes.toString('latin1', 0, CHARSET_HEAD_BYTES)
+  const utf8Mark = head.startsWith('\xef\xbb\xbf')
+  // Markup in UTF-16 has a zero byte beside every `<`. Text in any other charset has none.
+  const wide = head.includes('\0')
+  // Plain ASCII goes on to the labels, because ISO-2022-JP is ASCII until it is decoded.
+  if (utf8Mark || (!wide && !isAscii(bytes) && isUtf8(bytes))) return bytes.toString('utf8')
+
+  const labels = [
+    contentType?.match(/;\s*charset\s*=\s*["']?([^\s"';]+)/i)?.[1],
+    head.match(/^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([^"']+)["']/i)?.[1],
+    html ? head.match(/<meta\s[^>]*?\bcharset\s*=\s*["']?\s*([^\s"'/>;]+)/i)?.[1] : undefined,
+  ]
+  for (const label of labels) {
+    if (!label) continue
+    let decoder: TextDecoder
+    try {
+      decoder = new TextDecoder(label)
+    } catch {
+      continue
+    }
+    // A UTF-16 label on 8-bit text is wrong by the bytes themselves.
+    if (decoder.encoding.startsWith('utf-16') && !wide) continue
+    return decoder.decode(bytes)
+  }
+  return bytes.toString('utf8')
+}
+
+type GuardedFetchOpts = { bodyMode?: 'text' | 'html' | 'binary'; timeoutMs?: number }
 
 // The single fetch boundary. The trailing options bag carries `bodyMode`
-// ('text' default → string body; 'binary' → raw Buffer, for image bytes) and a
+// ('text' default → string body; 'html' → the same, and a meta tag may name the
+// charset; 'binary' → raw Buffer, for image bytes) and a
 // per-call `timeoutMs` (default the 10s feed ceiling). The favicon calls
 // pass their own shorter timeout. Overloads narrow the body type to the caller's
 // chosen mode.
@@ -502,7 +546,7 @@ async function guardedFetch(
   cap: number,
   deps: FetchDeps,
   scope: FetchScope,
-  opts?: { bodyMode?: 'text'; timeoutMs?: number },
+  opts?: { bodyMode?: 'text' | 'html'; timeoutMs?: number },
 ): Promise<{ res: Response; finalUrl: string; body?: string }>
 async function guardedFetch(
   rawUrl: string,
@@ -641,7 +685,8 @@ async function guardedFetch(
         await releaseBody()
         return { res, finalUrl: current }
       }
-      const body = binary ? await readCappedBuffer(res, cap) : await readCapped(res, cap)
+      const bytes = await readCappedBuffer(res, cap)
+      const body = binary ? bytes : decodeText(bytes, res.headers.get('content-type'), opts?.bodyMode === 'html')
       return { res, finalUrl: current, body }
     } finally {
       // Swallowed on purpose: a pool that fails to tear down is not a fetch
@@ -862,7 +907,7 @@ export const fetchAndDiscover = async (
   deps: FetchDeps = defaultDeps,
 ): Promise<DiscoverResult> => {
   try {
-    const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope)
+    const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope, { bodyMode: 'html' })
     if (!res.ok || !body) return { error: `HTTP ${res.status}` }
     const linkTags = body.match(/<link\b[^>]*>/gi) ?? []
     for (const tag of linkTags) {
@@ -890,7 +935,7 @@ export const fetchPageHtml = async (
   timeoutMs?: number,
 ): Promise<{ html: string; finalUrl: string } | { error: string }> => {
   try {
-    const { res, finalUrl, body } = await guardedFetch(url, {}, HTML_BODY_CAP, deps, scope, { timeoutMs })
+    const { res, finalUrl, body } = await guardedFetch(url, {}, HTML_BODY_CAP, deps, scope, { bodyMode: 'html', timeoutMs })
     if (!res.ok || !body) return { error: `HTTP ${res.status}` }
     return { html: body, finalUrl }
   } catch (err) {

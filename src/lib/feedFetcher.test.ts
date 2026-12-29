@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { FetchDeps } from './feedFetcher'
-import { _internals, fetchAndDiscover, fetchFeed, itemGuidHash, parseRetryAfter } from './feedFetcher'
+import { _internals, fetchAndDiscover, fetchBinary, fetchFeed, fetchPageHtml, itemGuidHash, parseRetryAfter } from './feedFetcher'
 
 const RSS_FIXTURE = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
@@ -807,5 +807,94 @@ describe('fetchFeed: a relative item link', () => {
   it('leaves a full link, and one that cannot be resolved, exactly as published', async () => {
     const links = ['HTTPS://Odd.example/a b', 'tag:odd,1', 'http://[broken']
     expect(await urls(links)).toEqual(links)
+  })
+})
+
+describe('the charset of a text body', () => {
+  const XML = '<?xml version="1.0" encoding="LABEL"?>'
+  const feedOf = (text: string, prolog = '') =>
+    `${prolog}<rss version="2.0"><channel><title>${text}</title><item><guid>g1</guid><title>${text}</title></item></channel></rss>`
+  /** One byte per character, which is windows-1252 for everything in these fixtures. */
+  const oneByte = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0))
+  const utf8 = (text: string) => new TextEncoder().encode(text)
+  const utf16le = (text: string) => new Uint8Array(Buffer.from(text, 'utf16le'))
+  const titleOf = async (body: Uint8Array<ArrayBuffer>, contentType?: string) => {
+    const result = await fetchBody(body, contentType ? { 'content-type': contentType } : {})
+    expect(result.feedTitle).toBe(result.items?.[0].title)
+    return result.items?.[0].title
+  }
+
+  it('is taken from Content-Type', async () => {
+    expect(await titleOf(oneByte(feedOf('Café')), 'text/xml; charset=ISO-8859-1')).toBe('Café')
+    expect(await titleOf(oneByte(feedOf('Café')), 'text/xml;Charset="iso-8859-1"; x=y')).toBe('Café')
+    // 0x93 and 0x94 are curly quotes in windows-1252, and control codes in a naive Latin-1.
+    expect(await titleOf(oneByte(feedOf('\x93Caf\xe9\x94')), 'text/xml; charset=windows-1252')).toBe('“Café”')
+    // Shift_JIS for 日本.
+    expect(await titleOf(oneByte(feedOf('\x93\xfa\x96\x7b')), 'text/xml; charset=Shift_JIS')).toBe('日本')
+  })
+
+  it('is taken from the XML declaration when Content-Type names none', async () => {
+    expect(await titleOf(oneByte(feedOf('Café', XML.replace('LABEL', 'iso-8859-1'))), 'text/xml')).toBe('Café')
+    expect(await titleOf(oneByte(feedOf('\xcf\xf0\xe8', XML.replace('LABEL', 'windows-1251'))))).toBe('При')
+  })
+
+  it('prefers Content-Type to the XML declaration, and a byte order mark to both', async () => {
+    const body = feedOf('\xcf\xf0\xe8', XML.replace('LABEL', 'iso-8859-1'))
+    expect(await titleOf(oneByte(body), 'text/xml; charset=windows-1251')).toBe('При')
+
+    const marked = utf16le(`\ufeff${feedOf('Café', XML.replace('LABEL', 'iso-8859-1'))}`)
+    expect(await titleOf(marked, 'text/xml; charset=iso-8859-1')).toBe('Café')
+  })
+
+  it('reads a 7-bit encoding that only its label gives away', async () => {
+    // ISO-2022-JP for 日本: every byte is ASCII.
+    const body = feedOf('\x1b$BF|K\\\x1b(B', XML.replace('LABEL', 'ISO-2022-JP'))
+    expect(await titleOf(oneByte(body))).toBe('日本')
+  })
+
+  // Every feed that is stored correctly today is UTF-8, and a guid read another way
+  // is a new hash, which is a duplicate item. So a wrong label must not move one.
+  it.each([
+    ['no label at all', feedOf('Café ☕'), undefined],
+    ['a wrong Content-Type', feedOf('Café ☕', XML.replace('LABEL', 'utf-8')), 'text/xml; charset=ISO-8859-1'],
+    ['a wrong XML declaration', feedOf('Café ☕', XML.replace('LABEL', 'iso-8859-1')), 'text/xml'],
+    ['a UTF-16 label on 8-bit text', feedOf('Café ☕', XML.replace('LABEL', 'utf-16')), 'text/xml; charset=utf-16'],
+    ['an unknown label', feedOf('Café ☕', XML.replace('LABEL', 'klingon')), 'text/xml; charset=nope'],
+  ])('still reads UTF-8 as UTF-8 with %s', async (_label, body, contentType) => {
+    expect(await titleOf(utf8(body), contentType)).toBe('Café ☕')
+  })
+
+  it('reads plain ASCII with a UTF-16 label, and passes over a label nobody knows', async () => {
+    expect(await titleOf(utf8(feedOf('Plain')), 'text/xml; charset=utf-16')).toBe('Plain')
+    expect(await titleOf(oneByte(feedOf('Café', XML.replace('LABEL', 'iso-8859-1'))), 'text/xml; charset=nope')).toBe('Café')
+    // Nothing usable is named, so it is UTF-8 with a replacement character, not an error.
+    expect(await titleOf(oneByte(feedOf('Café')), 'text/xml; charset=nope')).toBe('Caf\ufffd')
+  })
+
+  it('is taken from a meta tag for a page, and never for a feed', async () => {
+    const page = async (html: string, contentType = 'text/html') => {
+      const fetchImpl = async () => new Response(oneByte(html), { status: 200, headers: { 'content-type': contentType } })
+      const result = await fetchPageHtml('https://odd.example/a', 'interactive', mkDeps({ fetchImpl }))
+      return 'html' in result ? result.html : result.error
+    }
+    expect(await page('<html><head><meta charset="iso-8859-1"></head><p>Café')).toContain('Café')
+    expect(
+      await page('<meta http-equiv="Content-Type" content="text/html; charset=windows-1251"><p>\xcf\xf0\xe8'),
+    ).toContain('При')
+    expect(await page('<p>Café', 'text/html; charset=iso-8859-1')).toContain('Café')
+
+    // The meta tag here is inside an article, and says nothing about the feed.
+    const quoted = '<rss version="2.0"><channel><title>\xcf</title><description><![CDATA[<meta charset="windows-1251">]]></description><item><title>\xcf</title></item></channel></rss>'
+    expect(await titleOf(oneByte(quoted))).toBe('\ufffd')
+  })
+
+  it('leaves the bytes of an image alone', async () => {
+    const bytes = Uint8Array.from([0xff, 0xfe, 0x00, 0xe9, 0x93, 0x80])
+    const fetchImpl = async () =>
+      new Response(bytes, { status: 200, headers: { 'content-type': 'image/x-icon; charset=iso-8859-1' } })
+
+    const result = await fetchBinary('https://odd.example/favicon.ico', { scope: 'interactive' }, mkDeps({ fetchImpl }))
+
+    expect([...result.buffer!]).toEqual([...bytes])
   })
 })
