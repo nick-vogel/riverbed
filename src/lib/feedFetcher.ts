@@ -687,6 +687,14 @@ const shortenSummary = (text: string | undefined): string | undefined => {
 // text field, so it reads as absent.
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
 
+// A full link stays exactly as published. A relative one is resolved against the site
+// the feed names, when that is a web address, or against where the feed came from.
+const absoluteLink = (link: string | undefined, siteUrl: string | undefined, feedUrl: string): string | undefined => {
+  if (!link || URL.canParse(link)) return link
+  const base = siteUrl && URL.canParse(siteUrl) && /^https?:/i.test(siteUrl.trim()) ? siteUrl : feedUrl
+  return URL.canParse(link, base) ? new URL(link, base).toString() : link
+}
+
 type AtomEntry = Record<string, unknown[] | undefined>
 type AtomItem = { pubDate?: string }
 
@@ -813,15 +821,17 @@ export const fetchFeed = async (
         error: err instanceof Error ? err.message : String(err),
       }
     }
+    const siteUrl = textOf(parsed.link)
     const items: ParsedItem[] = ((parsed.items ?? []) as Record<string, unknown>[]).map((it) => {
       const guid = textOf(it.guid)
       const link = textOf(it.link)
       const title = textOf(it.title)
       const isoDate = textOf(it.isoDate)
       return {
+        // The RAW link is hashed: the stored hashes were made from it.
         guidHash: itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) }),
         guid,
-        url: link,
+        url: absoluteLink(link, siteUrl, finalUrl),
         title,
         author: textOf(it.creator) ?? textOf(it.author),
         summary: shortenSummary(textOf(it.contentSnippet) ?? textOf(it.summary)),
@@ -835,7 +845,7 @@ export const fetchFeed = async (
       items,
       feedTitle: parsed.title,
       feedDescription: parsed.description,
-      siteUrl: parsed.link,
+      siteUrl,
       etag: res.headers.get('etag') ?? undefined,
       lastModified: res.headers.get('last-modified') ?? undefined,
       resolvedUrl: finalUrl,

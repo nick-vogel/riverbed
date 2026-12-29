@@ -768,3 +768,44 @@ describe('fetchFeed: an element with attributes and no text', () => {
     for (const { title, url, author } of result.items!) expect([title, url, author]).toEqual([undefined, undefined, undefined])
   })
 })
+
+describe('fetchFeed: a relative item link', () => {
+  const urls = async (links: string[], channel?: string) =>
+    (await fetchBody(rss(links.map((link) => `<item><link>${link}</link></item>`).join(''), channel))).items!.map((item) => item.url)
+
+  it('is stored as a full URL on the site the feed names', async () => {
+    expect(await urls(['/posts/1', 'posts/2', '//cdn.example/3'], '<link>https://site.example/blog/</link>')).toEqual([
+      'https://site.example/posts/1',
+      'https://site.example/blog/posts/2',
+      'https://cdn.example/3',
+    ])
+  })
+
+  it.each([
+    ['names no site', ''],
+    ['names its site with a relative link', '<link>/</link>'],
+    ['names something that is not a web address', '<link>mailto:me@site.example</link>'],
+  ])('is resolved against the address the feed came from when the feed %s', async (_label, channel) => {
+    expect(await urls(['/posts/1', 'posts/2'], channel)).toEqual([
+      'https://odd.example/posts/1',
+      'https://odd.example/feeds/posts/2',
+    ])
+  })
+
+  it('uses the address after a redirect, and works for Atom', async () => {
+    const body = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="post/3"/></entry></feed>'
+    const fetchImpl = async (url: URL | RequestInfo) =>
+      String(url) === 'https://old.example/feed'
+        ? new Response(null, { status: 302, headers: { location: 'https://new.example/blog/feed' } })
+        : okResponse(body)
+
+    const result = await fetchFeed({ url: 'https://old.example/feed', scope: 'interactive' }, mkDeps({ fetchImpl }))
+
+    expect(result.items![0].url).toBe('https://new.example/blog/post/3')
+  })
+
+  it('leaves a full link, and one that cannot be resolved, exactly as published', async () => {
+    const links = ['HTTPS://Odd.example/a b', 'tag:odd,1', 'http://[broken']
+    expect(await urls(links)).toEqual(links)
+  })
+})
