@@ -323,7 +323,8 @@ const KICK_WAIT_CEILING_MS = 100_000
 const CONTROL_SELECTOR =
   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
 /** The ones that use the arrows too. A plain button does not, and Chromium leaves focus on it after a click. */
-const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+const ARROW_CONTROL_SELECTOR =
+  'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"], [role="dialog"], [role="alertdialog"]'
 
 /*
  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning

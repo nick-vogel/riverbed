@@ -290,6 +290,15 @@ describe('Enter and the arrow keys on a focused control', () => {
     expect(sheet()).toBeNull()
   })
 
+  it('leave the selection alone on a button in an open dialog', async () => {
+    await mountReader()
+    await press('j')
+    await click(screen.getByRole('button', { name: 'Add feed' }))
+    screen.getByRole('button', { name: 'Cancel' }).focus()
+    for (const key of ARROWS) expect(await press(key), key).toBe(true)
+    expect(selected()).toBe('item-0')
+  })
+
   it.each([
     ['j', 'item-2'],
     ['k', 'item-0'],
