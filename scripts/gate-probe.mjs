@@ -427,10 +427,9 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
 // acted set it costs loading that whole set — the work AC 6 says this endpoint
 // exists to avoid. A probe that READS those rows without EXCLUDING on them
 // returns the identical `{ hasNew }` body, so the behavioural assertion, which
-// only ever sees an exclusion, is blind to it by construction. The timing
-// comparison in the cost block bounds the TOTAL but cannot name which mechanism
-// spent it, and a 30-feed / 1,500-item fixture is small enough that either read
-// could hide inside the margin. Source is the only instrument for either.
+// only ever sees an exclusion, is blind to it by construction. The cost
+// block below counts the queries and rows of one probe, which catches both. These
+// two source checks name the mechanism.
 {
   const raw = await (await import('node:fs/promises')).readFile('src/lib/newItemsProbe.ts', 'utf8')
   // Strip comments before scanning. The first version of this check failed on
