@@ -79,13 +79,13 @@
 //
 // THE FAST SUBSET (--fast), and why it is derived rather than hand-picked
 //
-// The full suite takes roughly forty minutes, and gate-dot.mjs and
-// gate-probe-poll.mjs account for a large part of it: their windows are
-// specified in minutes and their headers explicitly forbid shortening them,
-// because an earlier version that allowed it produced failures that were pure
-// artifacts — and, worse, could manufacture a false PASS. So the runtime is
-// irreducible, and a suite nobody runs per commit is a suite that stops catching
-// regressions at the commit that caused them.
+// The full suite takes roughly forty minutes. gate-retirement.mjs and gate-dot.mjs
+// wait out windows the app specifies in seconds and minutes, and a wait shortened
+// on the gate's side alone produces failures that are pure artifacts and, worse,
+// can manufacture a false PASS. gate-probe-poll.mjs shows the safe way to make
+// such a gate fast: it moves the page's own clock, so the app's window and the
+// gate's wait still agree. A suite nobody runs per commit is a suite that stops
+// catching regressions at the commit that caused them.
 //
 // Hence two entry points, exactly as the phase plan's risk row prescribes:
 //
@@ -368,7 +368,7 @@ for (const [i, m] of selected.entries()) {
   // could rescue the run would quietly convert real intermittent regressions
   // into green, which is the failure mode retries are notorious for. A red suite
   // stays red; the report just tells you which kind of red it is.
-  // Not retried above RETRY_MAX_MS: the poll and dot gates run for minutes, so a
+  // Not retried above RETRY_MAX_MS: the retirement and dot gates run for minutes, so a
   // genuine regression there would add a second multi-minute run to a 40-minute
   // suite before reporting anything. The recorded timings are already loaded, so
   // the threshold costs nothing to apply.
