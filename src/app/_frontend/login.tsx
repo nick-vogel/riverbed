@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 
 import { MarketingLayout } from '../../components/MarketingLayout'
 import { authClient } from '../../lib/authClient'
-import { friendlyError } from '../../lib/authErrors'
+import { friendlyError, signInLinkError } from '../../lib/authErrors'
 import { authPost } from '../../lib/authPost'
 import { asVoidHandler } from '../../lib/asVoidHandler'
 import { Button } from '@/components/ui/button'
@@ -53,10 +53,33 @@ function Login() {
       .catch(() => {})
   }, [])
 
+  // A sign-in link that did not work comes back here with `?error=`. The value
+  // leaves the address once it is read, so a reload does not repeat the message.
+  useEffect(() => {
+    const address = new URL(window.location.href)
+    const linkError = address.searchParams.get('error')
+    if (!linkError) return
+    address.searchParams.delete('error')
+    window.history.replaceState(window.history.state, '', address)
+    const explain = () => setError(signInLinkError(linkError))
+    // Somebody who is signed in does not need the link. No answer counts as signed out.
+    fetch('/api/users/me', { credentials: 'include' })
+      .then((r) => r.json())
+      .then((j) => {
+        if (j?.user) window.location.href = POST_AUTH_DESTINATION
+        else explain()
+      })
+      .catch(explain)
+  }, [])
+
   const sendMagicLink = async () => {
     setBusy(true)
     setError(null)
-    const r = await authPost('/sign-in/magic-link', { email, callbackURL: POST_AUTH_DESTINATION })
+    const r = await authPost('/sign-in/magic-link', {
+      email,
+      callbackURL: POST_AUTH_DESTINATION,
+      errorCallbackURL: '/login',
+    })
     setBusy(false)
     if (r.ok) setStage('link-sent')
     else setError(friendlyError(r.status, r.message))

@@ -18,3 +18,14 @@ export const friendlyError = (status: number, message?: string): string => {
   if (status === 429) return message || 'Too many attempts. Wait a few minutes and try again.'
   return message || 'Something went wrong. Try again.'
 }
+
+// The copy for a sign-in link that did not work. Better Auth's magic-link plugin
+// sends the visitor to `/login?error=<value>` (`errorCallbackURL` in `login.tsx`).
+// INVALID_TOKEN is its one answer for a link that is expired, used or unknown. Its
+// other values are a user or a session it could not create, and a new address while
+// registration is closed. Anybody can put a value in an address, so the value picks
+// a sentence here and is never shown.
+export const signInLinkError = (value: string): string =>
+  value === 'INVALID_TOKEN'
+    ? 'This sign-in link has expired or was already used. Enter your email to get a new one.'
+    : 'This sign-in link did not work. Enter your email to get a new one.'
