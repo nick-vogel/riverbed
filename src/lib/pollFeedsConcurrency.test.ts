@@ -1,6 +1,7 @@
-import type { Payload, Where } from 'payload'
+import { ValidationError, type Payload, type Where } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { duplicateItemError } from '../test/payloadErrors'
 import { matchesWhere } from './__fixtures__/payloadStandIn'
 import type { FetchResult } from './feedFetcher'
 import { runPerHost } from './hostPool'
@@ -68,7 +69,7 @@ const mkPayload = (feeds: Row[], items: Row[] = [], unsubscribed: Row[] = []) =>
     },
     create: async ({ data }: { data: Row }) => {
       insertAttempts.push(String(data.guidHash))
-      if (items.some((i) => i.feed === data.feed && i.guidHash === data.guidHash)) throw new Error('E11000')
+      if (items.some((i) => i.feed === data.feed && i.guidHash === data.guidHash)) throw duplicateItemError()
       items.push(data)
       return data
     },
@@ -166,6 +167,58 @@ describe('fetchAndPersistFeed guidHash pre-check', () => {
 
     expect(result.newItems).toBe(1)
     expect(db.warnings.join()).toContain('connection reset')
+  })
+})
+
+describe('fetchAndPersistFeed when an item cannot be stored', () => {
+  const feed = { id: 'f1', url: 'https://a.test/f', canonicalUrl: 'https://a.test/f', etag: '"old"' }
+  const newValidators = { etag: '"new"', lastModified: 'Thu, 16 Jul 2026 12:00:00 GMT', resolvedUrl: 'https://a.test/final' }
+
+  it.each([
+    ['a database fault', new Error('connection reset'), 'connection reset'],
+    [
+      'a refused field',
+      new ValidationError({ collection: 'items', errors: [{ message: 'Too long.', path: 'summary' }] }),
+      'summary',
+    ],
+    // The same path as a duplicate, for another reason.
+    [
+      'a refused feed',
+      new ValidationError({ collection: 'items', errors: [{ message: 'This field is required.', path: 'feed' }] }),
+      'feed',
+    ],
+  ])('logs %s, stores the items after it, and keeps the old validators', async (_label, error, reason) => {
+    const db = mkPayload([{ ...feed }])
+    respond = async () => ({ ...ok(['a', 'bad', 'c']), ...newValidators })
+    const create = db.raw.create
+    db.raw.create = async (args) => {
+      if (args.data.guidHash === 'bad') throw error
+      return create(args)
+    }
+
+    const result = await fetchAndPersistFeed(db.payload, feed, 'scheduled')
+
+    expect(db.items.map((i) => i.guidHash)).toEqual(['a', 'c'])
+    expect(result.newItems).toBe(2)
+    expect(db.errors).toHaveLength(1)
+    expect(db.errors[0]).toContain('https://a.test/f')
+    expect(db.errors[0]).toContain('bad')
+    expect(db.errors[0]).toContain(reason)
+    // The next fetch still sends the old ETag, so it gets the body again.
+    expect(db.feeds[0]).toMatchObject({ etag: '"old"', resolvedUrl: 'https://a.test/final' })
+    expect(db.feeds[0].lastModified).toBeUndefined()
+  })
+
+  it('skips a real duplicate silently and stores the new validators', async () => {
+    const db = mkPayload([{ ...feed }])
+    respond = async () => ({ ...ok(['twice', 'twice', 'c']), ...newValidators })
+
+    const result = await fetchAndPersistFeed(db.payload, feed, 'scheduled')
+
+    expect(db.insertAttempts).toEqual(['twice', 'twice', 'c'])
+    expect(result.newItems).toBe(2)
+    expect(db.errors).toEqual([])
+    expect(db.feeds[0]).toMatchObject(newValidators)
   })
 })
 

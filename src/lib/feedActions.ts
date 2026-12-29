@@ -16,6 +16,7 @@ import { fetchAndDiscover, fetchFeed, type FetchResult } from './feedFetcher'
 import { pollJitterMinutes } from './pollJitter'
 import { canonicalizeSubredditUrl, subredditOf, subredditPlaceholderTitle } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
+import { storeFeedItem } from './storeFeedItem'
 
 // Reader-triggered feed creation per the phase-3 access boundary: feeds are
 // found-or-created in system context (readers cannot write the shared
@@ -160,8 +161,6 @@ export const addFeedForUser = async (
               description: fetched.feedDescription,
               siteUrl: fetched.siteUrl,
               resolvedUrl: fetched.resolvedUrl,
-              etag: fetched.etag,
-              lastModified: fetched.lastModified,
               lastPolledAt: new Date().toISOString(),
               lastStatus: fetched.status,
             }
@@ -207,32 +206,30 @@ export const addFeedForUser = async (
     // deliberately bounded. The race-recovered doc reaches here with `reused`
     // true and is the one intended exception: the request that won inserted it
     // milliseconds ago, so there is no older history to backfill, and the
-    // duplicate-key catch below makes seeding the same items twice a no-op.
+    // duplicate answer below makes seeding the same items twice a no-op.
     //
     // A SUBREDDIT ADD SEEDS ZERO ITEMS. There is nothing to seed from, since
     // nothing was fetched. The feed is due immediately (below), so the next
     // cron tick fills it through `fetchAndPersistFeed`'s own item loop, and the
     // floor is set so that fill is visible. This is why the add-flow copy says
     // to expect the first batch within a day rather than straight away.
+    let allStored = true
     for (const item of newestItems(fetched?.items ?? [], postLimit)) {
+      if ((await storeFeedItem(payload, feedDoc, item)) === 'failed') allStored = false
+    }
+    // Written after the seed and not with the feed: once they are stored, an
+    // unchanged feed answers 304, and an item that failed above would never be
+    // offered again. A failed write here only costs the next poll a full read.
+    if (allStored && (fetched?.etag || fetched?.lastModified)) {
       try {
-        await payload.create({
-          collection: 'items',
-          data: {
-            feed: feedDoc.id,
-            guidHash: item.guidHash,
-            guid: item.guid,
-            url: item.url,
-            title: item.title,
-            author: item.author,
-            summary: item.summary,
-            publishedAt: item.publishedAt,
-            extractionStatus: 'none',
-          },
+        await payload.update({
+          collection: 'feeds',
+          id: feedDoc.id,
+          data: { etag: fetched.etag, lastModified: fetched.lastModified },
           overrideAccess: true,
         })
-      } catch {
-        // duplicate-key = already present; idempotent by design
+      } catch (err) {
+        payload.logger.warn(`feed ${canonicalUrl}: could not store its validators (${String(err)})`)
       }
     }
   }
@@ -278,7 +275,7 @@ export const addFeedForUser = async (
         overrideAccess: true,
       })
   // The pool is authoritative, but it can legitimately hold fewer rows than the
-  // publisher exposes: the seed loop swallows every create failure, so a single
+  // publisher exposes: the seed loop steps over every refused create, so a single
   // guidHash collision among the newest entries leaves 24 rows for a limit of
   // 25. `seedFloorFrom` would then see "fewer dated items than the limit",
   // return null, and leave the subscription unfloored FOREVER, so the next poll

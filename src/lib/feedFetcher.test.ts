@@ -619,3 +619,42 @@ describe('fetchFeed: an unparseable body keeps its real HTTP status', () => {
     expect(res.error).toMatch(/ENOTFOUND/)
   })
 })
+
+// One place for whole-feed fetches of a body the publisher got slightly wrong.
+const fetchBody = (body: BodyInit, headers: Record<string, string> = {}, url = 'https://odd.example/feeds/all.xml') =>
+  fetchFeed(
+    { url, scope: 'interactive' },
+    mkDeps({ fetchImpl: async () => new Response(body, { status: 200, headers }) }),
+  )
+const rss = (items: string, channel = '<link>https://odd.example</link>') =>
+  `<?xml version="1.0"?><rss version="2.0"><channel><title>Odd</title>${channel}${items}</channel></rss>`
+const atom = (entries: string) =>
+  `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Odd</title><link href="https://odd.example/"/>${entries}</feed>`
+
+describe('fetchFeed: a very long summary', () => {
+  // Payload refuses a textarea over 40,000 characters, counted as `.length`.
+  it.each([
+    ['RSS', (text: string) => rss(`<item><guid>1</guid><description>${text}</description></item>`)],
+    ['Atom', (text: string) => atom(`<entry><title>1</title><content>${text}</content></entry>`)],
+  ])('is shortened below the limit, and a normal one is not touched (%s)', async (_label, feed) => {
+    const long = 'abcdefghi '.repeat(4_500)
+    const [short] = (await fetchBody(feed('A normal summary.'))).items!
+    const [cut] = (await fetchBody(feed(long))).items!
+
+    expect(short.summary).toBe('A normal summary.')
+    expect(cut.summary!.length).toBeLessThan(40_000)
+    expect(cut.summary!.length).toBeGreaterThan(39_000)
+    expect(long.startsWith(cut.summary!)).toBe(true)
+  })
+
+  it('is never cut through the middle of an emoji', async () => {
+    // Each emoji is two characters, so one of these two puts the cut inside one.
+    const pairs = '\u{1F600}'.repeat(25_000)
+    for (const text of [pairs, `x${pairs}`]) {
+      const [item] = (await fetchBody(rss(`<item><guid>1</guid><description>${text}</description></item>`))).items!
+      expect(item.summary!.length).toBeLessThan(40_000)
+      // Throws on half an emoji.
+      expect(() => encodeURIComponent(item.summary!)).not.toThrow()
+    }
+  })
+})

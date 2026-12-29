@@ -8,6 +8,7 @@ import { pollJitterMinutes } from './pollJitter'
 import { subredditPlaceholderTitleFor } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
 import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
+import { storeFeedItem } from './storeFeedItem'
 import { subscribedFeedIds } from './subscribedFeedIds'
 
 const HOURLY_MINUTES = 60
@@ -239,8 +240,6 @@ export const fetchAndPersistFeed = async (
 
   let newItems = 0
   if (!result.error) {
-    if (result.etag) observation.etag = result.etag
-    if (result.lastModified) observation.lastModified = result.lastModified
     if (result.resolvedUrl) observation.resolvedUrl = result.resolvedUrl
 
     // AC 17's other half: THE SUBREDDIT PLACEHOLDER TITLE SELF-CORRECTS.
@@ -267,7 +266,7 @@ export const fetchAndPersistFeed = async (
     //     to look like some other subreddit's placeholder is never mistaken
     //     for this one's.
     //
-    // Omit-means-unchanged, exactly like the three lines above: when any
+    // Omit-means-unchanged, exactly like the other writes here: when any
     // condition fails the key is simply absent from the partial update, which
     // leaves the stored title alone. Writing null here would blank it.
     //
@@ -282,33 +281,22 @@ export const fetchAndPersistFeed = async (
       }
     }
     const items = result.items ?? []
+    let allStored = true
     const known = await existingGuidHashes(payload, String(feed.id), [...new Set(items.map((i) => i.guidHash))])
     for (const item of items) {
       if (known.has(item.guidHash)) continue
-      try {
-        await payload.create({
-          collection: 'items',
-          data: {
-            feed: String(feed.id),
-            guidHash: item.guidHash,
-            guid: item.guid,
-            url: item.url,
-            title: item.title,
-            author: item.author,
-            summary: item.summary,
-            publishedAt: item.publishedAt,
-            extractionStatus: 'none',
-            // Spread, never `createdByJob: createdByJob`: an untagged caller
-            // must write no key at all, not an explicit undefined/null.
-            ...(createdByJob ? { createdByJob } : {}),
-          },
-          overrideAccess: true,
-        })
-        newItems += 1
-      } catch {
-        // duplicate guidHash: it arrived after the pre-check, or twice in this
-        // document
-      }
+      // `duplicate`: it arrived after the pre-check, or twice in this document.
+      const outcome = await storeFeedItem(payload, feed, item, createdByJob)
+      if (outcome === 'created') newItems += 1
+      if (outcome === 'failed') allStored = false
+    }
+
+    // Only once every item is in. The validators promise the host that this
+    // document has been read, and after that promise an unchanged feed answers
+    // 304, so an item that failed here would never be offered again.
+    if (allStored) {
+      if (result.etag) observation.etag = result.etag
+      if (result.lastModified) observation.lastModified = result.lastModified
     }
   }
 

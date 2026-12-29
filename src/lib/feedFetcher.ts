@@ -671,6 +671,17 @@ export const itemGuidHash = (item: {
   return sha256(`tp:${item.title ?? ''}|${item.isoDate ?? item.pubDate ?? ''}`)
 }
 
+// Below the 40,000 characters Payload allows a textarea with no `maxLength` of its
+// own, which `Items.summary` is. One character over and the whole item is refused.
+const SUMMARY_MAX = 39_999
+
+const shortenSummary = (text: string | undefined): string | undefined => {
+  if (!text || text.length <= SUMMARY_MAX) return text
+  const cut = text.slice(0, SUMMARY_MAX)
+  // A cut inside a surrogate pair leaves half a character, so drop that half.
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+}
+
 const parser = new Parser()
 
 /**
@@ -783,7 +794,7 @@ export const fetchFeed = async (
       url: it.link,
       title: it.title,
       author: it.creator ?? it.author,
-      summary: it.contentSnippet ?? it.summary,
+      summary: shortenSummary(it.contentSnippet ?? it.summary),
       publishedAt: it.isoDate,
     }))
 
