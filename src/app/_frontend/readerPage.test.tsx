@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { UNGROUPED_FOLDER } from '../../lib/ungroupedFolder'
 import { renderDom } from '../../test/renderDom'
+import { MARK_ROUTE } from './readerRoutePaths'
 
 const FEED = 'feed-1'
 const COUNT = 3
@@ -718,7 +719,7 @@ describe('River and a list that moves by itself', () => {
       return this.dataset.testid === 'unread-item' ? new DOMRect(0, topOf(this), 600, CARD) : new DOMRect()
     })
     routes['/app-reader/unread'] = () => Response.json(page())
-    routes['/app-items/mark'] = (_url, init) => {
+    routes[MARK_ROUTE] = (_url, init) => {
       const { itemId } = JSON.parse(String(init?.body)) as { itemId: string }
       marked.push(itemId)
       unread = unread.filter((n) => `item-${n}` !== itemId)
