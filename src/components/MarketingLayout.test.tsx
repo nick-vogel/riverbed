@@ -7,7 +7,7 @@
 // jsdom applies no stylesheet, so both toggles are reachable here at once. Which
 // one is visible at a width is `scripts/gate-features.mjs`'s job.
 
-import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { applyThemePref } from '../providers/Theme/shared'
@@ -29,6 +29,17 @@ describe('the two theme toggles', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Dark theme' })[1])
     expect(pressedThemes()).toEqual(['Dark theme', 'Dark theme'])
+  })
+
+  it('and the page follow a choice made in another tab', async () => {
+    renderDom(<MarketingLayout>page</MarketingLayout>, 1280)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Light theme' })[0])
+
+    // What the other tab does: it writes the key, and this one hears `storage`.
+    window.localStorage.setItem('payload-theme', 'dark')
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'payload-theme' })))
+    expect(pressedThemes()).toEqual(['Dark theme', 'Dark theme'])
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
   })
 
   it('show the choice when the browser blocks storage', () => {
