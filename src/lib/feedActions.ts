@@ -16,7 +16,7 @@ import { fetchAndDiscover, fetchFeed, type FetchResult } from './feedFetcher'
 import { pollJitterMinutes } from './pollJitter'
 import { canonicalizeSubredditUrl, subredditOf, subredditPlaceholderTitle } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
-import { storeFeedItem } from './storeFeedItem'
+import { settleSharedLinks, storeFeedItem } from './storeFeedItem'
 
 // Reader-triggered feed creation per the phase-3 access boundary: feeds are
 // found-or-created in system context (readers cannot write the shared
@@ -214,7 +214,9 @@ export const addFeedForUser = async (
     // floor is set so that fill is visible. This is why the add-flow copy says
     // to expect the first batch within a day rather than straight away.
     let allStored = true
-    for (const item of newestItems(fetched?.items ?? [], postLimit)) {
+    // Settled among the seeded items only, so that one of them always gets the hash of a
+    // shared link. A later poll finds that row, and gives every entry the same hash again.
+    for (const item of settleSharedLinks(newestItems(fetched?.items ?? [], postLimit), new Map())) {
       if ((await storeFeedItem(payload, feedDoc, item)) === 'failed') allStored = false
     }
     // Written after the seed and not with the feed: once they are stored, an

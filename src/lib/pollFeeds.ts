@@ -8,7 +8,7 @@ import { pollJitterMinutes } from './pollJitter'
 import { subredditPlaceholderTitleFor } from './redditCanonical'
 import { isRedditUrl } from './redditHostClass'
 import { REDDIT_INTERVAL_MINUTES, redditNextDueAt } from './redditSchedule'
-import { storeFeedItem } from './storeFeedItem'
+import { settleSharedLinks, storeFeedItem, type StoredItems } from './storeFeedItem'
 import { subscribedFeedIds } from './subscribedFeedIds'
 
 const HOURLY_MINUTES = 60
@@ -104,13 +104,15 @@ const loadFeedClaim = () => (feedClaimModule ??= import('./feedClaim'))
 // caller keeps its duplicate-key catch for an item that lands between this read
 // and its create. That is also why a failed read is logged and not thrown: an
 // empty or partial answer costs some refused inserts, while a throw here would
-// cost the feed its poll and end the whole cycle.
-const existingGuidHashes = async (
+// cost the feed its poll and end the whole cycle. The exception is an Atom entry
+// that shares its link: its hash depends on the stored row, so after a failed read
+// (`complete` is false) the caller must leave it for the next poll.
+const existingItems = async (
   payload: Payload,
   feedId: string,
   hashes: string[],
-): Promise<Set<string>> => {
-  const known = new Set<string>()
+): Promise<{ known: StoredItems; complete: boolean }> => {
+  const known: StoredItems = new Map()
   try {
     for (let i = 0; i < hashes.length; i += GUID_HASH_CHUNK) {
       const existing = await payload.find({
@@ -121,15 +123,16 @@ const existingGuidHashes = async (
         depth: 0,
         limit: 0,
         pagination: false,
-        select: { guidHash: true },
+        select: { guidHash: true, title: true, publishedAt: true },
         overrideAccess: true,
       })
-      for (const doc of existing.docs) known.add(doc.guidHash)
+      for (const doc of existing.docs) known.set(doc.guidHash, doc)
     }
   } catch (err) {
     payload.logger.warn(`poll: guidHash pre-check failed for feed ${feedId} (${String(err)}); inserting without it`)
+    return { known, complete: false }
   }
-  return known
+  return { known, complete: true }
 }
 
 // The shared "fetch + dedupe + observation fields" half of a feed fetch —
@@ -282,8 +285,13 @@ export const fetchAndPersistFeed = async (
     }
     const items = result.items ?? []
     let allStored = true
-    const known = await existingGuidHashes(payload, String(feed.id), [...new Set(items.map((i) => i.guidHash))])
-    for (const item of items) {
+    const hashes = new Set(items.flatMap((i) => (i.sharedLinkHash ? [i.guidHash, i.sharedLinkHash] : [i.guidHash])))
+    const { known, complete } = await existingItems(payload, String(feed.id), [...hashes])
+    for (const item of settleSharedLinks(items, known)) {
+      if (item.sharedLinkHash && !complete) {
+        allStored = false
+        continue
+      }
       if (known.has(item.guidHash)) continue
       // `duplicate`: it arrived after the pre-check, or twice in this document.
       const outcome = await storeFeedItem(payload, feed, item, createdByJob)
