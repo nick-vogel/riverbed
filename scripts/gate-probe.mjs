@@ -557,11 +557,15 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
     summaryMs = Math.min(summaryMs, await timed(() => listRead(costToken)))
   }
 
-  // Documents and index keys Mongo examined for one request, from its profiler. Only
-  // the two large collections: what it reads of the small ones follows how many rows
-  // other gates left there.
+  // Queries are counted in every collection, documents and index keys only in the two
+  // large ones: what a request reads of the small ones follows how many rows other
+  // gates left there. Mongo books a $lookup to the collection the pipeline starts
+  // from, so the pipeline is searched too.
   const profile = db.collection('system.profile')
-  const readsOf = async (fn) => {
+  const large = ['items', 'item-states']
+  const touches = (op, name) =>
+    op.ns === `${db.databaseName}.${name}` || JSON.stringify(op.command?.pipeline ?? []).includes(`"from":"${name}"`)
+  const costOf = async (fn) => {
     await profile.drop()
     await db.command({ profile: 2 })
     try {
@@ -569,11 +573,20 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
     } finally {
       await db.command({ profile: 0 })
     }
-    const ops = await profile.find({ ns: { $in: [`${db.databaseName}.items`, `${db.databaseName}.item-states`] } }).toArray()
-    return ops.reduce((n, op) => n + (op.docsExamined ?? 0) + (op.keysExamined ?? 0), 0)
+    const all = await profile.find().toArray()
+    const ops = all.filter((op) => large.some((name) => touches(op, name)))
+    return {
+      queries: all.length,
+      largeQueries: ops.length,
+      reads: ops.reduce((n, op) => n + (op.docsExamined ?? 0) + (op.keysExamined ?? 0), 0),
+    }
   }
-  const probeReads = await readsOf(() => probe(costCursor, costToken))
-  const summaryReads = await readsOf(() => listRead(costToken))
+  const {
+    queries: probeQueries,
+    largeQueries: probeLargeQueries,
+    reads: probeReads,
+  } = await costOf(() => probe(costCursor, costToken))
+  const { reads: summaryReads } = await costOf(() => listRead(costToken))
   await profile.drop()
 
   console.log(
@@ -587,6 +600,8 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
     probeReads < summaryReads / 20,
     `and cheaper by a real margin, not a hair (${probeReads} item and read-state reads, under a twentieth of the summary's ${summaryReads})`,
   )
+  assert(probeLargeQueries === 1, `the probe asks the items once and the read states never (${probeLargeQueries} queries)`)
+  assert(probeQueries < COST.feeds, `the probe runs no query per feed (${probeQueries} queries for ${COST.feeds} feeds)`)
 
   // AC 6, the read-state half of the query shape, as a real observation (RVBD
   // #106). THIS READER IS THE RIGHT PLACE FOR IT: `computeUnreadSummary` skips
