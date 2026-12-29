@@ -27,6 +27,8 @@ const Parser: typeof ParserType = nativeRequire('rss-parser')
 
 type ParsedItem = {
   guidHash: string
+  /** Set on Atom entries that share a link under different titles. See `settleSharedLinks`. */
+  sharedLinkHash?: string
   guid?: string
   url?: string
   title?: string
@@ -773,7 +775,7 @@ const absoluteLink = (link: string | undefined, base: string | undefined): strin
 }
 
 type AtomEntry = Record<string, unknown[] | undefined>
-type AtomItem = { pubDate?: string }
+type AtomItem = { pubDate?: string; atom?: true }
 
 // `parseItemAtom` is a real method of rss-parser that its types leave out.
 const AtomParser = Parser as unknown as new () => ParserType & { parseItemAtom(entry: AtomEntry): AtomItem }
@@ -799,6 +801,7 @@ class FeedParser extends AtomParser {
       updated: updated === undefined ? entry.updated : undefined,
     })
     item.pubDate ||= published || updated
+    item.atom = true
     return item
   }
 }
@@ -900,14 +903,21 @@ export const fetchFeed = async (
     }
     const siteUrl = textOf(parsed.link)
     const base = linkBase(siteUrl, finalUrl)
+    const firstTitles = new Map<string, string | undefined>()
+    const sharedLinks = new Set<string>()
     const items: ParsedItem[] = ((parsed.items ?? []) as Record<string, unknown>[]).map((it) => {
       const guid = textOf(it.guid)
       const link = textOf(it.link)
       const title = textOf(it.title)
       const isoDate = textOf(it.isoDate)
+      // The RAW link is hashed: the stored hashes were made from it.
+      const guidHash = itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) })
+      if (it.atom && link) {
+        if (!firstTitles.has(guidHash)) firstTitles.set(guidHash, title)
+        else if (firstTitles.get(guidHash) !== title) sharedLinks.add(guidHash)
+      }
       return {
-        // The RAW link is hashed: the stored hashes were made from it.
-        guidHash: itemGuidHash({ guid, link, title, isoDate, pubDate: textOf(it.pubDate) }),
+        guidHash,
         guid,
         url: absoluteLink(link, base),
         title,
@@ -916,6 +926,10 @@ export const fetchFeed = async (
         publishedAt: isoDate,
       }
     })
+    for (const item of items) {
+      // From the hash of the link, so that a long link is not copied for every entry.
+      if (sharedLinks.has(item.guidHash)) item.sharedLinkHash = sha256(`shared:${item.guidHash}|${item.title ?? ''}`)
+    }
 
     return {
       status: res.status,
