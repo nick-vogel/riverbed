@@ -120,3 +120,36 @@ This diff was applied in memory only. With it, the three repro tests and the thr
 ## Verdict
 
 Not ready: one MEDIUM break, finding 1, blocks the merge. There are no other proven breaks.
+
+## Remediation: 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `358e6e1` riverbed#61 pre-PR review 4 finding 1: Drop the dead link message once a new sign-in has started | red to green: `pnpm exec vitest run src/app/_frontend/loginLinkError.test.tsx`, the repro, and live in three browsers | 0 in the page, 2 in the test | proved by execution |
+
+The recommended diff was used as written.
+
+### What was run on the fix
+
+"Live" is this lane's own server, one run per browser and case. The page was opened through a dead link on the real verify route. The delays were added in the browser, and the sends went to the real server.
+
+| Check | Result |
+| --- | --- |
+| `loginLinkError.test.tsx`, 18 tests, 11 of them new | 8 red and 10 green before the fix, 18 green after |
+| The repro, 3 tests | 2 red before the fix, 3 green after |
+| Live, Chromium, Firefox and WebKit: a new link and a new code, with 600 ms on both requests, and with 4 s on the "who is signed in" request | The message appeared in all 12 runs before the fix and in none after |
+| Live, all three: no delay, visitor does nothing | Explained, before and after |
+| Live, all three: the request fails, visitor does nothing | Explained, before and after |
+| Live, all three: the request fails after 4 s, visitor asked for a link | Message before the fix, none after |
+| Live, all three: asked for a link, went back to the email step, waited for the 4 s answer | Message before the fix, none after. The email is not asked for again, and both send buttons are there |
+| Live, Chromium: a passkey that did not complete, then the 4 s answer | The passkey message was replaced before the fix and stays after |
+| `gate-a-methods`, `gate-d-passkey`, `gate-registration-closed` (its own server, registration closed) | All pass |
+| `vitest run`, `tsc --noEmit`, `eslint .`, `gate-optimistic-sources` | 151 files, 2,071 tests pass. All clean |
+
+### Seen and not changed
+
+- A passkey prompt that is still open when the visitor asks for a link can fail later and put "Passkey sign-in did not complete. Use email instead." under "Check your email for the sign-in link." Seen live in Chromium with a passkey route that answers late. The passkey button on `origin/main` has the same handler.
+
+## Approach decisions
+
+- A late answer on the sign-in page: a ref records that the visitor started a sign-in, and the late explanation checks it. A ref and not state, because the pending answer has to read the current value.
