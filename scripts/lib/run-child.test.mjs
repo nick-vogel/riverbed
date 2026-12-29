@@ -44,6 +44,31 @@ describe('runChild', () => {
     expect({ code, signal }).toEqual({ code: null, signal: 'SIGINT' })
   })
 
+  // The signal can come before `spawn` has returned to the launcher: the child is a
+  // process of its own by then. This holds the launcher in that gap for 300 ms.
+  it('passes on a signal that comes while the child is still being started', async () => {
+    const file = launcher('/bin/sh', ['-c', 'echo ready; exec sleep 30'])
+    const slowSpawn = join(mkdtempSync(join(tmpdir(), 'run-child-slow-')), 'slow-spawn.mjs')
+    writeFileSync(
+      slowSpawn,
+      `import childProcess from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+const { spawn } = childProcess
+childProcess.spawn = (...args) => {
+  const child = spawn(...args)
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300)
+  return child
+}
+syncBuiltinESMExports()
+`,
+    )
+    const child = spawn(process.execPath, ['--import', slowSpawn, file], { stdio: ['ignore', 'pipe', 'ignore'] })
+    await once(child.stdout, 'data')
+    child.kill('SIGINT')
+    const [code, signal] = await once(child, 'close')
+    expect({ code, signal }).toEqual({ code: null, signal: 'SIGINT' })
+  })
+
   it('exits 1 and names the command when it cannot start', () => {
     const run = spawnSync(process.execPath, [launcher('/no/such/command', [])], { encoding: 'utf8' })
     expect(run.status).toBe(1)

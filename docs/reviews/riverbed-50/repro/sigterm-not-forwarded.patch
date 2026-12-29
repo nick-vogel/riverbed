@@ -1,0 +1,13 @@
+diff --git a/scripts/lib/run-child.mjs b/scripts/lib/run-child.mjs
+index 83a18d8..b95e115 100644
+--- a/scripts/lib/run-child.mjs
++++ b/scripts/lib/run-child.mjs
+@@ -3,7 +3,7 @@
+ // do exactly this, so they share it.
+ import { spawn } from 'node:child_process'
+ 
+-const FORWARDED = ['SIGINT', 'SIGTERM']
++const FORWARDED = ['SIGINT']
+ 
+ /**
+  * Spawn `command args` and exit as it exits: with its code, or by the same
