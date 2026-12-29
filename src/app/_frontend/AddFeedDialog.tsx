@@ -278,7 +278,7 @@ function AddFeedForm({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && url.trim() && !adding) void submitUrl()
+              if (e.key === 'Enter' && !e.repeat && url.trim() && !adding) void submitUrl()
             }}
             autoFocus
           />
