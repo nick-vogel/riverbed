@@ -119,3 +119,23 @@ describe('the hero video for a visitor who asks for less motion', () => {
     })
   })
 })
+
+// WHAT THIS CANNOT OBSERVE. jsdom loads no stylesheet, so it cannot show which
+// poster is on the page. `scripts/gate-video-embed.mjs` reads that in both themes.
+// No gate lists the posters a visit loads: open `/` in each theme with the network
+// panel on, and see one poster file.
+it('serves both hero posters without choosing one, because the server cannot know the theme', () => {
+  const host = document.createElement('div')
+  host.innerHTML = renderToString(<MarketingBlocks blocks={[{ blockType: 'heroWithVideo', heading: 'Riverbed' }]} />)
+  const frame = host.querySelector('video')!.parentElement!
+  // A custom property loads nothing by itself. A background image loads at once.
+  expect({
+    light: frame.style.getPropertyValue('--poster-light'),
+    dark: frame.style.getPropertyValue('--poster-dark'),
+    chosen: frame.style.backgroundImage,
+  }).toEqual({
+    light: 'url(/video/riverbed-walkthrough-light-poster.jpg)',
+    dark: 'url(/video/riverbed-walkthrough-dark-poster.jpg)',
+    chosen: '',
+  })
+})
