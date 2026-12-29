@@ -1,0 +1,10 @@
+--- a/src/lib/newItemsProbe.ts
++++ b/src/lib/newItemsProbe.ts
+@@ -185,7 +185,6 @@
+       ],
+     },
+     depth: 0,
+-    limit: 1,
+     pagination: false,
+     // `id` is not a selectable key (Payload always returns it), so this selects
+     // the smallest real field. The point is that no body is transferred for a
