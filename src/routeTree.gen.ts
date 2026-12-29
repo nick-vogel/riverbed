@@ -17,6 +17,7 @@ import { Route as AppSaveRouteImport } from './app/app-save'
 import { Route as AppTokensRouteImport } from './app/app-tokens'
 import { Route as AppWaitlistRouteImport } from './app/app-waitlist'
 import { Route as AuthMetaRouteImport } from './app/auth-meta'
+import { Route as HomeRouteImport } from './app/home'
 import { Route as SitemapDotxmlRouteImport } from './app/sitemap[.]xml'
 import { Route as FrontendIndexRouteImport } from './app/_frontend/index'
 import { Route as FrontendSlugRouteImport } from './app/_frontend/$slug'
@@ -84,6 +85,11 @@ const AppWaitlistRoute = AppWaitlistRouteImport.update({
 const AuthMetaRoute = AuthMetaRouteImport.update({
   id: '/auth-meta',
   path: '/auth-meta',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HomeRoute = HomeRouteImport.update({
+  id: '/home',
+  path: '/home',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
@@ -245,6 +251,7 @@ export interface FileRoutesByFullPath {
   '/app-tokens': typeof AppTokensRoute
   '/app-waitlist': typeof AppWaitlistRoute
   '/auth-meta': typeof AuthMetaRoute
+  '/home': typeof HomeRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/$slug': typeof FrontendSlugRoute
   '/account': typeof FrontendAccountRoute
@@ -283,6 +290,7 @@ export interface FileRoutesByTo {
   '/app-tokens': typeof AppTokensRoute
   '/app-waitlist': typeof AppWaitlistRoute
   '/auth-meta': typeof AuthMetaRoute
+  '/home': typeof HomeRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/$slug': typeof FrontendSlugRoute
   '/account': typeof FrontendAccountRoute
@@ -323,6 +331,7 @@ export interface FileRoutesById {
   '/app-tokens': typeof AppTokensRoute
   '/app-waitlist': typeof AppWaitlistRoute
   '/auth-meta': typeof AuthMetaRoute
+  '/home': typeof HomeRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/_frontend/$slug': typeof FrontendSlugRoute
   '/_frontend/account': typeof FrontendAccountRoute
@@ -364,6 +373,7 @@ export interface FileRouteTypes {
     | '/app-tokens'
     | '/app-waitlist'
     | '/auth-meta'
+    | '/home'
     | '/sitemap.xml'
     | '/$slug'
     | '/account'
@@ -402,6 +412,7 @@ export interface FileRouteTypes {
     | '/app-tokens'
     | '/app-waitlist'
     | '/auth-meta'
+    | '/home'
     | '/sitemap.xml'
     | '/$slug'
     | '/account'
@@ -441,6 +452,7 @@ export interface FileRouteTypes {
     | '/app-tokens'
     | '/app-waitlist'
     | '/auth-meta'
+    | '/home'
     | '/sitemap.xml'
     | '/_frontend/$slug'
     | '/_frontend/account'
@@ -482,6 +494,7 @@ export interface RootRouteChildren {
   AppTokensRoute: typeof AppTokensRoute
   AppWaitlistRoute: typeof AppWaitlistRoute
   AuthMetaRoute: typeof AuthMetaRoute
+  HomeRoute: typeof HomeRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   AppFeedsAddRoute: typeof AppFeedsAddRoute
   AppFeedsExportOpmlRoute: typeof AppFeedsExportOpmlRoute
@@ -555,6 +568,13 @@ declare module '@tanstack/react-router' {
       path: '/auth-meta'
       fullPath: '/auth-meta'
       preLoaderRoute: typeof AuthMetaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/home': {
+      id: '/home'
+      path: '/home'
+      fullPath: '/home'
+      preLoaderRoute: typeof HomeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sitemap.xml': {
@@ -838,6 +858,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppTokensRoute: AppTokensRoute,
   AppWaitlistRoute: AppWaitlistRoute,
   AuthMetaRoute: AuthMetaRoute,
+  HomeRoute: HomeRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   AppFeedsAddRoute: AppFeedsAddRoute,
   AppFeedsExportOpmlRoute: AppFeedsExportOpmlRoute,
