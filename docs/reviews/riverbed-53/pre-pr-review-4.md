@@ -151,3 +151,50 @@ The last two rows lean the other way, by too few articles to show a difference. 
 - **Must preserve:** no article moved by the list is marked.
 - **Do not touch:** the record of what is on screen that `95b181f` added.
 - **Proof:** `PAYLOAD_SECRET=lane-only CRON_SECRET=lane node docs/reviews/riverbed-53/repro/reflow-live.mjs chromium "reloads while scrolling"` prints how many were passed and never marked. It is a count that changes from run to run, not a pass or a fail. `BEFORE=1` gives the count without `95b181f`.
+
+## Remediation — 2026-12-29
+
+Scope: finding 1 only. Finding 2 is LOW and stays open, as do the LOW findings of reviews 1 to 3.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `8094f20` riverbed#53 pre-PR review 4 finding 1 | red→green: `readerPage.test.tsx`, `repro/reflow-live.mjs` and the new `repro/shape-live.mjs` in both browsers | 2, on what the recorded place means and on the order of the reports | proved by execution |
+| 2 (LOW) | skipped | | | deferred, not approved for this pass |
+
+No verify agents ran: the brief for this pass ruled out subagents.
+
+**The fix differs from the recommended diff.** That diff forgets every article above the screen when the list changes size, so one scrolled past in the same frame is never marked. It also still marks one article wrongly when the density of the list changes, because the rows shrink a frame before the list does. In `shape-live.mjs` with River on, one run for each case, it failed 7 of 17 cases in Chromium and 6 of 17 in WebKit. It missed 7 of the 47 articles scrolled past while the window was dragged in Chromium, and 9 of 49 in WebKit. The code without any fix failed 10 of the 17 in Chromium and 9 in WebKit.
+
+So River keeps the place of each article on screen, and marks one that ends up above the screen only if the scroll position is past that place. A size change measures the places again, after the reports that are still waiting.
+
+### What was run on the final code
+
+- `shape-live.mjs`: window dragged in steps of 20 px, window in one jump, phone turned, sidebar, grid and list, density, text size, and cards that grow, at rest and while scrolling, River on and off. 38 of 38 in each browser. Grid cards hold no pictures, so a late picture is a 160 px block put into a card.
+- Its cases while scrolling, River on, 16 times each: 96 of 96 in each browser. The text size case 64 more times in Chromium: 64 of 64. Two earlier drafts of the fix failed that case in 7 of 32 and 2 of 32 runs. Both causes have a unit test now.
+- `reflow-live.mjs` 5 of 5 and `reload-paths-live.mjs` 8 of 8, in each browser.
+- Gates, one at a time: retirement, grid, mode, optimistic-mark, swipe-feedback, pwa-touch. All pass.
+- 145 files and 2003 tests, typecheck and lint pass. Seven parts of the fix were taken out in turn, and a unit test failed each time.
+
+### What it costs
+
+The whole size step with 500 cards in the grid, while the window is dragged from 700 to 1280 and back three times in steps of 10 px. One run each, about 350 size changes a run, on a Mac with other work running.
+
+| Browser | p50 | p95 | max |
+| --- | --- | --- | --- |
+| Chromium | 0.5 ms | 0.6 ms | 0.8 ms |
+| Chromium, processor slowed 4 times (490 cards) | 2.2 ms | 3 ms | 4.6 ms |
+| WebKit, whose clock counts whole milliseconds | 0 ms | 1 ms | 6 ms |
+
+It runs when the list changes size, not on a plain scroll. The p50 frame in that drag was 17 ms in Chromium with the fix and 16.7 ms without (one run each, 358 and 348 frames). `shape-live.mjs chromium cost` prints this.
+
+### Notes for the next round
+
+- An article that needs the scroll and the shape change together to leave the screen in one frame can end up read or unread. The repro counts it as `both` and does not judge it.
+- Still open, as the brief says: the scroll position is not corrected, so articles that were on screen can end up above it, unread.
+- `/demo` has its own observer with the old rule and was not changed or checked.
+- `BEFORE=1` and `FIXED=1` in `reflow-live.mjs` rewrite the old code and no longer match it. The default run works.
+- No real phone was used.
+
+## Approach decisions
+
+- Which articles River takes as scrolled past: by the place in the list where each was last on screen, compared with the scroll position. Places are recorded when the observer is made, on every size change and after every visibility report.
