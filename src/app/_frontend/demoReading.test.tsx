@@ -318,6 +318,26 @@ describe('saving from an open article', () => {
   })
 })
 
+// The unread list is not on screen in these two views (riverbed#65).
+describe.each(['nav-outbox', 'nav-recently-read'])('shortcuts, with %s open', (nav) => {
+  it.each([
+    ['m', 'marks no hidden article read'],
+    ['o', 'opens no hidden article'],
+    ['s', 'opens no note on a hidden article'],
+  ])('%s %s', async (key) => {
+    await renderDemo()
+    fireEvent.click(screen.getByTestId(nav))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: STORY })).toBeNull())
+    fireEvent.keyDown(document, { key: 'j' })
+    fireEvent.keyDown(document, { key })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('feed-row-all'))
+    expect(await screen.findByRole('heading', { name: STORY })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: 'Why keep this?' })).toBeNull()
+  })
+})
+
 // The article owns the shortcuts while it is open, as it does in the reader
 // (riverbed#38).
 describe('shortcuts, with an article open', () => {
