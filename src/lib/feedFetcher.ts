@@ -682,7 +682,38 @@ const shortenSummary = (text: string | undefined): string | undefined => {
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
 }
 
-const parser = new Parser()
+type AtomEntry = Record<string, unknown[] | undefined>
+type AtomItem = { pubDate?: string }
+
+// `parseItemAtom` is a real method of rss-parser that its types leave out.
+const AtomParser = Parser as unknown as new () => ParserType & { parseItemAtom(entry: AtomEntry): AtomItem }
+
+/**
+ * rss-parser calls `toISOString()` on an Atom date with no guard, so one entry with
+ * an unreadable date throws and the whole feed is lost. This hides such a date from
+ * it, so that entry alone goes without. The raw text is then put back as `pubDate`,
+ * which is what rss-parser itself does for an RSS date it cannot read: it is not
+ * stored, but it keeps two entries with one title apart in `itemGuidHash`.
+ */
+class FeedParser extends AtomParser {
+  parseItemAtom(entry: AtomEntry): AtomItem {
+    const unreadable = (dates: unknown[] | undefined): string | undefined => {
+      const date = dates?.[0]
+      return typeof date === 'string' && Number.isNaN(new Date(date).getTime()) ? date : undefined
+    }
+    const published = unreadable(entry.published)
+    const updated = unreadable(entry.updated)
+    const item = super.parseItemAtom({
+      ...entry,
+      published: published === undefined ? entry.published : undefined,
+      updated: updated === undefined ? entry.updated : undefined,
+    })
+    item.pubDate ||= published || updated
+    return item
+  }
+}
+
+const parser = new FeedParser()
 
 /**
  * RFC 9110 `Retry-After`, in both permitted forms, resolved against `now`.

@@ -702,3 +702,31 @@ describe('fetchFeed: item hashes stay what they were', () => {
     ])
   })
 })
+
+describe('fetchFeed: an Atom date that cannot be read', () => {
+  it('costs that entry its date only', async () => {
+    const result = await fetchBody(
+      atom(`
+        <entry><title>Good</title><link href="https://odd.example/1"/><published>2026-07-16T12:00:00Z</published></entry>
+        <entry><title>Bad</title><link href="https://odd.example/2"/><published>1 juillet 2026 10h</published></entry>
+        <entry><title>Bad, but updated</title><link href="https://odd.example/3"/><published>hier</published><updated>2026-07-18T00:00:00Z</updated></entry>
+        <entry><title>Both bad</title><link href="https://odd.example/4"/><published>hier</published><updated>demain</updated></entry>`),
+    )
+
+    expect(result.error).toBeUndefined()
+    expect(result.items!.map((item) => [item.title, item.url, item.publishedAt])).toEqual([
+      ['Good', 'https://odd.example/1', '2026-07-16T12:00:00.000Z'],
+      ['Bad', 'https://odd.example/2', undefined],
+      ['Bad, but updated', 'https://odd.example/3', '2026-07-18T00:00:00.000Z'],
+      ['Both bad', 'https://odd.example/4', undefined],
+    ])
+  })
+
+  it('still tells apart two entries with one title and no link', async () => {
+    const result = await fetchBody(
+      atom('<entry><title>Daily</title><published>lundi</published></entry><entry><title>Daily</title><updated>mardi</updated></entry>'),
+    )
+
+    expect(new Set(result.items!.map((item) => item.guidHash)).size).toBe(2)
+  })
+})
