@@ -4527,7 +4527,10 @@ function ReaderPage() {
   // that recycling). "Scrolled fully past" = the item WAS intersecting, then
   // exits with its bottom edge above the scroll container's own top edge —
   // not merely not-intersecting (which also covers "never scrolled to").
-  const wasVisibleRef = useRef(new Map<string, boolean>())
+  // The value is where the row's bottom edge was in the scrolled content. A row
+  // now above the screen was scrolled past only if that place is above it too:
+  // otherwise the page changed shape and moved it there (riverbed#53).
+  const seenBottomRef = useRef(new Map<string, number>())
   const observerRef = useRef<IntersectionObserver | null>(null)
   const stateByIdRef = useRef(stateById)
   stateByIdRef.current = stateById
@@ -5486,32 +5489,44 @@ function ReaderPage() {
 
   useIsomorphicLayoutEffect(() => {
     if (!scrollRef.current) return
-    // Reset the was-visible map whenever the observer is (re)created for a new
-    // feed/view/layout: a stale `true` left from a previously-rendered list plus
-    // a row that re-mounts already above the viewport would otherwise satisfy
+    // Reset what was seen whenever the observer is (re)created for a new
+    // feed/view/layout: a row left from a previously-rendered list that
+    // re-mounts already above the viewport would otherwise satisfy
     // the "scrolled past" test and auto-mark an item the user never passed.
-    wasVisibleRef.current.clear()
+    const seen = seenBottomRef.current
+    seen.clear()
+    const list = scrollRef.current
+    const recordOnScreen = (rows: Iterable<HTMLElement>) => {
+      const screenBox = list.getBoundingClientRect()
+      for (const row of rows) {
+        const box = row.getBoundingClientRect()
+        if (box.bottom >= screenBox.top && box.top <= screenBox.bottom) seen.set(row.dataset.itemId!, box.bottom - screenBox.top + list.scrollTop)
+      }
+    }
+    const mountedRows = () => list.querySelectorAll<HTMLElement>('[data-item-id]')
+    const report = (entries: IntersectionObserverEntry[]) => {
+      for (const entry of entries) {
+        const id = (entry.target as HTMLElement).dataset.itemId
+        if (!id) continue
+        const bottom = entry.boundingClientRect.bottom - (entry.rootBounds?.top ?? 0)
+        if (entry.isIntersecting) {
+          if (!seen.has(id)) seen.set(id, bottom + list.scrollTop)
+          continue
+        }
+        const wasScrolledPast = bottom < 0 && (seen.get(id) ?? Infinity) < list.scrollTop
+        const s = stateByIdRef.current[id]
+        if (wasScrolledPast && defaultModeRef.current === 'river' && !s?.readAt) {
+          autoMarkRead(id)
+        }
+        seen.delete(id)
+      }
+      recordOnScreen([...seen.keys()].flatMap((id) => document.getElementById(`reader-opt-${id}`) ?? []))
+    }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (observerRef.current !== observer) return
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.itemId
-          if (!id) continue
-          if (entry.isIntersecting) {
-            wasVisibleRef.current.set(id, true)
-            continue
-          }
-          const wasVisible = wasVisibleRef.current.get(id)
-          const rootTop = entry.rootBounds?.top ?? 0
-          const scrolledPastUpward = entry.boundingClientRect.bottom < rootTop
-          const s = stateByIdRef.current[id]
-          if (wasVisible && scrolledPastUpward && defaultModeRef.current === 'river' && !s?.readAt) {
-            autoMarkRead(id)
-          }
-          wasVisibleRef.current.set(id, false)
-        }
+        if (observerRef.current === observer) report(entries)
       },
-      { root: scrollRef.current, threshold: 0 },
+      { root: list, threshold: 0 },
     )
     observerRef.current = observer
     // Re-observe rows that are ALREADY mounted when this observer is (re)created.
@@ -5523,18 +5538,27 @@ function ReaderPage() {
     //
     // What is on screen is recorded here, not left to the observer's first report:
     // a row scrolled away before that report would never be marked (riverbed#53).
-    const screenBox = scrollRef.current.getBoundingClientRect()
-    scrollRef.current.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => {
-      const box = el.getBoundingClientRect()
-      if (box.bottom > screenBox.top && box.top < screenBox.bottom) wasVisibleRef.current.set(el.dataset.itemId!, true)
-      observer.observe(el)
+    recordOnScreen(mountedRows())
+    mountedRows().forEach((row) => observer.observe(row))
+    // When the page changes shape, only what is on screen now and what was scrolled
+    // past already stays seen. A browser reports the size before the visibility, so
+    // this is right by the time a row is judged. Reports still waiting are about the
+    // old shape, so they are judged first, by the old places.
+    const reshaped = new ResizeObserver(() => {
+      report(observer.takeRecords())
+      const before = [...seen]
+      seen.clear()
+      recordOnScreen(mountedRows())
+      for (const [id, bottom] of before) if (!seen.has(id) && bottom < list.scrollTop) seen.set(id, bottom)
     })
+    if (list.firstElementChild) reshaped.observe(list.firstElementChild)
     return () => {
+      reshaped.disconnect()
       observer.disconnect()
       // Clear the ref on teardown so a remounted list's `rowRef` callbacks
       // during commit never call `.observe()` on this disconnected observer
       // (which would re-activate it against a detached root and wipe
-      // `wasVisibleRef` with `isIntersecting: false` callbacks).
+      // `seenBottomRef` with `isIntersecting: false` callbacks).
       if (observerRef.current === observer) observerRef.current = null
     }
     // Re-create whenever the scroll container itself could have

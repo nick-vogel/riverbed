@@ -590,16 +590,24 @@ describe('Try again on a failed add', () => {
 // The browser half (real geometry, and WebKit reporting before the page's effects
 // run) is not observable here: `docs/reviews/riverbed-53/repro/adversarial-live.mjs`
 // drives it in Chromium and WebKit, and `scripts/gate-mode.mjs` the plain scroll.
-describe('River and a list that reloads', () => {
+// `repro/shape-live.mjs` there does the same for the page changing shape.
+describe('River and a list that moves by itself', () => {
   const CARD = 100
   const SCREEN = 300
   const TOTAL = 12
   let scrolled: number
+  let columns: number
+  /** Pixels added above every card from this one on. */
+  let grown: { from: number; by: number }
+  let resizes: Set<(entries: unknown[]) => void>
   let unread: number[]
   let marked: string[]
   let observers: Set<ScrollingObserver>
 
-  const topOf = (el: Element) => screen.queryAllByTestId('unread-item').indexOf(el as HTMLElement) * CARD - scrolled
+  const topOf = (el: Element) => {
+    const at = screen.queryAllByTestId('unread-item').indexOf(el as HTMLElement)
+    return Math.floor(at / columns) * CARD + (at >= grown.from ? grown.by : 0) - scrolled
+  }
 
   /** Reports a change of visibility, and the first look at a card, as a browser does. */
   class ScrollingObserver {
@@ -617,7 +625,12 @@ describe('River and a list that reloads', () => {
       this.seen.clear()
       observers.delete(this)
     }
-    look() {
+    /** What a browser has seen and not told the page yet. */
+    private waiting: unknown[] = []
+    takeRecords() {
+      return this.waiting.splice(0) as IntersectionObserverEntry[]
+    }
+    see() {
       const entries = [...this.seen].flatMap(([target, before]) => {
         const top = topOf(target)
         const isIntersecting = top + CARD >= 0 && top <= SCREEN
@@ -625,15 +638,30 @@ describe('River and a list that reloads', () => {
         this.seen.set(target, isIntersecting)
         return [{ target, isIntersecting, rootBounds: { top: 0 }, boundingClientRect: { bottom: top + CARD } }]
       })
-      if (entries.length > 0) this.report(entries as never, this as never)
+      this.waiting.push(...entries)
+    }
+    look() {
+      this.see()
+      const entries = this.takeRecords()
+      if (entries.length > 0) this.report(entries, this as never)
     }
   }
   const look = async () => {
     act(() => observers.forEach((o) => o.look()))
     await advance(50)
   }
-  const scrollTo = async (top: number) => {
+  const setScroll = (top: number) => {
     scrolled = top
+    screen.getByTestId('unread-list').scrollTop = top
+  }
+  const scrollTo = async (top: number) => {
+    setScroll(top)
+    await look()
+  }
+  /** One frame in which the page changes shape: a browser reports sizes first, then visibility. */
+  const reshape = async (change: () => void) => {
+    change()
+    act(() => resizes.forEach((report) => report([])))
     await look()
   }
   /** Always `TOTAL` rows, as All answers above its cap of 500. */
@@ -665,10 +693,26 @@ describe('River and a list that reloads', () => {
 
   beforeEach(() => {
     scrolled = 0
+    columns = 1
+    grown = { from: 0, by: 0 }
     marked = []
     observers = new Set()
+    resizes = new Set()
     unread = Array.from({ length: TOTAL * 3 }, (_, i) => i)
     vi.stubGlobal('IntersectionObserver', ScrollingObserver)
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly report: (entries: unknown[]) => void) {}
+        observe() {
+          resizes.add(this.report)
+        }
+        unobserve() {}
+        disconnect() {
+          resizes.delete(this.report)
+        }
+      },
+    )
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.dataset.testid === 'unread-list') return new DOMRect(0, 0, 600, SCREEN)
       return this.dataset.testid === 'unread-item' ? new DOMRect(0, topOf(this), 600, CARD) : new DOMRect()
@@ -707,11 +751,98 @@ describe('River and a list that reloads', () => {
     })
   })
 
-  it('marks nothing with River off, scrolled or reloaded', async () => {
+  it('leaves the articles on screen unread when another column moves them up', async () => {
+    await mountRiver('grid', 'river')
+    await scrollTo(CARD * 2 + 10)
+    await reshape(() => (columns = 2))
+    expect(marked).toEqual(['item-0', 'item-1'])
+
+    // Two to a row now, so 4 and 5 are the top row on screen.
+    await scrollTo(CARD * 3 + 10)
+    expect(marked).toEqual(['item-0', 'item-1', 'item-4', 'item-5'])
+  })
+
+  it('leaves an article unread that many small changes move off the screen', async () => {
+    await mountRiver('grid', 'river')
+    await scrollTo(CARD + 50)
+    for (let by = 0; by >= -CARD; by -= 5) await reshape(() => (grown = { from: 0, by }))
+    expect(marked).toEqual(['item-0'])
+  })
+
+  // The list's density does this: the rows shrink a frame before the list does.
+  it('leaves an article unread that moves off the screen before the list changes size', async () => {
+    await mountRiver('list', 'river')
+    await scrollTo(CARD * 2 + 10)
+    grown = { from: 0, by: -CARD }
+    await look()
+    expect(marked).toEqual(['item-0', 'item-1'])
+  })
+
+  it('marks an article scrolled past in the frame in which the page also grows', async () => {
+    await mountRiver('grid', 'river')
+    await scrollTo(CARD + 90)
+    await reshape(() => {
+      setScroll(CARD * 2 + 10)
+      grown = { from: 3, by: 40 }
+    })
+    expect(marked).toEqual(['item-0', 'item-1'])
+  })
+
+  it('marks an article scrolled past after the page moved it up on the screen', async () => {
+    await mountRiver('grid', 'river')
+    await scrollTo(CARD * 2 + 10)
+    await reshape(() => (grown = { from: 0, by: -50 }))
+    await scrollTo(CARD * 3 + 60)
+    expect(marked).toEqual(['item-0', 'item-1', 'item-2', 'item-3'])
+  })
+
+  it('marks an article whose arrival on screen was reported late, after more scrolling', async () => {
+    await mountRiver('grid', 'river')
+    // Item 6 comes on screen here, and the page hears of it 50 pixels later.
+    setScroll(CARD * 3)
+    observers.forEach((o) => o.see())
+    await scrollTo(CARD * 3 + 50)
+    await scrollTo(CARD * 7 + 10)
+    expect(marked).toEqual(['item-0', 'item-1', 'item-2', 'item-3', 'item-4', 'item-5', 'item-6'])
+  })
+
+  it('marks an article that the page moved back on screen for a moment, reported after it was passed', async () => {
+    await mountRiver('grid', 'river')
+    await scrollTo(CARD * 2 + 10)
+    await reshape(() => (grown = { from: 0, by: -CARD }))
+    // Item 2 is above the screen and unread. It comes back by 10 pixels.
+    grown = { from: 0, by: -80 }
+    act(() => resizes.forEach((report) => report([])))
+    observers.forEach((o) => o.see())
+    await scrollTo(CARD * 2 + 35)
+    expect(marked).toEqual(['item-0', 'item-1', 'item-2'])
+  })
+
+  it('marks an article scrolled past before the page grew and not reported yet', async () => {
+    await mountRiver('grid', 'river')
+    setScroll(CARD * 2 + 10)
+    observers.forEach((o) => o.see())
+    // Both passed articles are back on screen by the time the page hears of it.
+    await reshape(() => (grown = { from: 0, by: CARD * 2 }))
+    expect(marked).toEqual(['item-0', 'item-1'])
+  })
+
+  it('leaves an article unread that came on screen and was moved off it before the page heard of it', async () => {
+    await mountRiver('grid', 'river')
+    await scrollTo(CARD * 2 + 10)
+    // Item 6 touches the bottom edge, and four to a row puts it above the top one.
+    setScroll(CARD * 3)
+    observers.forEach((o) => o.see())
+    await reshape(() => (columns = 4))
+    expect(marked).toEqual(['item-0', 'item-1'])
+  })
+
+  it('marks nothing with River off, scrolled, reloaded or reshaped', async () => {
     await mountRiver('grid', 'triage')
     await scrollTo(CARD * 2 + 10)
     await click(screen.getByTestId('refresh-scope'))
     await scrollTo(CARD * 4 + 10)
+    await reshape(() => (columns = 2))
     expect(marked).toEqual([])
   })
 })
