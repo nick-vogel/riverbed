@@ -185,3 +185,24 @@ return typeof date === 'string' && Number.isNaN(new Date(date).getTime()) ? date
 ## Verdict
 
 **Not ready to merge.** Three proven breaks: one MEDIUM and two LOW. Finding 1 blocks the merge. Findings 2 and 3 are follow-ups.
+
+## Remediation: 2026-12-28
+
+Scope: finding 1 only. No verify agents: it is MEDIUM and proved by execution, and the round ran without subagents.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `c1ace0d` one feed could take the server down through its links | red to green: 6 new unit cases, the repro test (`-t "relative links"`), and `hostile-links.mjs` with `site39k` and `host` | 5 in the source, replacing 1, and 2 in the tests | proved by execution |
+| 2 and 3 (LOW) | not worked | | | deferred, not approved for this round. Their two repro tests are still red |
+
+- The recommended diff left two holes, so the fix goes further than it. Both are in Approach decisions.
+- Full-size bodies through `fetchFeed` on Node 24 with a 1 GB heap, one run each: `site39k` 0.6 s, `site` 0.3 s, `host` 0.04 s. The control, `ordinary`, takes 0.6 s.
+- The worst bodies tried against the fix, run the same way: 180,000 links under a base of about 1,000 characters (0.8 s, 233 MB of heap), and 6,000 links that start with `//` and a host name of 256 different characters (1.1 s). On Node 26.3.0 the slowest was 180,000 links under a host name of 82 different characters (1.8 s, against 0.8 s on Node 24).
+- 300,000 random links, sites and feed addresses inside the limits give the same result before and after. 107,404 of them were resolved.
+- Typecheck and lint are clean, and 1,996 unit tests pass. `gate-poll` and `gate-feeds-add` pass on this lane's server. The crash in the live poll cycle was not run again.
+
+## Approach decisions
+
+- **The base is chosen once for the feed, and measured after it is written as a URL** (remediation, finding 1). At most 1,024 characters before and after, because a path of 1,000 Chinese characters becomes about 9,000. A site address over the limit gives way to the feed's own address.
+- **A base's host name is at most 253 characters, the most DNS allows.** The base is parsed again for every link. With the length limit alone, a host name of 1,000 different characters took 5.1 s for 2,000 links on Node 24. That is about 460 s for 180,000, as an estimate.
+- **A link is checked the way `new URL` reads it**, without tabs, new lines and leading control characters. Otherwise one such character hides a scheme or a slow host name from the checks.
