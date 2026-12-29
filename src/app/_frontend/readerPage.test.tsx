@@ -82,7 +82,10 @@ const click = async (el: HTMLElement) => {
   await advance(50)
 }
 
-const mountReader = async (scope: { feed: string | null; folder: string | null } = { feed: null, folder: null }) => {
+const mountReader = async (
+  scope: { feed: string | null; folder: string | null } = { feed: null, folder: null },
+  loader: Record<string, unknown> = {},
+) => {
   fixture.loader = {
     themeOverride: 'light',
     layout: 'list',
@@ -93,6 +96,7 @@ const mountReader = async (scope: { feed: string | null; folder: string | null }
     scope,
     cursor: null,
     windowFloor: null,
+    ...loader,
   }
   const { Route } = await import('./reader')
   const ReaderPage = (Route as unknown as { options: { component: React.ComponentType } }).options.component
@@ -580,5 +584,134 @@ describe('Try again on a failed add', () => {
     await advance(500)
     expect(addressField()?.value).toBe(address)
     expect(notices()).toEqual([])
+  })
+})
+
+// The browser half (real geometry, and WebKit reporting before the page's effects
+// run) is not observable here: `docs/reviews/riverbed-53/repro/adversarial-live.mjs`
+// drives it in Chromium and WebKit, and `scripts/gate-mode.mjs` the plain scroll.
+describe('River and a list that reloads', () => {
+  const CARD = 100
+  const SCREEN = 300
+  const TOTAL = 12
+  let scrolled: number
+  let unread: number[]
+  let marked: string[]
+  let observers: Set<ScrollingObserver>
+
+  const topOf = (el: Element) => screen.queryAllByTestId('unread-item').indexOf(el as HTMLElement) * CARD - scrolled
+
+  /** Reports a change of visibility, and the first look at a card, as a browser does. */
+  class ScrollingObserver {
+    private readonly seen = new Map<Element, boolean | null>()
+    constructor(private readonly report: IntersectionObserverCallback) {
+      observers.add(this)
+    }
+    observe(el: Element) {
+      if (!this.seen.has(el)) this.seen.set(el, null)
+    }
+    unobserve(el: Element) {
+      this.seen.delete(el)
+    }
+    disconnect() {
+      this.seen.clear()
+      observers.delete(this)
+    }
+    look() {
+      const entries = [...this.seen].flatMap(([target, before]) => {
+        const top = topOf(target)
+        const isIntersecting = top + CARD >= 0 && top <= SCREEN
+        if (isIntersecting === before) return []
+        this.seen.set(target, isIntersecting)
+        return [{ target, isIntersecting, rootBounds: { top: 0 }, boundingClientRect: { bottom: top + CARD } }]
+      })
+      if (entries.length > 0) this.report(entries as never, this as never)
+    }
+  }
+  const look = async () => {
+    act(() => observers.forEach((o) => o.look()))
+    await advance(50)
+  }
+  const scrollTo = async (top: number) => {
+    scrolled = top
+    await look()
+  }
+  /** Always `TOTAL` rows, as All answers above its cap of 500. */
+  const page = () => ({
+    ...unreadPage(),
+    items: unread.slice(0, TOTAL).map((n) => ({ ...unreadItems()[0], id: `item-${n}`, title: `Article ${n}` })),
+    totalUnread: unread.length,
+  })
+  const mountRiver = async (layout: 'grid' | 'list', defaultMode: 'river' | 'triage') => {
+    const user = { id: 'u1', theme: 'light', defaultMode, layout, density: 'comfortable' }
+    routes['/api/users/me'] = () => Response.json({ user })
+    await mountReader(undefined, { layout, defaultMode, unread: page() })
+    await look()
+  }
+  const reloads: [string, () => Promise<void>][] = [
+    ['Refresh', () => click(screen.getByTestId('refresh-scope'))],
+    [
+      'an add that is still running',
+      async () => {
+        routes['/app-feeds/add'] = () => Response.json({ ok: true, addId: 'pending' })
+        routes['/api/feed-adds/pending'] = () => Response.json({ status: 'running' })
+        await click(screen.getByRole('button', { name: 'Add feed' }))
+        fireEvent.change(screen.getByRole('textbox', { name: 'Feed or site URL' }), { target: { value: 'https://new.invalid/f' } })
+        await click(screen.getByRole('button', { name: 'Subscribe' }))
+        await advance(2_500)
+      },
+    ],
+  ]
+
+  beforeEach(() => {
+    scrolled = 0
+    marked = []
+    observers = new Set()
+    unread = Array.from({ length: TOTAL * 3 }, (_, i) => i)
+    vi.stubGlobal('IntersectionObserver', ScrollingObserver)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'unread-list') return new DOMRect(0, 0, 600, SCREEN)
+      return this.dataset.testid === 'unread-item' ? new DOMRect(0, topOf(this), 600, CARD) : new DOMRect()
+    })
+    routes['/app-reader/unread'] = () => Response.json(page())
+    routes['/app-items/mark'] = (_url, init) => {
+      const { itemId } = JSON.parse(String(init?.body)) as { itemId: string }
+      marked.push(itemId)
+      unread = unread.filter((n) => `item-${n}` !== itemId)
+      return Response.json({ ok: true })
+    }
+  })
+
+  describe.each(['grid', 'list'] as const)('in the %s', (layout) => {
+    it.each(reloads)('leaves the articles on screen unread when %s moves them up', async (_name, reload) => {
+      await mountRiver(layout, 'river')
+      await scrollTo(CARD * 2 + 10)
+      expect(marked).toEqual(['item-0', 'item-1'])
+
+      await reload()
+      expect(rows()[0]).toBe('item-2')
+      await look()
+      expect(marked).toEqual(['item-0', 'item-1'])
+    })
+
+    it.each(reloads)('still marks what is scrolled past right after %s', async (_name, reload) => {
+      await mountRiver(layout, 'river')
+      await scrollTo(CARD + 10)
+      expect(marked).toEqual(['item-0'])
+
+      await reload()
+      // item-1 went above the screen with the reload. item-2 and item-3 stayed on it,
+      // and leave it before the observer has reported on the new list.
+      await scrollTo(CARD * 3 + 10)
+      expect(marked).toEqual(['item-0', 'item-2', 'item-3'])
+    })
+  })
+
+  it('marks nothing with River off, scrolled or reloaded', async () => {
+    await mountRiver('grid', 'triage')
+    await scrollTo(CARD * 2 + 10)
+    await click(screen.getByTestId('refresh-scope'))
+    await scrollTo(CARD * 4 + 10)
+    expect(marked).toEqual([])
   })
 })

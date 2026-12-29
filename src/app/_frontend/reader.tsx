@@ -125,7 +125,7 @@ import {
   removedHeightAbove,
   type RemovedBox,
 } from './readerRemoval'
-import { ReaderVirtualList, type ReaderVirtualizer, type SavedListOffset } from './ReaderVirtualList'
+import { ReaderVirtualList, type ReaderVirtualizer, type SavedListOffset, useIsomorphicLayoutEffect } from './ReaderVirtualList'
 import { RetirementTracePanel } from './RetirementTracePanel'
 import {
   installScrollWitness,
@@ -736,6 +736,7 @@ function ReaderPage() {
   const foldersRef = useRef<FolderRow[]>(folders)
   foldersRef.current = folders
   const loadSeqRef = useRef(0)
+  const [listReads, setListReads] = useState(0)
   const reloadRef = useRef<{ readsLeft: number; done: Promise<void> } | null>(null)
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
@@ -1453,6 +1454,7 @@ function ReaderPage() {
         if (seq !== loadSeqRef.current) return null
         const fresh: UnreadItem[] = j?.items ?? []
         listGenRef.current += 1
+        setListReads((n) => n + 1)
         setItems(fresh)
         if (j?.folders) {
           const sorted = sortFolders(j.folders)
@@ -5482,7 +5484,7 @@ function ReaderPage() {
     }
   }, [])
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!scrollRef.current) return
     // Reset the was-visible map whenever the observer is (re)created for a new
     // feed/view/layout: a stale `true` left from a previously-rendered list plus
@@ -5518,7 +5520,15 @@ function ReaderPage() {
     // leave the currently on-screen rows unobserved until they remount, and River
     // would stop auto-marking them mid-scroll. observe() is idempotent, so this
     // never double-counts against rowRef's own mount-time observe.
-    scrollRef.current.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => observer.observe(el))
+    //
+    // What is on screen is recorded here, not left to the observer's first report:
+    // a row scrolled away before that report would never be marked (riverbed#53).
+    const screenBox = scrollRef.current.getBoundingClientRect()
+    scrollRef.current.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => {
+      const box = el.getBoundingClientRect()
+      if (box.bottom > screenBox.top && box.top < screenBox.bottom) wasVisibleRef.current.set(el.dataset.itemId!, true)
+      observer.observe(el)
+    })
     return () => {
       observer.disconnect()
       // Clear the ref on teardown so a remounted list's `rowRef` callbacks
@@ -5532,7 +5542,7 @@ function ReaderPage() {
     // first load `scrollRef.current` is null until the item list actually
     // renders (the "Loading…" state renders no scroll container at all),
     // and this effect does not otherwise re-run once data arrives.
-  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length])
+  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length, listReads])
 
   // Stable, because React detaches and re-attaches a ref callback whose identity
   // changed, which would re-observe every mounted row on every page render.
