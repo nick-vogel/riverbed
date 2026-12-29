@@ -64,6 +64,7 @@ const unreadPage = () => ({ items: unreadItems(), folders: unreadTree(), totalUn
 
 type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>
 let routes: Record<string, Handler>
+let requests: string[]
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
@@ -92,10 +93,12 @@ const mountReader = async () => {
   await advance(100)
 }
 
+const selected = () => screen.queryAllByTestId('unread-item').find((el) => el.getAttribute('aria-selected') === 'true')?.dataset.itemId
 const sheet = () => screen.queryByTestId('article-sheet')
 const openId = () => sheet()?.dataset.itemId ?? null
 
 beforeEach(() => {
+  requests = []
   routes = {
     '/api/users/me': () =>
       Response.json({ user: { id: 'u1', theme: 'light', defaultMode: 'triage', layout: 'list', density: 'comfortable' } }),
@@ -116,6 +119,7 @@ beforeEach(() => {
   )
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
+    requests.push(url.pathname + url.search)
     return (routes[url.pathname] ?? (() => Response.json({ ok: true })))(url, init)
   })
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(800)
@@ -203,4 +207,32 @@ describe('an article answer that arrives late', () => {
     await held[0].fail()
     expect(within(sheet()!).queryByText('first words')).not.toBeNull()
   })
+})
+
+describe('a shortcut key held with another key', () => {
+  it.each([['Cmd', { metaKey: true }], ['Ctrl', { ctrlKey: true }], ['Alt', { altKey: true }]])(
+    'is left to the browser with %s, in the list and in an open article',
+    async (_name, held) => {
+      await mountReader()
+      // Shift is not one of them: the letters have always worked in either case.
+      await press('J', { shiftKey: true })
+      await press('J', { shiftKey: true })
+      expect(selected()).toBe('item-1')
+      requests = []
+      for (const key of ['j', 'k', 'ArrowLeft', 'ArrowRight', 'm', 's', 'o', 'Enter']) {
+        expect(await press(key, held), key).toBe(true)
+      }
+      expect(selected()).toBe('item-1')
+      expect(sheet()).toBeNull()
+      expect(screen.queryByTestId('why-input')).toBeNull()
+      expect(requests).toEqual([])
+
+      await press('Enter')
+      requests = []
+      for (const key of ['ArrowLeft', 'ArrowRight', 'm', 's']) expect(await press(key, held), key).toBe(true)
+      expect(openId()).toBe('item-1')
+      expect(screen.queryByTestId('why-input')).toBeNull()
+      expect(requests).toEqual([])
+    },
+  )
 })

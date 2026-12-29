@@ -5490,6 +5490,9 @@ function ReaderPage() {
         return
       }
       if (inField) return
+      // Cmd, Ctrl and Alt make it the browser's shortcut (Save, Back). Shift does
+      // not: the letters below are matched in either case.
+      if (e.metaKey || e.ctrlKey || e.altKey) return
       // reader-v4: keyboard nav operates on the ACTIVE list — the reading list in
       // the unread/feed/folder views, the Recently Read list in the history view
       // (which previously had no keyboard nav at all).
