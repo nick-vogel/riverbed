@@ -767,6 +767,24 @@ describe('fetchFeed: an element with attributes and no text', () => {
     expect(result.items).toHaveLength(2)
     for (const { title, url, author } of result.items!) expect([title, url, author]).toEqual([undefined, undefined, undefined])
   })
+
+  it("is read as absent in the feed's own fields too", async () => {
+    const untitled = await fetchBody(
+      '<feed xmlns="http://www.w3.org/2005/Atom"><title type="text"></title><entry><title>One</title></entry></feed>',
+    )
+    expect([untitled.items?.length, untitled.feedTitle]).toEqual([1, undefined])
+
+    const channel = await fetchBody(rss('<item><guid>1</guid></item>', '<description type="html"/><link rel="x"/>'))
+    expect([channel.items?.length, channel.feedTitle]).toEqual([1, 'Odd'])
+    expect([channel.feedDescription, channel.siteUrl]).toEqual([undefined, undefined])
+  })
+
+  it("keeps a feed's title and description when they have both attributes and text", async () => {
+    const atomFeed = await fetchBody('<feed xmlns="http://www.w3.org/2005/Atom"><title type="text">Odd</title></feed>')
+    expect(atomFeed.feedTitle).toBe('Odd')
+    const channel = await fetchBody(rss('', '<description type="html">About</description>'))
+    expect(channel.feedDescription).toBe('About')
+  })
 })
 
 describe('fetchFeed: a relative item link', () => {
