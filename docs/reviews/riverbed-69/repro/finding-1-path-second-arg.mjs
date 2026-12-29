@@ -37,8 +37,7 @@ try {
   }
 
   for (const args of [
-    ['gate-poll', 'verify-persist'],
-    ['gate-poll', '--fast', 'two words'],
+    ['gate-poll', '--fast', '--case=two words'],
     ['gate-poll', '--case=gate-dot'],
   ]) {
     check(`preserves single-gate ${JSON.stringify(args)}`, () => {

@@ -15,9 +15,12 @@ import { join } from 'node:path'
 
 const GATE_NAME = /^gate-[a-z0-9-]+$/
 
-const bareName = (arg) => (arg.endsWith('.mjs') ? arg.slice(0, -4) : arg)
+// The only gates that take a word with no dash. Any other bare word after a gate has to
+// name a gate: most gates ignore a word they do not know, so a misspelled second gate
+// would be skipped and the run would still pass.
+const MODES = { 'gate-b-flag': ['open', 'closed'], 'gate-c-limits': ['trip', 'verify-persist'] }
 
-const looksLikeGate = (arg) => !arg.startsWith('-') && (/(?:^|\/)gate-/.test(arg) || arg.endsWith('.mjs'))
+const bareName = (arg) => (arg.endsWith('.mjs') ? arg.slice(0, -4) : arg)
 
 /** The path of the gate called `name`. Throws on anything that is not an existing gate. */
 export function gateFile({ root, name: arg }) {
@@ -32,8 +35,9 @@ export function gateFile({ root, name: arg }) {
 
 /**
  * The argument list of a gate run. One gate: this node, the gate, and the gate's own
- * arguments. A second gate name makes it a list, which takes gate names only: a flag
- * there could be meant for any of them. Throws on anything that is not an existing gate.
+ * arguments. A bare word that is not the gate's mode makes it a list, which takes gate
+ * names only: a flag there could be meant for any of them. Throws on anything that is
+ * not an existing gate.
  */
 export function gateArgv({ root, execPath, argv }) {
   if (argv.length === 0) {
@@ -41,7 +45,8 @@ export function gateArgv({ root, execPath, argv }) {
   }
   const [first, ...rest] = argv
   const file = gateFile({ root, name: first })
-  if (!rest.some(looksLikeGate)) return [execPath, file, ...rest]
+  const words = MODES[bareName(first)]?.includes(rest[0]) ? rest.slice(1) : rest
+  if (words.every((arg) => arg.startsWith('-'))) return [execPath, file, ...rest]
   const flag = rest.find((arg) => arg.startsWith('-'))
   if (flag) throw new Error(`${flag} cannot go with several gates. Run the gate that takes it on its own.`)
   for (const name of rest) gateFile({ root, name })

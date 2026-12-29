@@ -14,15 +14,17 @@ const root = mkdtempSync(join(tmpdir(), 'gate-launch-'))
 mkdirSync(join(root, 'scripts'))
 writeFileSync(join(root, 'scripts', 'gate-poll.mjs'), '')
 writeFileSync(join(root, 'scripts', 'gate-dot.mjs'), '')
+writeFileSync(join(root, 'scripts', 'gate-b-flag.mjs'), '')
+writeFileSync(join(root, 'scripts', 'gate-c-limits.mjs'), '')
 const NODE = '/opt/node/bin/node'
 
 describe('gateArgv', () => {
   it('runs the named gate under this node, with its arguments', () => {
-    expect(gateArgv({ root, execPath: NODE, argv: ['gate-poll', '--fast', 'two words'] })).toEqual([
+    expect(gateArgv({ root, execPath: NODE, argv: ['gate-poll', '--fast', '--case=two words'] })).toEqual([
       NODE,
       join(root, 'scripts', 'gate-poll.mjs'),
       '--fast',
-      'two words',
+      '--case=two words',
     ])
   })
 
@@ -61,12 +63,14 @@ describe('gateArgv', () => {
     ])
   })
 
-  it('leaves a word that is not a gate name to the gate, as its own argument', () => {
-    expect(gateArgv({ root, execPath: NODE, argv: ['gate-poll', 'verify-persist'] })).toEqual([
-      NODE,
-      join(root, 'scripts', 'gate-poll.mjs'),
-      'verify-persist',
-    ])
+  it.each([
+    ['gate-b-flag', 'open'],
+    ['gate-b-flag', 'closed'],
+    ['gate-c-limits', 'trip'],
+    ['gate-c-limits.mjs', 'verify-persist'],
+  ])('leaves the mode word of %s to it: %s', (gate, mode) => {
+    const file = join(root, 'scripts', `${gate.replace('.mjs', '')}.mjs`)
+    expect(gateArgv({ root, execPath: NODE, argv: [gate, mode] })).toEqual([NODE, file, mode])
   })
 
   // Refused here, before anything runs: a typo in the last name of a long list would
@@ -76,12 +80,32 @@ describe('gateArgv', () => {
     expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-poll', 'gate-dot', 'env'] })).toThrow(/not a gate/)
   })
 
-  it.each(['scripts/gate-dot.mjs', 'scripts/gate-dot', '../gate-dot', 'gate-dot.js', 'other.mjs'])(
+  it.each([
+    'scripts/gate-dot.mjs',
+    'scripts/gate-dot',
+    '../gate-dot',
+    'gate-dot.js',
+    'other.mjs',
+    'other.js',
+    'dot',
+    'dott',
+    'Gate-dot',
+    'gate_dot',
+    './dot',
+    'scripts/with-env',
+    'verify-persist',
+    '',
+  ])(
     'refuses %s as a second gate, rather than handing it to the first one',
     (second) => {
       expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-poll', second] })).toThrow(/not a gate/)
     },
   )
+
+  it('refuses a mode word the gate does not have', () => {
+    expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-b-flag', 'opne'] })).toThrow(/not a gate/)
+    expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-b-flag', 'open', 'dot'] })).toThrow(/not a gate/)
+  })
 
   it('leaves a flag that names a gate to the gate, as its own argument', () => {
     expect(gateArgv({ root, execPath: NODE, argv: ['gate-poll', '--case=gate-dot'] })).toEqual([
@@ -93,6 +117,7 @@ describe('gateArgv', () => {
 
   it('refuses a flag beside several gates, which could be meant for any of them', () => {
     expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-poll', 'gate-dot', '--list'] })).toThrow(/--list cannot go with several gates/)
+    expect(() => gateArgv({ root, execPath: NODE, argv: ['gate-poll', '--fast', 'dot'] })).toThrow(/--fast cannot go with several gates/)
   })
 
   it('refuses an empty argument list', () => {

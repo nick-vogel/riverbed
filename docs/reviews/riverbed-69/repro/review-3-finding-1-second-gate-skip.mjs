@@ -32,6 +32,7 @@ try {
     `import { writeFileSync } from 'node:fs'\nwriteFileSync('poll-ran.txt', 'yes')\nconsole.log('poll ok')\n`,
   )
   writeFileSync(join(root, 'scripts', 'gate-dot.mjs'), 'process.exit(1)\n')
+  writeFileSync(join(root, 'scripts', 'gate-c-limits.mjs'), '')
 
   const env = { ...process.env, FOO: 'ok', SOPS_ENV_DIR: noSops }
   const badSeconds = ['dot', 'Gate-dot', 'gate_dot', 'scripts/with-env', './dot', 'other.js']
@@ -54,9 +55,9 @@ try {
     }
   }
 
-  for (const kept of [['gate-poll', 'verify-persist'], ['gate-poll', '--case=gate-dot']]) {
+  for (const kept of [['gate-c-limits', 'verify-persist'], ['gate-poll', '--case=gate-dot']]) {
     const argv = gateArgv({ root, execPath: process.execPath, argv: kept })
-    if (argv[1] !== join(root, 'scripts', 'gate-poll.mjs') || argv[2] !== kept[1]) {
+    if (argv[1] !== join(root, 'scripts', `${kept[0]}.mjs`) || argv[2] !== kept[1]) {
       console.error(`WRONG: single-gate arg ${JSON.stringify(kept)} was not preserved: ${JSON.stringify(argv)}`)
       failed += 1
     } else {
