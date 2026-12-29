@@ -215,6 +215,7 @@ describe('fetchAndDiscover', () => {
     ['an empty href, then a good link', `<link ${FEED} href=""><link ${FEED} href="/feed">`, '/feed'],
     ['a blank href, then a good link', `<link ${FEED} href=" "><link ${FEED} href="/feed">`, '/feed'],
     ['a broken address, then a good link', `<link ${FEED} href="http://&#91;"><link ${FEED} href="/feed">`, '/feed'],
+    ['a number code in the type', '<link rel="alternate" type="application/rss&#43;xml" href="/feed">', '/feed'],
   ])('reads the feed address: %s', async (_label, html, path) => {
     expect(await discoverIn(html)).toEqual({ feedUrl: `https://example.com${path}` })
   })

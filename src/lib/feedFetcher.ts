@@ -971,7 +971,7 @@ export const fetchAndDiscover = async (
     const linkTags = body.match(/<link\b[^>]*>/gi) ?? []
     for (const tag of linkTags) {
       if (!/rel=["']?alternate["']?/i.test(tag)) continue
-      if (!/application\/(rss|atom)\+xml/i.test(tag)) continue
+      if (!/application\/(rss|atom)\+xml/i.test(decodeEntities(tag))) continue
       const href = hrefOf(tag)
       if (href && URL.canParse(href, finalUrl)) return { feedUrl: new URL(href, finalUrl).toString() }
     }
