@@ -21,6 +21,24 @@ describe('users auth', () => {
   })
 })
 
+// `REGISTRATION_OPEN` only reaches Better Auth. Open create access here let anyone
+// POST an email and a password to `/api/users` and sign in, with registration closed.
+describe('users create access', () => {
+  const canCreate = (user: { role?: string } | null) => Users.access!.create!({ req: { user } } as never)
+
+  it('refuses an anonymous caller', () => {
+    expect(canCreate(null)).toBe(false)
+  })
+
+  it('refuses a signed-in reader', () => {
+    expect(canCreate({ role: 'reader' })).toBe(false)
+  })
+
+  it('allows an admin', () => {
+    expect(canCreate({ role: 'admin' })).toBe(true)
+  })
+})
+
 describe('assignRoleOnCreate', () => {
   it('counts every user, because an anonymous first-register cannot read the collection', async () => {
     const { count, req, result } = run(0)

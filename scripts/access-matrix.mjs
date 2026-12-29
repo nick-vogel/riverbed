@@ -125,7 +125,7 @@ const stamp = Date.now()
 // and that is the run you repeat while debugging.
 const cleanupRun = onExitCleanupFixtures({
   feeds: new RegExp(`matrix\\.invalid/f[0-9]+-${stamp}`),
-  users: new RegExp(`^matrix-pwless-${stamp}@`),
+  users: new RegExp(`^matrix-(pwless|signup-[a-z]+)-${stamp}@`),
 })
 
 const mkFeed = async (n) =>
@@ -387,6 +387,22 @@ const r1Users = (await api('GET', '/users?limit=100', { token: r1Token })).json
 assert((r1Users?.docs ?? []).every((d) => String(d.id) === String(r1Id)), 'reader user list is limited to self')
 const readAdminDoc = await api('GET', `/users/${adminId}`, { token: r1Token })
 assert([403, 404].includes(readAdminDoc.status) || readAdminDoc.json?.id === undefined, `reader cannot read the admin user doc (${readAdminDoc.status})`)
+
+// Only an admin creates a user through Payload's own API. `REGISTRATION_OPEN` reaches
+// Better Auth and not this route, so open access here is a password sign-up that
+// ignores a closed registration. The login is checked too: a refusal that still wrote
+// the row would leave a working account.
+for (const [label, token, allowed] of [
+  ['anonymous', undefined, false],
+  ['reader', r1Token, false],
+  ['admin', adminToken, true],
+]) {
+  const creds = { email: `matrix-signup-${label}-${stamp}@riverbed.test`, password: 'matrix-signup-pw-1' }
+  const created = await api('POST', '/users', { token, body: { ...creds, name: 'Matrix signup' } })
+  assert(created.status === (allowed ? 201 : 403), `${label} POST /api/users is ${allowed ? 'accepted' : 'refused'} (${created.status})`)
+  const canLogIn = Boolean(await login(creds))
+  assert(canLogIn === allowed, `the account from the ${label} POST ${allowed ? 'can' : 'cannot'} log in`)
+}
 
 // Ownership re-homing: an owner PATCHing their OWN doc may never move it to
 // another tenant (field access + forceOwnUser both guard this).
