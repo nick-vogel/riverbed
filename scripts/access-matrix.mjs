@@ -383,6 +383,36 @@ await api('DELETE', `/posts/${draftPost.id}`, { token: adminToken })
 await api('DELETE', `/marketing-pages/${publishedPage.id}`, { token: adminToken })
 await api('DELETE', `/marketing-pages/${draftPage.id}`, { token: adminToken })
 
+// --- media: anyone reads, only an admin writes ------------------------------
+// A real 1x1 PNG, because the upload path runs the image through sharp.
+const uploadMedia = async (token, alt) => {
+  const form = new FormData()
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  form.append('file', new Blob([png], { type: 'image/png' }), `matrix-${stamp}.png`)
+  form.append('_payload', JSON.stringify({ alt }))
+  const res = await fetch(`${BASE}/api/media`, {
+    method: 'POST',
+    headers: token ? { Authorization: `JWT ${token}` } : {},
+    body: form,
+  })
+  return { status: res.status, doc: (await res.json().catch(() => null))?.doc }
+}
+const adminMedia = await uploadMedia(adminToken, 'matrix admin upload')
+assert(adminMedia.status === 201 && Boolean(adminMedia.doc?.id), `admin uploads media (${adminMedia.status})`)
+const readerMediaCreate = await uploadMedia(r1Token, 'matrix reader upload')
+assert(readerMediaCreate.status === 403, `reader cannot upload media (${readerMediaCreate.status})`)
+const anonMediaCreate = await uploadMedia(null, 'matrix anonymous upload')
+assert(anonMediaCreate.status === 403, `anonymous cannot upload media (${anonMediaCreate.status})`)
+const readerMediaUpdate = await api('PATCH', `/media/${adminMedia.doc?.id}`, { token: r1Token, body: { alt: 'hijacked' } })
+assert(readerMediaUpdate.status === 403, `reader cannot update media (${readerMediaUpdate.status})`)
+const readerMediaDelete = await api('DELETE', `/media/${adminMedia.doc?.id}`, { token: r1Token })
+assert(readerMediaDelete.status === 403, `reader cannot delete media (${readerMediaDelete.status})`)
+const anonMediaRead = await api('GET', `/media/${adminMedia.doc?.id}`)
+assert(anonMediaRead.json?.alt === 'matrix admin upload', `anonymous still reads the unchanged media (${anonMediaRead.status})`)
+for (const doc of [adminMedia.doc, readerMediaCreate.doc, anonMediaCreate.doc]) {
+  if (doc?.id) await api('DELETE', `/media/${doc.id}`, { token: adminToken })
+}
+
 const r1Users = (await api('GET', '/users?limit=100', { token: r1Token })).json
 assert((r1Users?.docs ?? []).every((d) => String(d.id) === String(r1Id)), 'reader user list is limited to self')
 const readAdminDoc = await api('GET', `/users/${adminId}`, { token: r1Token })
