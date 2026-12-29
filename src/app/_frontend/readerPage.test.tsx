@@ -74,6 +74,10 @@ const press = async (key: string, init: KeyboardEventInit = {}) => {
   await advance(50)
   return left
 }
+const click = async (el: HTMLElement) => {
+  fireEvent.click(el)
+  await advance(50)
+}
 
 const mountReader = async () => {
   fixture.loader = {
@@ -284,4 +288,36 @@ describe('Enter and the arrow keys on a focused control', () => {
     await press('Enter')
     expect(openId()).toBe('item-2')
   })
+})
+
+describe('the shortcuts in a view with no article list', () => {
+  it.each(['Settings', 'Outbox', 'Manage feeds', 'Account'])(
+    'do nothing in %s, and work again in Recently read',
+    async (view) => {
+      const [first, second] = unreadItems()
+      routes['/app-reader/recently-read'] = () =>
+        Response.json({ items: [first, second].map((i) => ({ ...i, readAt: '2026-03-02T00:00:00.000Z' })) })
+      await mountReader()
+      await press('j')
+      await click(screen.getByRole('button', { name: view }))
+      expect(screen.queryByTestId('unread-list')).toBeNull()
+      requests = []
+
+      for (const key of ['m', 's', 'o', 'Enter', 'j', 'ArrowRight']) expect(await press(key), key).toBe(true)
+      expect(sheet()).toBeNull()
+      expect(requests.filter((r) => r.startsWith('/app-items/'))).toEqual([])
+
+      const recentlyRead = screen.getByRole('button', { name: 'Recently read' })
+      await click(recentlyRead)
+      recentlyRead.focus()
+      await press('j')
+      await press('j')
+      await press('Enter')
+      expect(openId()).toBe('item-1')
+      await press('ArrowLeft')
+      expect(openId()).toBe('item-0')
+      await press('s')
+      expect(screen.queryByTestId('why-input')).not.toBeNull()
+    },
+  )
 })

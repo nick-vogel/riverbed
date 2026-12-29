@@ -5505,7 +5505,10 @@ function ReaderPage() {
       // reader-v4: keyboard nav operates on the ACTIVE list — the reading list in
       // the unread/feed/folder views, the Recently Read list in the history view
       // (which previously had no keyboard nav at all).
+      // Every other view shows no list, and its rows and selection are only hidden.
+      // The open article's own keys go through from any view.
       const inHistory = view === 'history'
+      if (!openItem && !inHistory && view !== 'unread') return
       const items = inHistory ? history : visibleItems
       if (items.length === 0) return
       const selectAt = (idx: number) => {
