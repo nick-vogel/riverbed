@@ -1,6 +1,6 @@
 import type { CollectionBeforeChangeHook, CollectionConfig } from 'payload'
 
-import { adminOrSelf, isAdminUser } from '../../access/roles'
+import { adminOrSelf, isAdmin, isAdminUser } from '../../access/roles'
 
 // First registered user becomes the admin; everyone after is a reader. Only an
 // admin may hand out roles; a non-admin's submitted role is always overridden.
@@ -28,13 +28,17 @@ export const Users: CollectionConfig = {
   slug: 'users',
   access: {
     admin: ({ req }) => isAdminUser(req),
-    // Open registration; Phase 2 adds the REGISTRATION_OPEN gate + rate limits.
-    create: () => true,
+    // Sign-up is Better Auth's job, where REGISTRATION_OPEN and the rate limits
+    // apply. Its users doc (`ensurePayloadUser`) and Payload's first-register both
+    // override access, so neither needs this open.
+    create: isAdmin,
     // The epic's one privilege widening (spec AC23): a reader may delete
     // themselves, driven by Better Auth's deleteUser cascade in
     // src/lib/accountDelete.ts. Admin-or-self and nothing broader.
     delete: adminOrSelf,
     read: adminOrSelf,
+    // Payload's default allows every signed-in user of the admin collection, readers included.
+    unlock: isAdmin,
     update: adminOrSelf,
   },
   admin: {

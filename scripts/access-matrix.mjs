@@ -125,7 +125,7 @@ const stamp = Date.now()
 // and that is the run you repeat while debugging.
 const cleanupRun = onExitCleanupFixtures({
   feeds: new RegExp(`matrix\\.invalid/f[0-9]+-${stamp}`),
-  users: new RegExp(`^matrix-pwless-${stamp}@`),
+  users: new RegExp(`^matrix-(pwless|signup-[a-z]+)-${stamp}@`),
 })
 
 const mkFeed = async (n) =>
@@ -387,6 +387,58 @@ const r1Users = (await api('GET', '/users?limit=100', { token: r1Token })).json
 assert((r1Users?.docs ?? []).every((d) => String(d.id) === String(r1Id)), 'reader user list is limited to self')
 const readAdminDoc = await api('GET', `/users/${adminId}`, { token: r1Token })
 assert([403, 404].includes(readAdminDoc.status) || readAdminDoc.json?.id === undefined, `reader cannot read the admin user doc (${readAdminDoc.status})`)
+
+// Only an admin creates a user through Payload's own API. `REGISTRATION_OPEN` reaches
+// Better Auth and not this route, so open access here is a password sign-up that
+// ignores a closed registration. The login is checked too: a refusal that still wrote
+// the row would leave a working account.
+for (const [label, token, allowed] of [
+  ['anonymous', undefined, false],
+  ['reader', r1Token, false],
+  ['admin', adminToken, true],
+]) {
+  const creds = { email: `matrix-signup-${label}-${stamp}@riverbed.test`, password: 'matrix-signup-pw-1' }
+  const created = await api('POST', '/users', { token, body: { ...creds, name: 'Matrix signup' } })
+  assert(created.status === (allowed ? 201 : 403), `${label} POST /api/users is ${allowed ? 'accepted' : 'refused'} (${created.status})`)
+  const canLogIn = Boolean(await login(creds))
+  assert(canLogIn === allowed, `the account from the ${label} POST ${allowed ? 'can' : 'cannot'} log in`)
+}
+
+// Only an admin clears a failed-login lock. Anyone else who can clear one can guess a
+// password forever, and an answer that differs by address says which emails have an
+// account. The account is the one the admin made above, locked here by wrong passwords.
+{
+  const locked = { email: `matrix-signup-admin-${stamp}@riverbed.test`, password: 'matrix-signup-pw-1' }
+  const missing = `matrix-signup-missing-${stamp}@riverbed.test`
+  for (let i = 0; i < 6; i += 1) await login({ ...locked, password: 'wrong-password' })
+  assert(!(await login(locked)), 'fixture: six wrong passwords lock the account')
+
+  for (const [label, token] of [
+    ['anonymous', undefined],
+    ['reader', r1Token],
+  ]) {
+    const known = await api('POST', '/users/unlock', { token, body: { email: locked.email } })
+    const unknown = await api('POST', '/users/unlock', { token, body: { email: missing } })
+    assert(known.status === 403, `${label} unlock of a locked account is refused (${known.status})`)
+    assert(
+      unknown.status === known.status && JSON.stringify(unknown.json) === JSON.stringify(known.json),
+      `${label} unlock answers the same for an email with no account (${unknown.status})`,
+    )
+    const graphql = await api('POST', '/graphql', {
+      token,
+      body: { query: 'mutation ($email: String!) { unlockUser(email: $email) }', variables: { email: locked.email } },
+    })
+    assert(
+      graphql.json?.errors?.length > 0 && !graphql.json?.data?.unlockUser,
+      `${label} unlock through GraphQL is refused (${graphql.json?.errors?.[0]?.message ?? JSON.stringify(graphql.json)})`,
+    )
+    assert(!(await login(locked)), `the account stays locked after the ${label} unlocks`)
+  }
+
+  const byAdmin = await api('POST', '/users/unlock', { token: adminToken, body: { email: locked.email } })
+  assert(byAdmin.status === 200, `admin unlock is accepted (${byAdmin.status})`)
+  assert(Boolean(await login(locked)), 'the account can log in after the admin unlock')
+}
 
 // Ownership re-homing: an owner PATCHing their OWN doc may never move it to
 // another tenant (field access + forceOwnUser both guard this).
