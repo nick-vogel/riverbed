@@ -43,6 +43,7 @@
 ## Approach decisions
 
 - **UTF-8 before the label, by weight and not by perfection.** The branch's rule stays. A body counts as UTF-8 when it holds more whole characters than broken ones. This overturns the all-or-nothing check in finding 1.
+- **The characters are counted in a loop, not with `split` and `match`** (remediation, finding 1). On 5 MB of Cyrillic with one broken byte, one run each: 18 ms and about 9 MB more peak memory, against 99 ms and about 185 MB. The answers were the same on the four bodies measured.
 - **An object from the parser is read as absent**, through `textOf`, on every field that leaves the fetcher.
 - **A raw value is hashed, never a repaired one.** Findings 3, 5 and 7 all keep this.
 - **A throw in the poll costs that feed only.** The branch's catch stays. Finding 4 changes what it is told.
@@ -361,3 +362,17 @@ Tests added: 38, plus 1 rewritten. Green against the base: 13, all regression gu
 ## Verdict
 
 **Not ready to merge as it stands.** The PR is already open. The gate is findings 1 and 2. Findings 3 to 11 can ship as follow-ups, but the fixes for 3, 5 and 8 are worth having before the merge: they decide what gets stored, and a stored item is not repaired later.
+
+## Remediation: 2026-12-28
+
+Scope: findings 1 and 2 only. No verify agents: both are MEDIUM and proved by execution, and the round ran without subagents.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `03e3c91` one broken byte garbled a wrongly labelled UTF-8 feed | red to green: 3 new unit cases and the 3 repro cases (`-t "wrong label"`). Live: the poll reports 1 new item, not 2, and `Café ☕` keeps its one copy | 1, plus the rewritten doc comment | proved by execution |
+| 2 (MEDIUM) | `f13b8ee` a feed with an empty title that has an attribute could not be added | red to green: 1 new unit test and the repro test (`-t "attributes and no text"`). Live: the `untitled` add answers `ok` | 0 | proved by execution |
+| 3 to 11 (LOW) | not worked | | | deferred, not approved for this round. The `siteUrl` row of finding 10 is closed by the finding 2 test |
+
+- Finding 1 uses a counting loop in place of the recommended diff, for the memory reason in Approach decisions.
+- New regression guards, green before the fix too: windows-874, EUC-JP, EUC-KR and GBK text read by its label, valid UTF-8 whose only non-ASCII character is U+FFFD, and a feed title and description with both an attribute and text.
+- Typecheck and lint are clean, and 1,990 unit tests pass. `gate-poll` and `gate-feeds-add` pass on this lane's server.
