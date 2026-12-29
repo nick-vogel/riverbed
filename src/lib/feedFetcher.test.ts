@@ -190,6 +190,43 @@ describe('fetchAndDiscover', () => {
     )
     expect(res.error).toMatch(/no feed link/)
   })
+
+  const discoverIn = (html: string) =>
+    fetchAndDiscover('https://example.com/blog/', 'interactive', mkDeps({ fetchImpl: async () => okResponse(html) }))
+  const FEED = 'rel="alternate" type="application/rss+xml"'
+
+  it.each([
+    ['&amp;', `<link ${FEED} href="/index.php?format=feed&amp;type=rss">`, '/index.php?format=feed&type=rss'],
+    ['a number code', `<link ${FEED} href="/feed?a=1&#38;b=2&#x26;c=3">`, '/feed?a=1&b=2&c=3'],
+    ['a code written twice, decoded once', `<link ${FEED} href="/feed?q=a&amp;amp;b">`, '/feed?q=a&amp;b'],
+    ['a plain &', `<link ${FEED} href="/feed?format=feed&type=rss&copy=1">`, '/feed?format=feed&type=rss&copy=1'],
+    ['no quotes', '<link rel=alternate type=application/rss+xml href=/index.xml title=Blog>', '/index.xml'],
+    ['no quotes, last in the tag', '<link rel=alternate type=application/rss+xml href=/index.xml>', '/index.xml'],
+    ['no quotes and &amp;', `<link ${FEED} href=/?format=feed&amp;type=rss>`, '/?format=feed&type=rss'],
+    ['no quotes, then " />"', `<link ${FEED} href=https://example.com/feed/ />`, '/feed/'],
+    ['no quotes, address ends in a slash', `<link ${FEED} href=https://example.com/feed/>`, '/feed/'],
+    ['an apostrophe in double quotes', `<link ${FEED} href="/bob's/feed">`, "/bob's/feed"],
+    ['a double quote in single quotes', `<link ${FEED} href='/feed?q="a"'>`, '/feed?q=%22a%22'],
+    ['spaces around the sign', `<link ${FEED} href = "/feed">`, '/feed'],
+    ['capital letters', `<LINK ${FEED} HREF="/feed">`, '/feed'],
+    ['no space before href', `<link rel="alternate" type="application/rss+xml"href="/feed">`, '/feed'],
+    ['data-href first', `<link ${FEED} data-href="/wrong" href="/feed">`, '/feed'],
+    ['href= inside another value', `<link ${FEED} title="the href=/wrong feed" href="/feed">`, '/feed'],
+    ['an empty href, then a good link', `<link ${FEED} href=""><link ${FEED} href="/feed">`, '/feed'],
+    ['a blank href, then a good link', `<link ${FEED} href=" "><link ${FEED} href="/feed">`, '/feed'],
+    ['a broken address, then a good link', `<link ${FEED} href="http://&#91;"><link ${FEED} href="/feed">`, '/feed'],
+  ])('reads the feed address: %s', async (_label, html, path) => {
+    expect(await discoverIn(html)).toEqual({ feedUrl: `https://example.com${path}` })
+  })
+
+  it.each([
+    ['empty', 'href=""'],
+    ['empty, no quotes', 'href='],
+    ['broken', 'href="http://&#91;"'],
+    ['only on data-href', 'data-href="/wrong"'],
+  ])('reports no feed link when the address is %s', async (_label, href) => {
+    expect(await discoverIn(`<link ${FEED} ${href}>`)).toEqual({ error: 'no feed link found' })
+  })
 })
 
 // --- the loopback escape hatch (AC 28) ---------------------------------------
