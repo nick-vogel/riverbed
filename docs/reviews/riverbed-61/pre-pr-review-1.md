@@ -50,6 +50,7 @@
 
 - A refusal on a sign-in route reaches the page as a status and a message, and `friendlyError` shows it. The limit on links already works this way, and finding 1 follows it.
 - A value from the address picks a fixed sentence and is never shown (`signInLinkError`).
+- The limit on codes is checked in a `before` hook for the route the sign-in page uses, and in `sendVerificationOTP` for every other route and for a call with no context. One request is counted once.
 
 ## Notes on `/home`
 
@@ -204,3 +205,33 @@ A page kept in the browser's back-forward cache may miss a theme change made on 
 ## Verdict
 
 **Not ready to merge: finding 1 first.** It is a small change in one server file. Findings 2 and 3 can ship as they are or go along with it. Everything else in the issue is done and holds in the browsers tried.
+
+## Remediation: 2026-12-29
+
+Scope: finding 1 only. Findings 2 and 3 are LOW and were not approved for this pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `61c1af6` riverbed#61 pre-PR review 1 finding 1: Say why a sixth sign-in code was not sent | red to green: `pnpm exec vitest run src/lib/authCodeLimit.test.ts`, and live in Chromium and WebKit | 3 in `auth.ts`, plus the note the test rule asks for | proved by execution |
+| 2 (LOW) | skipped | | | not approved |
+| 3 (LOW) | skipped | | | not approved |
+
+### Correction to finding 1
+
+The recommended diff was not used. It took the check out of `sendVerificationOTP`, and two other routes share the limit through that callback: `/email-otp/request-password-reset` and `/forget-password/email-otp`. With that diff they would no longer stop at five. It also counted malformed addresses, so the sixth try with one got the limit message in place of "Invalid email". **Full surface** and **Must preserve** should have named both.
+
+The version in `61c1af6` keeps the check in the callback for every path but the one the hook counts, and the hook counts only an address that passes the plugin's own check.
+
+One small change is left as it is: a request with an invalid `type` is counted, so its sixth try gets 429 in place of 400. The sign-in page never sends one.
+
+### What was run on the fix
+
+| Check | Result |
+| --- | --- |
+| `authCodeLimit.test.ts`, 11 tests | Before the fix, 4 red and 7 green. The 7 hold behaviour that must not change. Each of the 11 went red under at least one of six deliberate breaks of the code or on the old code |
+| Six codes for one new address on `/login`, one run each in Chromium and WebKit | Five 200s, then 429. The page stays on the email step with the address kept and shows the message. 5 mails |
+| Six codes with registration closed, by HTTP, one known and one new address | The same six answers for both. No mail to the new address |
+| `gate-c-limits` (trip), `gate-a-methods`, `gate-d-passkey`, `gate-registration-closed` | All pass |
+| `vitest run`, `tsc --noEmit`, `eslint .` | 151 files, 2,060 tests pass. Clean |
+
+Not run: `gate-c-limits verify-persist`, which needs a restart by hand. The counter itself did not change. The comment in `scripts/gate-c-limits.mjs` that says the route answers 200 regardless is now wrong, and is left for #49.
