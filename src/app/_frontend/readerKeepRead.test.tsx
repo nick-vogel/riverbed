@@ -60,6 +60,7 @@ const article = (id: string, minute: number, feed = 1): Article => {
 }
 
 let layout: Layout
+let mode: 'river' | 'triage'
 /** What the server holds: every article, and which ones are read. */
 let stored: Article[]
 let readOnServer: Set<string>
@@ -190,14 +191,14 @@ const scrollTo = async (top: number) => {
 }
 
 const mount = async () => {
-  const user = { id: 'u1', theme: 'light', defaultMode: 'river', layout, density: 'comfortable' }
+  const user = { id: 'u1', theme: 'light', defaultMode: mode, layout, density: 'comfortable' }
   routes['/api/users/me'] = () => Response.json({ user })
   const unread = page(null)
   fixture.loader = {
     themeOverride: 'light',
     layout,
     density: 'comfortable',
-    defaultMode: 'river',
+    defaultMode: mode,
     unread,
     allFolders: [],
     scope: { feed: null, folder: null },
@@ -245,6 +246,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   layout = 'list'
+  mode = 'river'
   stored = Array.from({ length: 36 }, (_, i) => article(`a${i}`, 600 - i * 5, i % 2 ? 2 : 1))
   readOnServer = new Set()
   cap = 500
@@ -417,6 +419,20 @@ describe.each(['list', 'grid'] as const)('in the %s', (kind) => {
     await nextPoll()
     expect(onScreenAt(top)).toBe(at)
     expect(markedRead()).toHaveLength(passed)
+  })
+
+  it('shows the articles that arrive when every article from the screen down has gone', async () => {
+    layout = kind
+    mode = 'triage'
+    await mount()
+    await scrollTo(DEPTH)
+    await startAdd()
+    for (const { id } of stored) if (id !== 'a0') readOnServer.add(id)
+    stored.push(...Array.from({ length: 40 }, (_, i) => article(`new${i}`, 590 - i)))
+    await nextPoll()
+    expect(onScreen().slice(0, 3)).toEqual(['a0', 'new0', 'new1'])
+    await refresh()
+    expect(onScreen().slice(0, 3)).toEqual(['a0', 'new0', 'new1'])
   })
 
   it('keeps the place through a refresh and a reload that land while another view is open', async () => {

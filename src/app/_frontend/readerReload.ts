@@ -109,10 +109,12 @@ export function placeAfterReload({
   }
 
   const listed = new Set(next)
-  const held = onward.find((id) => listed.has(id)) ?? above.reverse().find((id) => listed.has(id))
+  const fromOnward = onward.find((id) => listed.has(id))
+  const held = fromOnward ?? above.reverse().find((id) => listed.has(id))
   if (held === undefined) return null
+  const where = fromOnward === undefined ? null : held
   if (restored !== undefined && !before.includes(restored) && next[next.indexOf(held) - 1] === restored) {
-    return { id: restored, where: held }
+    return { id: restored, where }
   }
-  return { id: held, where: held }
+  return { id: held, where }
 }

@@ -71,8 +71,12 @@ describe('placeAfterReload', () => {
       expect(place('a b d e', 2)).toEqual({ id: 'd', where: 'd' })
     })
 
-    it('holds the nearest row above when every row from the screen down is gone', () => {
-      expect(place('a b', 3)).toEqual({ id: 'b', where: 'b' })
+    it('brings the nearest row above to the top of the screen when every row from there down is gone', () => {
+      expect(place('a b new', 3)).toEqual({ id: 'b', where: null })
+    })
+
+    it('gives the top of the screen to a row that Undo brings back when no row from there down is left', () => {
+      expect(place('a back b', 2, 'back')).toEqual({ id: 'back', where: null })
     })
 
     it('has nothing to hold when no row is left', () => {
