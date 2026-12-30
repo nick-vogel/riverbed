@@ -6,9 +6,22 @@ import { cacheExtractionResult, clampExtractedHtml } from './itemExtractionCache
 
 // A Payload stub narrow enough to exercise the one property that matters: what
 // this module does when the write FAILS.
-const mkPayload = (update: (args: unknown) => Promise<unknown>) =>
-  ({ update: vi.fn(update) }) as never
+const mkPayload = (write: (args: unknown) => Promise<unknown>) =>
+  ({ update: vi.fn(write), db: { updateOne: vi.fn(write) } }) as never
 const req = {} as never
+
+type ConditionalWrite = { where: { and: Array<Record<string, Record<string, unknown>>> }; data: object }
+
+const matches = (doc: Record<string, unknown>, where: ConditionalWrite['where']): boolean =>
+  where.and.every((clause) =>
+    Object.entries(clause).every(([field, test]) =>
+      Object.entries(test).every(([operator, value]) => {
+        if (operator === 'equals') return doc[field] === value
+        if (operator === 'not_equals') return doc[field] !== value
+        throw new Error(`operator not modelled: ${operator}`)
+      }),
+    ),
+  )
 
 /**
  * An `items` collection of ONE DOCUMENT, with the three behaviours of the real
@@ -23,12 +36,14 @@ const req = {} as never
  *    the argument.
  * 3. `items.access.update` is `isAdmin` and the caller is an ordinary reader, so
  *    a write that does not elevate is REFUSED.
+ * 4. `db.updateOne` writes only when the document matches its `where`, in one step.
  *
- * WHAT THIS CANNOT OBSERVE. This repository has no test database, so the three
+ * WHAT THIS CANNOT OBSERVE. This repository has no test database, so the four
  * behaviours above are a MODEL of Payload's, not Payload's own. The end-to-end
  * proof that a real over-cap article still lands on a real item is
  * `scripts/gate-extraction.mjs`, which opens an article through the server. Run
- * it for any change to the write, not this file alone.
+ * it for any change to the write, not this file alone. The conditional write against a
+ * real Mongo is in `scripts/gate-outbox-render.mjs`.
  */
 const mkItemStore = (seed: Record<string, unknown> = { id: 'item-1' }) => {
   let doc: Record<string, unknown> = { ...seed }
@@ -50,6 +65,8 @@ const mkItemStore = (seed: Record<string, unknown> = { id: 'item-1' }) => {
       doc = next
       return doc
     }),
+    findByID: vi.fn(async () => ({ ...doc })),
+    db: { updateOne: vi.fn(async (args: ConditionalWrite) => void (matches(doc, args.where) && Object.assign(doc, args.data))) },
   } as never
   return { payload, item: () => doc }
 }
@@ -311,6 +328,34 @@ describe('cacheExtractionResult', () => {
 
     expect(item().extractionStatus).toBe('failed')
     expect(item().extractedHtml).toBeUndefined()
+  })
+
+  it('keeps an article that is already stored when a later try fails, and answers with it', async () => {
+    const article = { extractionStatus: 'ok', extractedHtml: '<p>good</p>', extractedAt: '2026-01-01T00:00:00.000Z' }
+    const { payload, item } = mkItemStore({ id: 'item-5', ...article })
+
+    const result = await cacheExtractionResult(payload, req, 'item-5', { status: 'failed' }, 'https://example.com/x')
+
+    expect(item()).toEqual({ id: 'item-5', ...article })
+    expect(result).toMatchObject({ cached: true, stored: article })
+  })
+
+  it('replaces a stored article with a newer one, and answers with what it stored', async () => {
+    const { payload, item } = mkItemStore({ id: 'item-6', extractionStatus: 'ok', extractedHtml: '<p>old</p>' })
+
+    const result = await cacheExtractionResult(payload, req, 'item-6', { status: 'ok', html: '<p>new</p>' }, 'https://example.com/x')
+
+    expect(item().extractedHtml).toBe('<p>new</p>')
+    expect(result.stored).toMatchObject({ extractedHtml: '<p>new</p>', extractedAt: item().extractedAt })
+  })
+
+  it('reports a miss when the item cannot be read back after a failure was stored', async () => {
+    const { payload } = mkItemStore({ id: 'item-7' })
+    vi.mocked((payload as { findByID: () => Promise<unknown> }).findByID).mockRejectedValue(new Error('database away'))
+
+    const result = await cacheExtractionResult(payload, req, 'item-7', { status: 'failed' }, 'https://example.com/x')
+
+    expect(result).toEqual({ cached: false, error: 'database away' })
   })
 
   it('clamps the html so the item ends up carrying the article, not nothing', async () => {

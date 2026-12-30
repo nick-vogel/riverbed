@@ -36,6 +36,11 @@ export const ItemStates: CollectionConfig = {
   hooks: {
     beforeValidate: [forceOwnUser],
   },
-  indexes: [{ fields: ['user', 'item'], unique: true }],
+  indexes: [
+    { fields: ['user', 'item'], unique: true },
+    // Both reads of "what has this user read": the unread summary's exclusion
+    // list and Recently Read. Each asks for one user's rows with `readAt` set.
+    { fields: ['user', 'readAt', 'item'] },
+  ],
   timestamps: true,
 }

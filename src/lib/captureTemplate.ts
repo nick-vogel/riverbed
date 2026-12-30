@@ -1,4 +1,5 @@
 import { DEFAULT_BODY_TEMPLATE, DEFAULT_FILENAME_PATTERN } from './captureDefaults'
+import { SAVES_RENDERED_MARKDOWN_MAX } from './captureLimits'
 
 // What the capture body actually carries, reported to the template author as
 // {{extraction}}. Deliberately NOT a mirror of items.extractionStatus: that
@@ -82,7 +83,9 @@ export const collapseLineBreaks = (value: string): string => {
   // (String.prototype.replace would have coerced them the same way downstream).
   const text = String(value)
   if (!/[\r\n]/.test(text)) return text
-  return text.replace(/[ \t]*[\r\n]+[ \t]*/g, ' ').trim()
+  // The first half takes spaces with no break after them as one match and keeps them. Without it,
+  // a long run of spaces is searched again from each one.
+  return text.replace(/([ \t]+)(?![ \t\r\n])|[ \t]*[\r\n]+[ \t]*/g, (_all, kept?: string) => kept ?? ' ').trim()
 }
 
 const FEED_CONTROLLED_TOKENS = new Set<keyof CaptureVars>(['title', 'source', 'url'])
@@ -124,6 +127,7 @@ export const deriveExtractionState = (input: {
 
 export const renderBody = (template: string, vars: CaptureVars): { text: string; ok: boolean } => {
   let ok = true
+  let length = 0
   const text = template.replace(BODY_TOKEN_RE, (match, token: string) => {
     if (!BODY_TOKENS.has(token as keyof CaptureVars)) {
       ok = false
@@ -137,7 +141,13 @@ export const renderBody = (template: string, vars: CaptureVars): { text: string;
     // drift. It also has to be `renderBody` rather than the renderCapture*
     // wrappers, because three callers (readerFixtureAdapter.ts,
     // Walkthrough.tsx, and bodyTemplateWouldFallBack below) reach this function directly.
-    return FEED_CONTROLLED_TOKENS.has(key) ? collapseLineBreaks(vars[key]) : vars[key]
+    // The capture is cut at this length, so later values would be built and thrown
+    // away. The one that crosses it is kept whole, so `truncateRendered` still sees an
+    // over-long text and adds its marker.
+    if (length > SAVES_RENDERED_MARKDOWN_MAX) return ''
+    const value = FEED_CONTROLLED_TOKENS.has(key) ? collapseLineBreaks(vars[key]) : String(vars[key])
+    length += value.length
+    return value
   })
   return { text, ok }
 }

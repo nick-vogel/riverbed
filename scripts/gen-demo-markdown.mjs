@@ -25,9 +25,17 @@
 // version floor.
 import { readFileSync, writeFileSync } from 'node:fs'
 
+import { runnerImport } from 'vite'
+
+import { runFromRepoRoot } from './lib/repo-root.mjs'
+
+runFromRepoRoot()
+
 const FIXTURE = 'src/fixtures/demoData.ts'
 
-const { convertArticleHtml } = await import('../src/lib/articleToMarkdown.ts')
+// Through Vite, because the converter's own imports carry no file extension and Node does not resolve those.
+const { module: converter } = await runnerImport('./src/lib/articleToMarkdown.ts', { configFile: false })
+const { convertArticleHtml } = converter
 const { DEMO_ITEMS } = await import('../src/fixtures/demoData.ts')
 
 let src = readFileSync(FIXTURE, 'utf8')

@@ -2,10 +2,19 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import type { User } from '../payload-types'
 
+import { cutTo } from './cutText'
 import { addFeedForUser } from './feedActions'
 import { coercePostLimit } from './feedSeedLimit'
+import { FEED_URL_MAX, FEED_URL_TOO_LONG } from './feedUrlLimit'
+import { hostKeysOf, runPerHost } from './hostPool'
 import { relId } from './relId'
 import { decodeEntities } from './textDecode'
+
+/**
+ * How many OPML entries one import adds at once, across DISTINCT hosts only. Two
+ * entries on one host never overlap. See `hostPool.ts`.
+ */
+export const OPML_IMPORT_CONCURRENCY = 6
 
 // OPML parsing is deliberately narrow: outlines with an xmlUrl attribute,
 // folder = nearest ancestor outline's text/title. Anything else is a row skip.
@@ -15,7 +24,8 @@ export const parseOpml = (text: string): OpmlEntry[] | null => {
   if (!/<opml[\s>]/i.test(text) || !/<body[\s>]/i.test(text)) return null
   const entries: OpmlEntry[] = []
   const folderStack: string[] = []
-  const tokens = text.match(/<\/?outline\b[^>]*>|<\/body>/gi) ?? []
+  // Only up to the last `>`: past it, each `<outline` would search the rest of the file for one.
+  const tokens = text.slice(0, text.lastIndexOf('>') + 1).match(/<\/?outline\b[^>]*>|<\/body>/gi) ?? []
   for (const token of tokens) {
     if (/^<\/outline>/i.test(token) || /^<\/body>/i.test(token)) {
       folderStack.pop()
@@ -58,15 +68,34 @@ type OpmlRowReport = { url: string; status: 'created' | 'reused' | 'skipped'; re
 // an OPML entry's folder text must resolve to a Folder doc (find-or-create by
 // (user, name), unique index) before it can be written. Cached per import run
 // so a folder repeated across many entries costs one lookup/create, not N.
-const resolveFolderId = async (
+//
+// THE CACHE HOLDS THE PROMISE, NOT THE ID. Entries run concurrently, so two in
+// one folder can both arrive before either lookup resolves. Caching the id would
+// let both miss, both create, and the second fail on the unique index and be
+// reported as a skipped feed. A rejection is evicted, so a later entry retries.
+const resolveFolderId = (
   payload: Payload,
   req: PayloadRequest,
   user: User,
   name: string,
-  cache: Map<string, string>,
+  cache: Map<string, Promise<string>>,
 ): Promise<string> => {
   const cached = cache.get(name)
   if (cached) return cached
+  const pending = findOrCreateFolder(payload, req, user, name).catch((err: unknown) => {
+    cache.delete(name)
+    throw err
+  })
+  cache.set(name, pending)
+  return pending
+}
+
+const findOrCreateFolder = async (
+  payload: Payload,
+  req: Awaited<ReturnType<typeof import('payload').createPayloadRequest>>,
+  user: User,
+  name: string,
+): Promise<string> => {
   const existing = await payload.find({
     collection: 'folders',
     where: { and: [{ user: { equals: user.id } }, { name: { equals: name } }] },
@@ -74,7 +103,7 @@ const resolveFolderId = async (
     overrideAccess: false,
     req,
   })
-  const id = existing.docs[0]
+  return existing.docs[0]
     ? String(existing.docs[0].id)
     : String(
         (
@@ -98,8 +127,6 @@ const resolveFolderId = async (
           })
         ).id,
       )
-  cache.set(name, id)
-  return id
 }
 
 // This used to take a `heartbeat` and thread it through the entry loop and down
@@ -122,7 +149,7 @@ export const runOpmlImport = async (
   // is then claimed-but-uncompleted, which is indistinguishable from a job that
   // died MIDWAY, so once its processing lease expires the runner selects it again.
   // Without this, the whole import replays: the doc flips done → running for the
-  // ~30 minutes of 150 live re-fetches, and the closing report overwrites a real
+  // length of every live re-fetch, and the closing report overwrites a real
   // result with 0 created / 150 reused.
   //
   // The lease does not cover it, and neither did the heartbeat this repo used to
@@ -137,23 +164,28 @@ export const runOpmlImport = async (
   const userId = relId(doc.user)
   const user = (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true })) as User
   const { createPayloadRequest } = await import('payload')
-  const req = await createPayloadRequest({ payload, user })
 
   await payload.update({ collection: 'opml-imports', id: importId, data: { status: 'running' }, overrideAccess: true })
 
   const entries = parseOpml(doc.opml) ?? []
-  const report: OpmlRowReport[] = []
-  const folderCache = new Map<string, string>()
+  const folderCache = new Map<string, Promise<string>>()
   // Coerced rather than trusted: `defaultValue` only applies at row creation, so
   // an import doc written before this field existed carries no postLimit at all.
   const postLimit = coercePostLimit(doc.postLimit)
-  for (const entry of entries) {
+
+  const importEntry = async (entry: OpmlEntry): Promise<OpmlRowReport> => {
+    // A skipped row and not a refused file: one bad line does not cost the others.
+    if (entry.url.length > FEED_URL_MAX) {
+      return { url: cutTo(entry.url, FEED_URL_MAX), status: 'skipped', reason: FEED_URL_TOO_LONG }
+    }
     try {
+      // One req PER ENTRY, never one for the import. Payload keeps the open
+      // transaction on `req.transactionID`, so on a replica set two entries
+      // sharing a req would share a transaction, and one failing would roll back
+      // or close it under the other.
+      const req = await createPayloadRequest({ payload, user })
       const result = await addFeedForUser(payload, req, user, entry.url, postLimit)
-      if (!result.ok) {
-        report.push({ url: entry.url, status: 'skipped', reason: result.error })
-        continue
-      }
+      if (!result.ok) return { url: entry.url, status: 'skipped', reason: result.error }
       const folderName = entry.folder?.trim()
       if (folderName) {
         const folderId = await resolveFolderId(payload, req, user, folderName, folderCache)
@@ -166,11 +198,25 @@ export const runOpmlImport = async (
           user: user as never,
         })
       }
-      report.push({ url: entry.url, status: result.reused ? 'reused' : 'created' })
+      return { url: entry.url, status: result.reused ? 'reused' : 'created' }
     } catch (err) {
-      report.push({ url: entry.url, status: 'skipped', reason: err instanceof Error ? err.message : 'unknown error' })
+      return { url: entry.url, status: 'skipped', reason: err instanceof Error ? err.message : 'unknown error' }
     }
   }
+
+  // Written by INDEX, so the report reads in the file's order whatever order the
+  // entries finish in. `importEntry` never throws, so every slot is filled.
+  const report = new Array<OpmlRowReport>(entries.length)
+  await runPerHost(
+    entries,
+    OPML_IMPORT_CONCURRENCY,
+    // An address over the limit is never fetched, so it holds no host. Its host is not
+    // even read: that parses the address, which is the work the limit is there to stop.
+    (entry) => (entry.url.length > FEED_URL_MAX ? [] : hostKeysOf(entry.url)),
+    async (entry, index) => {
+      report[index] = await importEntry(entry)
+    },
+  )
 
   await payload.update({
     collection: 'opml-imports',

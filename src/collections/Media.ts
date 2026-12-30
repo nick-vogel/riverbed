@@ -8,17 +8,17 @@ import {
 import path from 'path'
 
 import { anyone } from '../access/anyone'
-import { authenticated } from '../access/authenticated'
+import { isAdmin } from '../access/roles'
 import { rewriteMediaURLs } from '../hooks/rewriteMediaURLs'
 
 export const Media: CollectionConfig = {
   slug: 'media',
   folders: true,
   access: {
-    create: authenticated,
-    delete: authenticated,
+    create: isAdmin,
+    delete: isAdmin,
     read: anyone,
-    update: authenticated,
+    update: isAdmin,
   },
   hooks: {
     afterRead: [rewriteMediaURLs],

@@ -42,7 +42,11 @@ export const Items: CollectionConfig = {
       name: 'guidHash',
       type: 'text',
       required: true,
-      admin: { description: 'Hash of GUID, falling back to link, then title+published.' },
+      admin: {
+        description:
+          'Hash of GUID, falling back to link, then title+published. ' +
+          'When Atom entries share a link, one has the hash of the link and the others a hash of link+title.',
+      },
     },
     { name: 'guid', type: 'text' },
     { name: 'url', type: 'text' },

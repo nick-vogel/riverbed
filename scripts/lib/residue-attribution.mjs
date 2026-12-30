@@ -86,7 +86,7 @@ export class InstrumentUnproven extends Error {
  * removes as the first gate's leak.
  *
  * ⚠ **NO SETTLE DELAY SITS BETWEEN THE GATES.** Running them back to back is the
- * load that makes `gate-dot` and `gate-retirement` fail, and a delay long enough
+ * load that makes `gate-retirement` fail, and a delay long enough
  * to matter would lengthen an already hour-long run and hide a real fragility
  * rather than record it. riverbed#154 makes that refusal explicit.
  *

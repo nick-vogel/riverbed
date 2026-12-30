@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import { DEFAULT_BODY_TEMPLATE, DEFAULT_FILENAME_PATTERN } from './captureDefaults'
+import { SAVES_RENDERED_MARKDOWN_MAX } from './captureLimits'
 import type { CaptureVars } from './captureTemplate'
 import {
   bodyTemplateWouldFallBack,
@@ -46,6 +48,18 @@ describe('renderBody', () => {
     expect(text).toBe(
       'body:\nThe article body, already converted to markdown.\nstate: ok\n',
     )
+  })
+
+  it('adds no more values once the text is past what the capture field holds', () => {
+    const content = 'y'.repeat(SAVES_RENDERED_MARKDOWN_MAX / 2 + 1)
+    const { text, ok } = renderBody('{{content}}{{content}}{{content}}', { ...VARS, content })
+    expect(ok).toBe(true)
+    expect(text.length).toBe(content.length * 2)
+  })
+
+  it('still flags an unknown token that comes after that point', () => {
+    const content = 'y'.repeat(SAVES_RENDERED_MARKDOWN_MAX + 1)
+    expect(renderBody('{{content}}{{bogus}}', { ...VARS, content }).ok).toBe(false)
   })
 })
 
@@ -457,4 +471,16 @@ describe('AC 19 — feed-controlled values cannot forge header lines', () => {
     }).text
     expect(lineCount(attacked)).toBe(lineCount(clean))
   })
+})
+
+describe('collapseLineBreaks: a long run of spaces', () => {
+  it('is read in one pass', async () => {
+    const spaces = ' '.repeat(100_000)
+    let value = ''
+    const ms = await cpuMs(() => {
+      value = collapseLineBreaks(`a \t\r\n  b${spaces}c`)
+    })
+    expect(value).toBe(`a b${spaces}c`)
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
 })

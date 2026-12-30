@@ -484,7 +484,7 @@ export interface Item {
   id: string;
   feed: string | Feed;
   /**
-   * Hash of GUID, falling back to link, then title+published.
+   * Hash of GUID, falling back to link, then title+published. When Atom entries share a link, one has the hash of the link and the others a hash of link+title.
    */
   guidHash: string;
   guid?: string | null;
@@ -524,6 +524,18 @@ export interface Save {
    */
   why: string;
   renderedMarkdown?: string | null;
+  /**
+   * The article could not be extracted or stored when this was saved, for a reason that can pass (a busy server, a site that answered 429 or 503, a database error). The outbox extracts it before it delivers the entry.
+   */
+  articlePending?: boolean | null;
+  /**
+   * How many outbox polls the site answered with 429 or 503 since the last save. At the limit, the entry is delivered without its article.
+   */
+  refusedPolls?: number | null;
+  /**
+   * The article, when the save had it and could not store it on the item. The outbox delivers it while the item has none.
+   */
+  articleMarkdown?: string | null;
   suggestedFilename?: string | null;
   /**
    * Set when a bridge client acks the outbox entry; empty = pending.
@@ -1625,6 +1637,9 @@ export interface SavesSelect<T extends boolean = true> {
   item?: T;
   why?: T;
   renderedMarkdown?: T;
+  articlePending?: T;
+  refusedPolls?: T;
+  articleMarkdown?: T;
   suggestedFilename?: T;
   ackedAt?: T;
   syncError?: T;

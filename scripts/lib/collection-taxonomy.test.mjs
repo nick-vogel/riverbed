@@ -854,6 +854,12 @@ describe('the fixture page and waitlist predicates', () => {
     expect(isFixtureWaitlistEntry('a@riverbed.test')).toBe(true)
     expect(isFixtureWaitlistEntry('reader@example.org')).toBe(false)
   })
+
+  it('never matches a real address that only contains a fixture word', () => {
+    for (const email of ['watergate-fan@gmail.com', 'southgate-books@proton.me', 'a@riverbed.testing.com']) {
+      expect(isFixtureWaitlistEntry(email), email).toBe(false)
+    }
+  })
 })
 
 describe('the Mongo queries are built from the same rules as the predicates', () => {

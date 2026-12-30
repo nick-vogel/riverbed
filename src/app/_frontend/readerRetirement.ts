@@ -362,3 +362,113 @@ export function isTouchPauseActive(gesture: TouchGesture, now: number): boolean 
 export function touchGestureEnded(before: TouchGesture, after: TouchGesture): boolean {
   return before.touches > 0 && after.touches === 0
 }
+
+// ─── THE SCROLL PAUSE ────────────────────────────────────────────────────────
+//
+// The desktop half of the same question. A trackpad or a wheel keeps the list
+// moving with no finger on any glass, so the touch pause never sees it, and a
+// pass that lands inside that movement writes `scrollTop` against a scroller the
+// browser is still animating. No pass runs until the movement stops, and the
+// first refused pass is owed one afterwards.
+//
+// ⚠ TOUCH MOMENTUM IS EXCLUDED ON PURPOSE. A flick keeps sending `scroll` events
+// after the finger lifts, and `isTouchPauseActive` records the device measurement
+// that a pass in that window lands exactly. Counting those events here would
+// delay every retirement on a phone to buy nothing. So a touch takes ownership of
+// the scroll events that follow it, and only a `wheel` takes it back.
+//
+// ⚠ IT IS A SUPPRESSION, NEVER A DROP, for the reason the touch pause gives.
+
+/**
+ * How long the list has to be still before it counts as stopped.
+ *
+ * A gliding trackpad reports every frame and a turning wheel every few, so a gap
+ * this long is the end of a gesture. It is also the virtualizer's own default for
+ * the same question (`isScrollingResetDelay`).
+ */
+export const SCROLL_PAUSE_IDLE_MS = 150
+
+/**
+ * How long one unbroken burst may hold the pass off.
+ *
+ * The bound the touch pause has, for the reason it has one: a reader who never
+ * stops scrolling must still see rows retire.
+ */
+export const SCROLL_PAUSE_MAX_MS = 10_000
+
+/** How far a browser may round a written `scrollTop` before it reports it back. */
+const OWN_WRITE_TOLERANCE_PX = 1.5
+
+/**
+ * What the reader knows about the list moving.
+ *
+ * @property startedAt   `performance.now()` of the first event of the current
+ *                       burst, or null when nothing has moved yet.
+ * @property lastAt      the most recent event of that burst.
+ * @property touchOwned  the last input was a finger, so `scroll` events are its
+ *                       momentum and are not counted.
+ * @property ownWriteTop the position the reader itself last wrote, until the
+ *                       `scroll` event that write causes has been seen.
+ */
+export type ScrollActivity = {
+  readonly startedAt: number | null
+  readonly lastAt: number | null
+  readonly touchOwned: boolean
+  readonly ownWriteTop: number | null
+}
+
+/** A list nothing has moved. */
+export const NO_SCROLL_ACTIVITY: ScrollActivity = {
+  startedAt: null,
+  lastAt: null,
+  touchOwned: false,
+  ownWriteTop: null,
+}
+
+/** `at` is `performance.now()`, the clock `scrollPauseRemainingMs` is asked with. */
+export type ScrollActivityEvent =
+  | { kind: 'wheel'; at: number }
+  | { kind: 'scroll'; at: number; scrollTop: number }
+  | { kind: 'touch' }
+  | { kind: 'own-write'; scrollTop: number }
+
+/** Fold one event into the scroll state. */
+export function applyScrollActivity(activity: ScrollActivity, event: ScrollActivityEvent): ScrollActivity {
+  if (event.kind === 'touch') return { ...NO_SCROLL_ACTIVITY, touchOwned: true }
+  if (event.kind === 'own-write') return { ...activity, ownWriteTop: event.scrollTop }
+
+  if (event.kind === 'scroll') {
+    // The echo of the reader's own write. Consumed by the FIRST scroll event
+    // whether or not it matches: a write that did not move the list fires no
+    // event, and its position must not go on to excuse a real scroll.
+    const { ownWriteTop } = activity
+    if (ownWriteTop !== null) {
+      const settled = { ...activity, ownWriteTop: null }
+      if (Math.abs(event.scrollTop - ownWriteTop) < OWN_WRITE_TOLERANCE_PX) return settled
+      return applyScrollActivity(settled, event)
+    }
+    if (activity.touchOwned) return activity
+  }
+
+  const continues = activity.lastAt !== null && event.at - activity.lastAt < SCROLL_PAUSE_IDLE_MS
+  return {
+    startedAt: continues ? activity.startedAt : event.at,
+    lastAt: event.at,
+    touchOwned: false,
+    ownWriteTop: activity.ownWriteTop,
+  }
+}
+
+/**
+ * How much longer the list has to be left alone, in milliseconds. Zero means a
+ * pass may run now.
+ *
+ * A duration rather than a yes or no, because the caller needs both answers: the
+ * same number says that this pass is refused and when the one it is owed can run.
+ */
+export function scrollPauseRemainingMs(activity: ScrollActivity, now: number): number {
+  if (activity.startedAt === null || activity.lastAt === null) return 0
+  const untilIdle = activity.lastAt + SCROLL_PAUSE_IDLE_MS - now
+  const untilBound = activity.startedAt + SCROLL_PAUSE_MAX_MS - now
+  return Math.max(0, Math.min(untilIdle, untilBound))
+}

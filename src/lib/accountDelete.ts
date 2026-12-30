@@ -57,11 +57,11 @@ const idMatchers = (id: string): (string | ObjectId)[] =>
 const OWNER_DELETABLE_COLLECTIONS = [
   'api-tokens',
   'capture-templates',
+  'subscriptions',
   'folders',
   'item-states',
   'opml-imports',
   'saves',
-  'subscriptions',
 ] as const
 
 // The ONE bootstrap lookup. It runs inside Better Auth's beforeDelete, where

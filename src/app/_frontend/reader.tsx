@@ -5,8 +5,7 @@ import { runCreateTokenFlow } from '../../lib/tokenCreateFlow'
 import { revokeApiToken } from '../../lib/tokenRevokeFlow'
 import type { ApiToken } from '@/payload-types'
 import { createFileRoute } from '@tanstack/react-router'
-import { useVirtualizer } from '@tanstack/react-virtual'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 // One import, one caller: the retirement pass, which has to land its row
 // removal and its scroll compensation in the SAME frame. See
 // `runRetirementPass` for why an ordinary state update cannot.
@@ -29,10 +28,10 @@ import { op } from '../../lib/op'
 import { UNGROUPED_FOLDER } from '../../lib/ungroupedFolder'
 import { AddFeedDialog } from './AddFeedDialog'
 import { EmptyState } from './reader/EmptyState'
+import { FeedIcon } from './reader/FeedIcon'
 import { ReaderActionBar } from './reader/ReaderActionBar'
 import { ReaderArticleSheet } from './reader/ReaderArticleSheet'
 import { ReaderHistoryView } from './reader/ReaderHistoryView'
-import { ReaderItemList } from './reader/ReaderItemList'
 import { useSavePrompt } from './reader/SavePrompt'
 import { ReaderOutboxView } from './reader/ReaderOutboxView'
 import { ReaderScopeStrip } from './reader/ReaderScopeStrip'
@@ -103,13 +102,17 @@ import { decideSelectionAdvance } from './readerSelectionAdvance'
 // there for the same reason: the rule has boundaries, it has an oracle, and no
 // gate in this repository can drive an iOS compositor to reach any of them.
 import {
+  applyScrollActivity,
   applyTouchEvent,
   decideGridRetirement,
   decideListRetirement,
   isTouchPauseActive,
   nextRetirementDueAt,
+  NO_SCROLL_ACTIVITY,
   NO_TOUCH_GESTURE,
   type RetirementCandidate,
+  type ScrollActivity,
+  scrollPauseRemainingMs,
   type TouchGesture,
   touchGestureEnded,
 } from './readerRetirement'
@@ -123,6 +126,7 @@ import {
   removedHeightAbove,
   type RemovedBox,
 } from './readerRemoval'
+import { ReaderVirtualList, type ReaderVirtualizer, type SavedListOffset, useIsomorphicLayoutEffect } from './ReaderVirtualList'
 import { RetirementTracePanel } from './RetirementTracePanel'
 import {
   installScrollWitness,
@@ -133,6 +137,7 @@ import {
   type RetirementTraceSource,
   type ScrollWitnessReading,
 } from './retirementTrace'
+import { useStableCallback } from './useStableCallback'
 import { decideExit, type ExitRecord } from './reader/swipeExit'
 // The sidebar tree's types and its pure reconcilers. Extracted so they can be
 // unit-tested directly, exactly as `restoreRemovedRow` and `markCountDelta`
@@ -183,15 +188,15 @@ import {
 import { decodeEntities } from '../../lib/textDecode'
 import { DEFAULT_BODY_TEMPLATE, DEFAULT_FILENAME_PATTERN } from '@/lib/captureDefaults'
 import { asVoidHandler } from '@/lib/asVoidHandler'
-import type { ReadScope, ScopeSearch } from '@/lib/readScope'
+import { parseScopeSearch, type ReadScope, type ScopeSearch } from '@/lib/readScope'
 
 import { getImplicitPreference, themeLocalStorageKey } from '@/providers/Theme/shared'
 
 export const Route = createFileRoute('/_frontend/reader')({
   // v3 (AC 1-4): the selected feed/folder scope lives in the URL so it survives
   // a refresh. `validateSearch` coerces the two optional params to strings (a
-  // malformed value degrades to undefined, never throws); `loaderDeps` feeds
-  // them to the loader so the SSR seed is the scoped list, not All.
+  // malformed value degrades to undefined, never throws), and the loader reads
+  // the same two so the SSR seed is the scoped list, not All.
   //
   // ⚠ `retirementTrace` IS CARRIED HERE ON PURPOSE. The router rewrites the
   // address bar to exactly the keys this object names, so a parameter that is
@@ -200,12 +205,21 @@ export const Route = createFileRoute('/_frontend/reader')({
   // The flag also latches in `sessionStorage` (see `retirementTrace.ts`), so the
   // two together survive both a rewrite and the sign-in round trip.
   validateSearch: (search: Record<string, unknown>): ScopeSearch & { retirementTrace?: '1' } => ({
-    feed: typeof search.feed === 'string' && search.feed ? search.feed : undefined,
-    folder: typeof search.folder === 'string' && search.folder ? search.folder : undefined,
+    ...parseScopeSearch(search),
     retirementTrace: search.retirementTrace === '1' || search.retirementTrace === 1 ? '1' : undefined,
   }),
-  loaderDeps: ({ search: { feed, folder } }) => ({ feed, folder }),
-  loader: async ({ deps }) => await getReaderBootstrapFn({ data: { feed: deps.feed ?? null, folder: deps.folder ?? null } }),
+  // ⚠ NO `loaderDeps`, AND THAT IS THE POINT. The seed is the FIRST PAINT only:
+  // `ReaderPage` copies it into state once and `loadUnread` fetches every later
+  // scope. With the scope as a dep, each feed switch ran the loader again for an
+  // answer nobody read, and one bad answer replaced the whole reader with the
+  // router's error screen. `shouldReload: false` keeps the seed while the page is
+  // up, and `gcTime: 0` drops it after, so a seed never outlives its own scope.
+  gcTime: 0,
+  shouldReload: false,
+  loader: async ({ location }) => {
+    const { feed, folder } = parseScopeSearch(location.search)
+    return await getReaderBootstrapFn({ data: { feed: feed ?? null, folder: folder ?? null } })
+  },
   head: () => ({
     links: [
       { rel: 'manifest', href: '/manifest.webmanifest' },
@@ -306,6 +320,14 @@ const GRID_TEMPLATE = `repeat(auto-fill, minmax(max(${GRID_MIN_COL}px, calc((100
  */
 const KICK_WAIT_CEILING_MS = 100_000
 
+/** Controls that use Enter themselves. A row, its title and the list are none of these. */
+const CONTROL_SELECTOR =
+  'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+/** The ones that use the arrows too. A plain button does not, and Chromium leaves focus on it after a click. */
+const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+/** What covers the list. The list's shortcuts are off while focus is in one. */
+const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role^="menu"]'
+
 /*
  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
  * toast now (AC 34 as amended 2026-08-02), so its transience is the toast's
@@ -332,6 +354,48 @@ const KICK_WAIT_CEILING_MS = 100_000
 // `ApiToken` means a field renamed in the collection fails `tsc` here instead
 // of silently rendering undefined.
 type ApiTokenRow = Pick<ApiToken, 'id' | 'label' | 'createdAt' | 'revokedAt'>
+
+// THE CHROME, MEMOIZED. A retirement burst commits through `flushSync` from the
+// page, because the page owns `items`, and none of these four shows anything a
+// retired row changes. Without the memo that synchronous commit also rendered
+// every folder, feed and menu in the sidebar, on the frame the scroll position is
+// being corrected in.
+//
+// The memo is worth nothing unless every prop is stable, which is what
+// `useStableCallback` and the `useMemo`s above the page's `return` are for.
+//
+// ⚠ WRAPPED HERE RATHER THAN IN `reader/`, so `/demo` is untouched. And
+// `ReaderArticleSheet` IS LEFT OUT ON PURPOSE: it calls `readToggle` and
+// `saveBusy` while it renders, so stable versions of those would paint the
+// previous render's answer, and no pass runs while it is open anyway.
+const SidebarMemo = React.memo(ReaderSidebar)
+const ToolbarMemo = React.memo(ReaderToolbar)
+const ActionBarMemo = React.memo(ReaderActionBar)
+const ScopeStripMemo = React.memo(ReaderScopeStrip)
+
+// ⚠ `/reader` PASSES AN EMPTY CAPABILITY OBJECT AND TAKES EVERY DEFAULT, and
+// that is what keeps AC 2 true: this phase claims zero visible change here, so
+// the route that already exists must not be the one steering any flag. Every
+// default is the reader's current behaviour, and `/demo` is the route that
+// turns things off (phase 2 and 3).
+//
+// It is a module constant because it never changes, and the defaults it takes are
+// already an exhaustive compiler-checked table (`resolveCapabilities` in
+// `reader/adapter.ts`, over `Required<…>`).
+//
+// ⚠ WHAT BLOCKS THIS BECOMING `adapter.capabilities` IS A SHAPE MISMATCH,
+// not a missing extraction. `readerServerAdapter.ts` is a set of loose
+// functions returning PARSED BODIES, while `ReaderAdapter` declares members
+// returning normalised results (`UnreadPage`, `MarkResult`, `SaveResult`). On
+// `/reader` that normalisation lives in the call sites in THIS file, so
+// building a server `ReaderAdapter` moves it behind the seam member by member,
+// and each move is a behaviour change owed its own gate.
+//
+// Extracting more views does not shorten that list. `ReaderAdapter` declares
+// no member for a preference WRITE on purpose (see the note on `getPrefs`), so
+// the settings, account, API-token and capture-template transports stay
+// route-owned functions whatever happens to this object.
+const capabilities: ReaderCapabilities = {}
 
 /**
  * An element's vertical extent in a scroll container's CONTENT coordinates,
@@ -418,9 +482,19 @@ function buildTraceEntry(
  * the flush, out of the virtualizer's exact measurement cache, and performs no
  * DOM read at all. The grid has no such cache and cannot sum heights either,
  * because cards in one grid row share a vertical span; it measures how far its
- * own anchor actually moved, which it can only do AFTER the flush. So `shift` is
- * a callback rather than a number: one contract, "how far did the content above
- * the viewport move up", answered by whichever measurement the layout has.
+ * own anchor actually moved, which it can only do AFTER the flush. So the shift
+ * arrives as one of two shapes, `known` or `measure`: one contract, "how far did
+ * the content above the viewport move up", answered by whichever measurement the
+ * layout has.
+ *
+ * ⚠ THE VIRTUALIZER IS TOLD THE NEW POSITION BEFORE THE FLUSH, AND THE ORDER IS
+ * THE FIX. It picks which rows to mount from its own `scrollOffset`, and it
+ * learns that from `scroll` events, which arrive a frame after the write. Left to
+ * itself it rendered the shortened list at the OLD offset: a burst larger than
+ * its overscan unmounted every row on screen, and the reader saw an empty gap
+ * until the event came round. The device trace read `err=0.0` throughout, because
+ * the POSITION was never wrong. Setting the offset first makes the flush mount
+ * the rows that belong at `target`, which are the rows already on screen.
  *
  * @param list        the scroll container.
  * @param viewportTop `list.scrollTop` read BEFORE the removal, which is the
@@ -428,19 +502,23 @@ function buildTraceEntry(
  * @param apply       the state writes that remove the rows. Runs inside the
  *                    flush, so a selection handoff belongs in here too.
  * @param shift       the pixels the content above the viewport moved up.
- *                    Evaluated after the flush and before the frame paints.
- *                    `null` means the measurement could not be taken, and then
- *                    NOTHING is written: the removal already shortened the
- *                    content and the browser has clamped `scrollTop` for itself,
- *                    so writing the pre-removal position back would be a guess
- *                    that scrolls. Silently compensating by the wrong amount is
- *                    worse than not compensating.
+ *                    `measure` is evaluated after the flush and before the frame
+ *                    paints, and its `null` means the measurement could not be
+ *                    taken. Then NOTHING is written: the removal already
+ *                    shortened the content and the browser has clamped
+ *                    `scrollTop` for itself, so writing the pre-removal position
+ *                    back would be a guess that scrolls. Silently compensating by
+ *                    the wrong amount is worse than not compensating.
+ * @param hooks       `beforeFlush` receives the position about to be written, and
+ *                    only a `known` shift has one that early. `afterWrite`
+ *                    receives the position the container actually took.
  */
 function removeWithCompensation(
   list: HTMLElement,
   viewportTop: number,
   apply: () => void,
-  shift: () => number | null,
+  shift: { known: number } | { measure: () => number | null },
+  hooks: { beforeFlush?: (target: number) => void; afterWrite?: (scrollTop: number) => void },
   // #128's instrument. Optional, and a no-op unless the reader loaded the page
   // with `?retirementTrace=1`. It is threaded as an argument rather than read
   // from a module ref so this function stays the one place that knows the order
@@ -455,8 +533,9 @@ function removeWithCompensation(
   // question is what the input state was when the pass decided to write.
   const witnessBefore = tracing ? readScrollWitness() : null
 
+  if ('known' in shift) hooks.beforeFlush?.(compensatedScrollTop(viewportTop, shift.known))
   flushSync(apply)
-  const moved = shift()
+  const moved = 'known' in shift ? shift.known : shift.measure()
 
   if (moved === null) {
     if (tracing) {
@@ -472,6 +551,7 @@ function removeWithCompensation(
 
   const target = compensatedScrollTop(viewportTop, moved)
   list.scrollTop = target
+  hooks.afterWrite?.(list.scrollTop)
 
   if (!tracing) return
 
@@ -554,11 +634,13 @@ function ReaderPage() {
   useEffect(() => {
     setSidebarCollapsed(window.localStorage.getItem('riverbed-sidebar-collapsed') === '1')
   }, [])
-  const onSidebarOpenChange = (open: boolean) => {
+  // Stable because `SidebarProvider`'s context value is keyed on it, and a new
+  // context value re-renders the sidebar straight through its memo.
+  const onSidebarOpenChange = useCallback((open: boolean) => {
     const next = !open
     window.localStorage.setItem('riverbed-sidebar-collapsed', next ? '1' : '0')
     setSidebarCollapsed(next)
-  }
+  }, [])
   // reader-v4 item 1: the article sheet's keyboard hint is dismissible, and the
   // dismissal is remembered per-device (same localStorage pattern as the sidebar
   // collapse). Initialized false for SSR/first paint, hydrated on mount so a
@@ -654,6 +736,9 @@ function ReaderPage() {
   const foldersRef = useRef<FolderRow[]>(folders)
   foldersRef.current = folders
   const loadSeqRef = useRef(0)
+  const [listReads, setListReads] = useState(0)
+  const staleListNoticesRef = useRef(new Set<string | number>())
+  const newestReadRef = useRef<Promise<UnreadItem[] | null>>(Promise.resolve(null))
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
   const [loaded, setLoaded] = useState(Boolean(initialUnread))
@@ -1082,6 +1167,10 @@ function ReaderPage() {
   const [openContent, setOpenContent] = useState<{ status: 'loading' | 'ok' | 'failed'; html?: string }>({
     status: 'loading',
   })
+  // Counts article opens, so only the newest one may write `openContent`. An item
+  // id is not enough: the same article can be closed and opened again while its
+  // first request is still running.
+  const openSeqRef = useRef(0)
   // Where focus returns when the article sheet closes (AC 26): the originating
   // row's id + its index at open time, so a save/mark that removes the row can
   // fall through to the successor.
@@ -1341,6 +1430,11 @@ function ReaderPage() {
     await kickRefresh({ feed: feedId })
   }
 
+  const dismissStaleListNotices = () => {
+    for (const id of staleListNoticesRef.current) toast.dismiss(id)
+    staleListNoticesRef.current.clear()
+  }
+
   // Loads the unread items for the CURRENT scope (selected feed, folder, or
   // All). A specific feed/folder loads all of its unread from the server so the
   // list matches the sidebar badge exactly; All loads the global newest-first
@@ -1354,7 +1448,7 @@ function ReaderPage() {
     // The URL is built inside the adapter now; the SEQUENCING stays here,
     // because `loadSeqRef` is this component's state and the fixture adapter
     // must not have to reimplement it.
-    return fetchUnread({ feed, folder })
+    const read = fetchUnread({ feed, folder })
       .then((j): UnreadItem[] | null => {
         // Drop a stale response: a newer load (e.g. a quick scope switch) has
         // already started, so this one must not clobber its items.
@@ -1366,6 +1460,7 @@ function ReaderPage() {
         if (seq !== loadSeqRef.current) return null
         const fresh: UnreadItem[] = j?.items ?? []
         listGenRef.current += 1
+        setListReads((n) => n + 1)
         setItems(fresh)
         if (j?.folders) {
           const sorted = sortFolders(j.folders)
@@ -1377,6 +1472,7 @@ function ReaderPage() {
           // would decide the notice.
           foldersRef.current = sorted
           setTotalUnread(j?.totalUnread ?? 0)
+          dismissStaleListNotices()
         }
         // A list read is the ONE seam that advances the cursor, and that is what
         // clears the dot: the next probe finds nothing newer than what was just
@@ -1393,6 +1489,8 @@ function ReaderPage() {
         setLoaded(true)
         return fresh
       })
+    newestReadRef.current = read
+    return read
   }
 
   /**
@@ -1721,6 +1819,61 @@ function ReaderPage() {
     }
   }
 
+  // The sidebar counts alone, for a scoped view: its own list read carries none.
+  const loadCounts = async () => {
+    const page = await fetchUnread({ feed: null, folder: null })
+    if (!page?.folders) throw new Error('the unread counts did not arrive')
+    const sorted = sortFolders(page.folders)
+    setFolders(sorted)
+    foldersRef.current = sorted
+    setTotalUnread(page.totalUnread ?? 0)
+    dismissStaleListNotices()
+  }
+
+  // Waits for whichever list read is newest. The first is always its own: one already
+  // under way may be older than the change the caller made on the server.
+  const reloadListAndCounts = async (): Promise<void> => {
+    let own = loadUnread()
+    let countsLoaded = false
+    for (;;) {
+      const read = newestReadRef.current
+      const overtaken = () => read !== newestReadRef.current
+      try {
+        await read
+        if (overtaken()) continue
+        if (!countsLoaded && (selectedFeedRef.current || selectedFolderRef.current)) {
+          await loadCounts()
+          countsLoaded = true
+        }
+        if (!overtaken()) return
+      } catch (err) {
+        if (overtaken()) continue
+        if (read === own) throw err
+        own = loadUnread()
+      }
+    }
+  }
+
+  // A mark-all with no usable answer: the server may have marked everything or
+  // nothing, so the rows and the counts are read again rather than put back. The
+  // notice stays until a reload works, because until then the screen is wrong.
+  // `loadingId` is a loading toast to take over; without one it raises its own.
+  const reloadAfterFailedMarkAll = async (loadingId?: string | number) => {
+    const id = toast.loading('Something went wrong with Mark all read. Reloading the list…', { id: loadingId })
+    try {
+      await reloadListAndCounts()
+      toast.error('Something went wrong with Mark all read. The list now shows what is still unread.', { id, duration: 5000 })
+    } catch (err) {
+      console.error('reload after a failed mark-all failed', err)
+      staleListNoticesRef.current.add(id)
+      toast.error('Something went wrong with Mark all read, and the list could not reload.', {
+        id,
+        duration: Infinity,
+        action: { label: 'Try again', onClick: asVoidHandler(() => reloadAfterFailedMarkAll()) },
+      })
+    }
+  }
+
   // Mark-all-as-read for the current scope (AC 17), immediate-with-undo variant:
   // clear the scope in the UI right away (drop its items, zero its counts) and
   // offer a 6-second Undo toast, mirroring River's auto-read+undo. The server
@@ -1765,17 +1918,25 @@ function ReaderPage() {
     }
     if (openItem && inScope.has(openItem.feedId)) setOpenItem(null)
     const markPromise = sendMarkAll(scopeBody)
-    toast(`Marked ${count} item${count === 1 ? '' : 's'} as read`, {
+    // A null answer is handled once, below the toast, whether or not Undo was
+    // pressed: Undo only hands over its loading toast.
+    let failed = false
+    let undoToastId: string | number | undefined
+    const markedToastId = toast(`Marked ${count} item${count === 1 ? '' : 's'} as read`, {
       duration: 6000,
       action: {
         label: 'Undo',
         onClick: asVoidHandler(async () => {
+          // Pressed while the notice was already on its way out.
+          if (failed) return
           // Undo restores the batch then reloads the scope, which can take a
           // couple seconds on a big feed — show a loading toast so it's not a
           // dead pause after the click.
           const loadingId = toast.loading('Restoring…')
+          undoToastId = loadingId
           const res = await markPromise
-          const ids = Array.isArray(res?.markedIds) ? res.markedIds : []
+          if (!res) return
+          const ids = Array.isArray(res.markedIds) ? res.markedIds : []
 
           // THREE OUTCOMES, and collapsing the last two into "Restored" is how
           // this told users their items were back when they were not.
@@ -1786,11 +1947,10 @@ function ReaderPage() {
           // have committed the mark. There is no id list to replay, so Undo
           // sends nothing at all; reporting success there is a guess, and the
           // optimistic clear has already emptied the view.
-          //  * res === null            → unknown, nothing sent
+          //  * res === null            → unknown, nothing sent, returned above
           //  * res with markedIds: []  → the server marked nothing, so there is
           //                              genuinely nothing to restore
           //  * ids.length > 0          → a real undo request, judged on its reply
-          const outcomeUnknown = !res
           let restored = true
           if (ids.length > 0) {
             // Both halves matter, and the adapter preserves both. The route
@@ -1810,21 +1970,20 @@ function ReaderPage() {
           // repo's `autoDismissDelay`. The result is a permanent spinner wearing
           // the success text. That shipped once here; `success`/`error` set a
           // type and resolve correctly.
-          //
-          // `null` from `loadUnread` is SUPERSEDED, not failed — a newer read is
-          // already updating the view — so only a rejection is a failed redraw.
           let redrawFailed = false
-          await loadUnread().catch(() => {
+          await reloadListAndCounts().catch(() => {
             redrawFailed = true
-            return null
           })
-          if (outcomeUnknown) toast.error('Could not confirm the undo, refresh to check', { id: loadingId, duration: 4000 })
-          else if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
+          if (!restored) toast.error('Could not restore, try again', { id: loadingId, duration: 3000 })
           else if (redrawFailed) toast.success('Restored. Refresh to see them.', { id: loadingId, duration: 3000 })
           else toast.success('Restored', { id: loadingId, duration: 1500 })
         }),
       },
     })
+    if (await markPromise) return
+    failed = true
+    toast.dismiss(markedToastId)
+    await reloadAfterFailedMarkAll(undoToastId)
   }
 
   /**
@@ -2100,9 +2259,13 @@ function ReaderPage() {
   const runAddFeed = async (url: string, postLimit: number, folderId: string | null) => {
     const retry = {
       label: 'Try again',
+      // After this press has finished: it also lands outside a dialog that is
+      // still open, which closes it and clears the address once this returns.
       onClick: () => {
-        setAddFeedPrefill(url)
-        setAddFeedOpen(true)
+        setTimeout(() => {
+          setAddFeedPrefill(url)
+          setAddFeedOpen(true)
+        })
       },
     }
     const started = await addFeed(url, postLimit)
@@ -2537,6 +2700,18 @@ function ReaderPage() {
    *
    * The flag is cleared FIRST, so a Retry that fails again re-raises it rather
    * than leaving the previous failure's screen up with no evidence it retried.
+   *
+   * ⚠ THE LIST AND FOLDER READS LOOK REDUNDANT ON A SEEDED LOAD, AND THEY STAY.
+   * The loader has just returned both, so skipping them here is the obvious
+   * saving. It was checked against the gates and it breaks four of them, each of
+   * which loads a SEEDED `/reader` and requires the read to happen:
+   *   - `/app-reader/unread`: `gate-cursor-clock.mjs` (`blockedReads > 0`),
+   *     `gate-feed-health.mjs` (`heldReads > 0`) and `gate-ribbon.mjs`, which
+   *     takes the loaded list's size from the response.
+   *   - `/api/folders`: `gate-fetch-status.mjs` leg N, which fails this exact
+   *     revalidation and asserts the folders survive and the toast appears.
+   * `gate-cold-arrival.mjs` does assert that a cold load makes NO list request,
+   * but it samples as soon as the server's HTML is readable, before this runs.
    */
   const runBootstrap = () => {
     setBootstrapFailed(false)
@@ -2571,7 +2746,7 @@ function ReaderPage() {
   }, [selectedFeed, selectedFolder])
 
   // v3 (AC 1-2): keep the URL in sync with the reading scope so a refresh
-  // restores it (the loader re-seeds from these params). `replace` so scope
+  // restores it (the loader seeds from these params on a page load). `replace` so scope
   // switches don't spam browser history. On mount this navigates to the same
   // search the loader already parsed, a no-op.
   useEffect(() => {
@@ -3817,6 +3992,7 @@ function ReaderPage() {
       const seeded = opts.readAt
       setStateById((prev) => ({ ...prev, [item.id]: { readAt: seeded } }))
     }
+    const seq = ++openSeqRef.current
     setOpenItem(item)
     setOpenContent({ status: 'loading' })
     // ⚠ THE CATCH LANDS ON THE SAME `failed` STATE (RVBD #142), and NO TOAST.
@@ -3835,9 +4011,10 @@ function ReaderPage() {
       json = await openItemContent(item.id)
     } catch (err) {
       console.error('openItemContent failed', err)
-      setOpenContent({ status: 'failed' })
+      if (seq === openSeqRef.current) setOpenContent({ status: 'failed' })
       return
     }
+    if (seq !== openSeqRef.current) return
     setOpenContent(json?.status === 'ok' ? { status: 'ok', html: String(json.html ?? '') } : { status: 'failed' })
   }
 
@@ -3955,7 +4132,7 @@ function ReaderPage() {
     }
     const next = items[target]
     setSelectedId(next.id)
-    virtualizer.scrollToIndex(target, { align: 'auto' })
+    virtualizerRef.current?.scrollToIndex(target, { align: 'auto' })
     void openArticle(next)
   }
 
@@ -3969,6 +4146,7 @@ function ReaderPage() {
     if (!list) return
     const restore = () => {
       list.scrollTop = scrollTopAtOpenRef.current
+      noteOwnScrollWrite(list.scrollTop)
     }
     restore()
     // ⚠ THE DEFERRED RETIREMENT PASS IS REQUESTED FROM INSIDE THIS CALLBACK,
@@ -4140,20 +4318,17 @@ function ReaderPage() {
   // layout that uses the virtualizer, one item per row at its fixed height.
   const isGrid = layout === 'grid'
   const rowEstimate = ROW_HEIGHTS[layout][layout === 'list' ? density : 'comfortable']
-  const virtualizer = useVirtualizer({
-    count: visibleItems.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowEstimate,
-    overscan: 6,
-    // SSR/first paint: `getScrollElement` is null server-side (and on the very
-    // first client render before refs attach), so without this the virtualizer
-    // renders ZERO rows and the seeded item list stays blank until the client
-    // measures the container. A generous initial rect makes it emit a full
-    // screenful of rows into the SSR HTML (AC 24, no list pop-in). Both SSR and
-    // the first client render use this same rect, so hydration matches; the real
-    // measurement takes over post-commit.
-    initialRect: { width: 1280, height: 1400 },
-  })
+  // The virtualizer itself lives in `ReaderVirtualList`, so a scroll frame renders
+  // the list and not this page. What is left here is the handle to it, which is
+  // null whenever the list is not on screen, and the offset that outlives it.
+  const virtualizerRef = useRef<ReaderVirtualizer | null>(null)
+  const listScopeKey = selectedFeed ? `feed:${selectedFeed}` : selectedFolder ? `folder:${selectedFolder}` : 'all'
+  const savedListOffsetRef = useRef<SavedListOffset>({ scope: listScopeKey, offset: 0 })
+  // Here and not in the list: a scope with no rows renders no list to clear it.
+  useEffect(() => {
+    savedListOffsetRef.current = { scope: listScopeKey, offset: 0 }
+  }, [listScopeKey])
+  const onVisibleRangeChange = useCallback(() => retirementPassRef.current(), [])
 
   // #128 round two. The witness answers one question and only one: was the
   // compositor holding the scroll when the pass wrote to it? It attaches nothing
@@ -4162,7 +4337,7 @@ function ReaderPage() {
     const list = scrollRef.current
     if (!list) return
     return installScrollWitness(list)
-  }, [])
+  }, [listScopeKey])
 
   // ─── #128's FIX: the touch pause ──────────────────────────────────────────
   //
@@ -4183,6 +4358,37 @@ function ReaderPage() {
   // The outstanding handle of the one deferred pass. Zero means none is owed,
   // which is also what makes the request idempotent.
   const touchDeferRef = useRef(0)
+
+  // The desktop twin: whether a wheel, a trackpad or a scrollbar is moving the
+  // list. `readerRetirement.ts` owns this rule too, and says why touch momentum
+  // is not part of it.
+  const scrollActivityRef = useRef<ScrollActivity>(NO_SCROLL_ACTIVITY)
+  // The one pass owed once the list stops, or null when none is.
+  const scrollDeferRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  /**
+   * Tell the scroll pause that the reader itself is about to cause a `scroll`
+   * event, so its own compensation does not read as somebody scrolling.
+   */
+  const noteOwnScrollWrite = (scrollTop: number) => {
+    scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, { kind: 'own-write', scrollTop })
+  }
+
+  /**
+   * Owe one pass for when the list stops moving.
+   *
+   * ONE TIMER, armed by the first refused pass and not touched by the ones after
+   * it. If the list is still moving when it fires, the pass is refused again and
+   * arms the next one, so nothing here runs per scroll event. It captures nothing,
+   * for the reason `requestPassAfterTouch` gives.
+   */
+  const requestPassAfterScroll = (remainingMs: number) => {
+    if (scrollDeferRef.current !== null) return
+    scrollDeferRef.current = setTimeout(() => {
+      scrollDeferRef.current = null
+      retirementPassRef.current()
+    }, Math.ceil(remainingMs))
+  }
 
   /**
    * Ask for EXACTLY ONE retirement pass now that the finger has left the glass.
@@ -4223,21 +4429,19 @@ function ReaderPage() {
   // ⚠ NO DEPENDENCY ARRAY, AND RECONCILED BY ELEMENT IDENTITY. Both halves are
   // deliberate and neither is the obvious spelling.
   //
-  // A `[]` effect is what the witness above uses, and it is wrong for a fix. The
+  // The witness above re-attaches per scope only, and that is wrong for a fix. The
   // scroll container is CONDITIONALLY MOUNTED: the empty states, the folder
   // detail view, the outbox and the history all render in its place, so
   // `scrollRef.current` is null on plenty of mounts and holds a DETACHED node
-  // after a view swap. A `[]` effect would silently never attach in the first
+  // after a view swap. Such an effect would silently never attach in the first
   // case and listen to a dead node in the second, and either way the pause is
   // off in exactly the session that then reports the defect again.
   //
   // Running on every commit and comparing the element is what makes that
-  // self-correcting. The cost is one reference comparison per render, which
-  // matters because the virtualizer re-renders this component on every scroll
-  // frame. Returning a cleanup instead, and letting React detach and re-attach
-  // per commit, would be listener churn on every one of those frames for no
-  // gain, so the detach travels with the reconciliation and unmount is handled
-  // by the `[]` effect below it.
+  // self-correcting, at the cost of one reference comparison per render.
+  // Returning a cleanup instead, and letting React detach and re-attach per
+  // commit, would be listener churn for no gain, so the detach travels with the
+  // reconciliation and unmount is handled by the `[]` effect below it.
   useEffect(() => {
     const list = scrollRef.current
     const attached = touchListenersRef.current
@@ -4249,6 +4453,7 @@ function ReaderPage() {
     attached?.detach()
     touchListenersRef.current = null
     touchGestureRef.current = NO_TOUCH_GESTURE
+    scrollActivityRef.current = NO_SCROLL_ACTIVITY
     if (!list) return
 
     // ⚠ EVERY LISTENER IS PASSIVE, and this is load-bearing rather than tidy. A
@@ -4264,6 +4469,7 @@ function ReaderPage() {
         at: performance.now(),
       })
       touchGestureRef.current = after
+      scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, { kind: 'touch' })
       // The lift, and only a real lift. A `touchend` that leaves another finger
       // on the glass is still a live gesture and requests nothing.
       if (touchGestureEnded(before, after)) requestPassAfterTouch()
@@ -4272,12 +4478,26 @@ function ReaderPage() {
     // It is how WebKit ends a gesture it has handed elsewhere, it is the one end
     // event a reader can reach without lifting deliberately, and a pause that
     // ignored it would stay on until `TOUCH_PAUSE_MAX_MS` expired.
+    const onWheel = () => {
+      scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, { kind: 'wheel', at: performance.now() })
+    }
+    const onScroll = () => {
+      scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, {
+        kind: 'scroll',
+        at: performance.now(),
+        scrollTop: list.scrollTop,
+      })
+    }
+    list.addEventListener('wheel', onWheel, opts)
+    list.addEventListener('scroll', onScroll, opts)
     list.addEventListener('touchstart', onTouch, opts)
     list.addEventListener('touchend', onTouch, opts)
     list.addEventListener('touchcancel', onTouch, opts)
     touchListenersRef.current = {
       el: list,
       detach: () => {
+        list.removeEventListener('wheel', onWheel)
+        list.removeEventListener('scroll', onScroll)
         list.removeEventListener('touchstart', onTouch)
         list.removeEventListener('touchend', onTouch)
         list.removeEventListener('touchcancel', onTouch)
@@ -4293,19 +4513,11 @@ function ReaderPage() {
       touchListenersRef.current = null
       if (touchDeferRef.current) cancelAnimationFrame(touchDeferRef.current)
       touchDeferRef.current = 0
+      if (scrollDeferRef.current !== null) clearTimeout(scrollDeferRef.current)
+      scrollDeferRef.current = null
     },
     [],
   )
-
-  // Mandatory (verified against @tanstack/virtual-core@3.17.4): changing
-  // estimateSize's return value alone does NOT invalidate the measurement cache
-  // (estimateSize is not a getMeasurementOptions memo dep, and there is no
-  // measureElement). Only virtualizer.measure() bumps itemSizeCacheVersion, so
-  // re-lay-out at the new heights when layout OR density changes — skipping this
-  // renders rows at stale heights (overlap/gaps).
-  useEffect(() => {
-    virtualizer.measure()
-  }, [layout, density, virtualizer])
 
   // River auto-mark: one IntersectionObserver, attached per rendered row via
   // ref callback (react-virtual recycles DOM nodes, but keying each row by
@@ -4313,7 +4525,10 @@ function ReaderPage() {
   // that recycling). "Scrolled fully past" = the item WAS intersecting, then
   // exits with its bottom edge above the scroll container's own top edge —
   // not merely not-intersecting (which also covers "never scrolled to").
-  const wasVisibleRef = useRef(new Map<string, boolean>())
+  // The value is where the row's bottom edge was in the scrolled content. A row
+  // now above the screen was scrolled past only if that place is above it too:
+  // otherwise the page changed shape and moved it there (riverbed#53).
+  const seenBottomRef = useRef(new Map<string, number>())
   const observerRef = useRef<IntersectionObserver | null>(null)
   const stateByIdRef = useRef(stateById)
   stateByIdRef.current = stateById
@@ -4558,7 +4773,7 @@ function ReaderPage() {
    */
   const captureListBoxes = (viewportTop: number, isRemoved: (id: string) => boolean): RemovedBox[] => {
     const rows = visibleItemsRef.current
-    const measurements = virtualizer.measurementsCache
+    const measurements = virtualizerRef.current?.measurementsCache ?? []
     const boxes: RemovedBox[] = []
     for (let i = 0; i < rows.length; i += 1) {
       const measurement = measurements[i]
@@ -4665,6 +4880,18 @@ function ReaderPage() {
   }
 
   /**
+   * What `removeWithCompensation` needs from the unread list, in either layout.
+   * The grid's shift is measured rather than known, so it never reaches
+   * `beforeFlush`.
+   */
+  const unreadListHooks = {
+    beforeFlush: (target: number) => {
+      if (virtualizerRef.current) virtualizerRef.current.scrollOffset = target
+    },
+    afterWrite: noteOwnScrollWrite,
+  }
+
+  /**
    * TAKES ITEMS OUT of the reader's rendered list, for every route that has no
    * measurement of its own. Compensation is a property of REMOVING AN ITEM here
    * rather than something each route remembers to do.
@@ -4712,7 +4939,7 @@ function ReaderPage() {
         apply()
         return
       }
-      removeWithCompensation(list, viewportTop, apply, capture.measureShift, {
+      removeWithCompensation(list, viewportTop, apply, { measure: capture.measureShift }, unreadListHooks, {
         source: 'grid-remove',
         removed: [],
       })
@@ -4723,7 +4950,8 @@ function ReaderPage() {
       list,
       viewportTop,
       apply,
-      () => removedHeightAbove(boxes, viewportTop),
+      { known: removedHeightAbove(boxes, viewportTop) },
+      unreadListHooks,
       // Traced alongside the retirement pass, and not only because it is cheap.
       // #128 is a retirement defect as reported, but a manual mark reaches the
       // SAME arithmetic through the same one remover, and it produces a trace
@@ -4769,7 +4997,9 @@ function ReaderPage() {
       list,
       viewportTop,
       apply,
-      () => removedHeightAbove([box], viewportTop),
+      { known: removedHeightAbove([box], viewportTop) },
+      // Not virtualized, and no retirement pass runs over it.
+      {},
       { source: 'save-remove', removed: [box] },
     )
   }
@@ -4874,7 +5104,8 @@ function ReaderPage() {
         if (nextSelected) setSelectedId(nextSelected.id)
         setItems((prev) => prev.filter((i) => !retiringSet.has(i.id)))
       },
-      capture.measureShift,
+      { measure: capture.measureShift },
+      unreadListHooks,
       // The grid's shift is MEASURED post-flush rather than summed from the
       // virtualizer, so `removedHeights` is empty here by construction and the
       // interesting fields are `moved`, `target` and the next-frame reading.
@@ -4978,13 +5209,22 @@ function ReaderPage() {
     // costs one property read while the reader sits at the head of the river.
     // True of the grid too, which is why the guard sits above the branch.
     if (viewportTop <= 0) return
+    // No pass runs while a wheel or a trackpad is moving the list, either. Above
+    // the grid branch so both passes take it, and below the two cheap refusals so
+    // a list with nothing to retire arms no timer. `readerRetirement.ts` carries
+    // the reasoning.
+    const scrollPauseMs = scrollPauseRemainingMs(scrollActivityRef.current, performance.now())
+    if (scrollPauseMs > 0) {
+      requestPassAfterScroll(scrollPauseMs)
+      return
+    }
     if (isGrid) {
       runGridRetirementPass(list, viewportTop)
       return
     }
 
     const rows = visibleItemsRef.current
-    const measurements = virtualizer.measurementsCache
+    const measurements = virtualizerRef.current?.measurementsCache ?? []
     const states = stateByIdRef.current
     const stamps = autoReadSettledAtRef.current
     // ONE clock read for the whole pass, so every row is judged against the
@@ -5130,24 +5370,15 @@ function ReaderPage() {
       // so either these offsets are not the layout on iOS, or the write does not
       // stick. The trace below carries both the heights this used and the
       // position that actually resulted, which is what tells the two apart.
-      () => removedHeightAbove(removedBoxes, viewportTop),
+      { known: removedHeightAbove(removedBoxes, viewportTop) },
+      unreadListHooks,
       { source: 'list-retirement', removed: removedBoxes },
     )
   }
   retirementPassRef.current = runRetirementPass
 
-  // Trigger 1: the virtualizer's visible range changed. `useVirtualizer`
-  // re-renders on every scroll frame, so the range is a render-time value and an
-  // effect keyed on it fires once per CHANGE rather than once per frame.
-  const retirementRangeStart = virtualizer.range?.startIndex ?? -1
-  const retirementRangeEnd = virtualizer.range?.endIndex ?? -1
-  useEffect(() => {
-    // Through a frame rather than straight out of the effect body, because the
-    // pass calls `flushSync`. Cancelled if the range moves again first, so a
-    // fling schedules one pass and not one per intermediate range.
-    const raf = requestAnimationFrame(() => retirementPassRef.current())
-    return () => cancelAnimationFrame(raf)
-  }, [retirementRangeStart, retirementRangeEnd])
+  // Trigger 1 is the virtualizer's visible range changing, and it lives beside the
+  // virtualizer in `ReaderVirtualList`, which calls `onVisibleRangeChange`.
 
   // Trigger 2: one coarse shared interval for the whole list, so a dwell that
   // expires while the reader sits still is still noticed. Never one timer per
@@ -5254,33 +5485,48 @@ function ReaderPage() {
     }
   }, [])
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!scrollRef.current) return
-    // Reset the was-visible map whenever the observer is (re)created for a new
-    // feed/view/layout: a stale `true` left from a previously-rendered list plus
-    // a row that re-mounts already above the viewport would otherwise satisfy
+    // Reset what was seen whenever the observer is (re)created for a new
+    // feed/view/layout: a row left from a previously-rendered list that
+    // re-mounts already above the viewport would otherwise satisfy
     // the "scrolled past" test and auto-mark an item the user never passed.
-    wasVisibleRef.current.clear()
+    const seen = seenBottomRef.current
+    seen.clear()
+    const list = scrollRef.current
+    const recordOnScreen = (rows: Iterable<HTMLElement>) => {
+      const screenBox = list.getBoundingClientRect()
+      for (const row of rows) {
+        const box = row.getBoundingClientRect()
+        if (box.bottom > screenBox.top && box.top <= screenBox.bottom) seen.set(row.dataset.itemId!, box.bottom - screenBox.top + list.scrollTop)
+      }
+    }
+    const mountedRows = () => list.querySelectorAll<HTMLElement>('[data-item-id]')
+    const report = (entries: IntersectionObserverEntry[], reshaping = false) => {
+      const listTop = list.getBoundingClientRect().top
+      for (const entry of entries) {
+        const id = (entry.target as HTMLElement).dataset.itemId
+        if (!id) continue
+        const bottom = entry.boundingClientRect.bottom - (entry.rootBounds?.top ?? 0)
+        if (entry.isIntersecting) {
+          const seenAt = reshaping || !entry.target.isConnected ? bottom : entry.target.getBoundingClientRect().bottom - listTop
+          if (!seen.has(id)) seen.set(id, seenAt + list.scrollTop)
+          continue
+        }
+        const wasScrolledPast = bottom < 0 && (seen.get(id) ?? Infinity) < list.scrollTop
+        const s = stateByIdRef.current[id]
+        if (wasScrolledPast && defaultModeRef.current === 'river' && !s?.readAt) {
+          autoMarkRead(id)
+        }
+        seen.delete(id)
+      }
+      recordOnScreen([...seen.keys()].flatMap((id) => document.getElementById(`reader-opt-${id}`) ?? []))
+    }
     const observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.itemId
-          if (!id) continue
-          if (entry.isIntersecting) {
-            wasVisibleRef.current.set(id, true)
-            continue
-          }
-          const wasVisible = wasVisibleRef.current.get(id)
-          const rootTop = entry.rootBounds?.top ?? 0
-          const scrolledPastUpward = entry.boundingClientRect.bottom < rootTop
-          const s = stateByIdRef.current[id]
-          if (wasVisible && scrolledPastUpward && defaultModeRef.current === 'river' && !s?.readAt) {
-            autoMarkRead(id)
-          }
-          wasVisibleRef.current.set(id, false)
-        }
+        if (observerRef.current === observer) report(entries)
       },
-      { root: scrollRef.current, threshold: 0 },
+      { root: list, threshold: 0 },
     )
     observerRef.current = observer
     // Re-observe rows that are ALREADY mounted when this observer is (re)created.
@@ -5289,20 +5535,46 @@ function ReaderPage() {
     // leave the currently on-screen rows unobserved until they remount, and River
     // would stop auto-marking them mid-scroll. observe() is idempotent, so this
     // never double-counts against rowRef's own mount-time observe.
-    scrollRef.current.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => observer.observe(el))
-    return () => observer.disconnect()
+    //
+    // What is on screen is recorded here, not left to the observer's first report:
+    // a row scrolled away before that report would never be marked (riverbed#53).
+    recordOnScreen(mountedRows())
+    mountedRows().forEach((row) => observer.observe(row))
+    // When the page changes shape, only what is on screen now and what was scrolled
+    // past already stays seen. A browser reports the size before the visibility, so
+    // this is right by the time a row is judged. Reports still waiting are about the
+    // old shape, so they are judged first, by the old places.
+    const reshaped = new ResizeObserver(() => {
+      report(observer.takeRecords(), true)
+      const before = [...seen]
+      seen.clear()
+      recordOnScreen(mountedRows())
+      for (const [id, bottom] of before) if (!seen.has(id) && bottom <= list.scrollTop) seen.set(id, bottom)
+    })
+    if (list.firstElementChild) reshaped.observe(list.firstElementChild)
+    return () => {
+      reshaped.disconnect()
+      observer.disconnect()
+      // Clear the ref on teardown so a remounted list's `rowRef` callbacks
+      // during commit never call `.observe()` on this disconnected observer
+      // (which would re-activate it against a detached root and wipe
+      // `seenBottomRef` with `isIntersecting: false` callbacks).
+      if (observerRef.current === observer) observerRef.current = null
+    }
     // Re-create whenever the scroll container itself could have
-    // (re)mounted — including `loaded`/`visibleItems.length`, since on
+    // (re)mounted, including `loaded`/`visibleItems.length`, since on
     // first load `scrollRef.current` is null until the item list actually
     // renders (the "Loading…" state renders no scroll container at all),
     // and this effect does not otherwise re-run once data arrives.
-  }, [layout, view, selectedFeed, loaded, visibleItems.length])
+  }, [layout, view, selectedFeed, selectedFolder, loaded, visibleItems.length, listReads])
 
-  const rowRef = (node: HTMLDivElement | null) => {
+  // Stable, because React detaches and re-attaches a ref callback whose identity
+  // changed, which would re-observe every mounted row on every page render.
+  const rowRef = useCallback((node: HTMLDivElement | null) => {
     if (!node || !observerRef.current) return
     observerRef.current.observe(node)
     return () => observerRef.current?.unobserve(node)
-  }
+  }, [])
 
   // Desktop keyboard navigation (AC 4). ArrowLeft/ArrowRight move to the
   // previous/next item — and when the article sheet is open, load that
@@ -5338,21 +5610,42 @@ function ReaderPage() {
         return
       }
       if (inField) return
+      // Cmd, Ctrl and Alt make it the browser's shortcut (Save, Back). Shift does
+      // not: the letters below are matched in either case.
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      // A focused control gets the keys it uses. Not while an article is open:
+      // Radix puts focus on a button inside the sheet, and the arrows page from
+      // there on purpose.
+      const target = !openItem && t instanceof Element ? t : null
+      if (target?.closest(OVERLAY_SELECTOR)) return
+      const onControl = Boolean(target?.closest(CONTROL_SELECTOR))
+      if (onControl && e.key === 'Enter') return
+      if (target?.closest(ARROW_CONTROL_SELECTOR) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) return
       // reader-v4: keyboard nav operates on the ACTIVE list — the reading list in
       // the unread/feed/folder views, the Recently Read list in the history view
       // (which previously had no keyboard nav at all).
+      // Every other view shows no list, and its rows and selection are only hidden.
+      // The open article's own keys go through from any view.
       const inHistory = view === 'history'
+      if (!openItem && !inHistory && view !== 'unread') return
       const items = inHistory ? history : visibleItems
       if (items.length === 0) return
       const selectAt = (idx: number) => {
         const clamped = Math.max(0, Math.min(items.length - 1, idx))
         const next = items[clamped]
         setSelectedId(next.id)
+        // j, k or an arrow pressed on a control hands the keyboard back to the
+        // list, so the Enter that follows opens the row and does not press the
+        // control again.
+        if (onControl) {
+          const list = inHistory ? document.querySelector<HTMLElement>('[data-testid="history-list"]') : scrollRef.current
+          list?.focus({ preventScroll: true })
+        }
         // Grid + Recently Read are plain (not virtualized), so scroll the element
         // into view directly; the list drives the virtualizer. Item-by-item.
         if (inHistory) document.querySelector(`[data-testid="history-item"][data-item-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
         else if (isGrid) document.getElementById(`reader-opt-${next.id}`)?.scrollIntoView({ block: 'nearest' })
-        else virtualizer.scrollToIndex(clamped, { align: 'auto' })
+        else virtualizerRef.current?.scrollToIndex(clamped, { align: 'auto' })
         return next
       }
 
@@ -5433,43 +5726,21 @@ function ReaderPage() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [visibleItems, history, view, selectedId, openItem, savingItemId, startSave, stateById, virtualizer, isGrid])
+  }, [visibleItems, history, view, selectedId, openItem, savingItemId, startSave, stateById, isGrid])
 
   // The reader controls (mode / view / layout / density / theme) moved to
   // `./reader/ReaderToolbar`, which owns the main column's toolbar now. Per the
   // approved Confluence artifact they live there rather than in a full-width app
   // bar; the brand lockup owns the top of the rail instead.
 
-  // ⚠ `/reader` PASSES AN EMPTY CAPABILITY OBJECT AND TAKES EVERY DEFAULT, and
-  // that is what keeps AC 2 true: this phase claims zero visible change here, so
-  // the route that already exists must not be the one steering any flag. Every
-  // default is the reader's current behaviour, and `/demo` is the route that
-  // turns things off (phase 2 and 3).
-  //
-  // It is a literal rather than a `useMemo` because it is a constant, and the
-  // defaults it takes are already an exhaustive compiler-checked table
-  // (`resolveCapabilities` in `reader/adapter.ts`, over `Required<…>`).
-  //
-  // ⚠ WHAT BLOCKS THIS BECOMING `adapter.capabilities` IS A SHAPE MISMATCH,
-  // not a missing extraction. `readerServerAdapter.ts` is a set of loose
-  // functions returning PARSED BODIES, while `ReaderAdapter` declares members
-  // returning normalised results (`UnreadPage`, `MarkResult`, `SaveResult`). On
-  // `/reader` that normalisation lives in the call sites in THIS file, so
-  // building a server `ReaderAdapter` moves it behind the seam member by member,
-  // and each move is a behaviour change owed its own gate.
-  //
-  // Extracting more views does not shorten that list. `ReaderAdapter` declares
-  // no member for a preference WRITE on purpose (see the note on `getPrefs`), so
-  // the settings, account, API-token and capture-template transports stay
-  // route-owned functions whatever happens to this object.
-  const capabilities: ReaderCapabilities = {}
-
   // Which view the shared modules are told about. The three views BOTH routes
   // have travel by name; the three only `/reader` has collapse to `'host'`,
   // because a shared module that could name 'settings' would be carrying route
   // identity across the boundary AC 3 exists to hold.
-  const activeView: ActiveView =
-    view === 'unread' || view === 'history' || view === 'outbox' ? { kind: 'shared', view } : { kind: 'host' }
+  const activeView = useMemo<ActiveView>(
+    () => (view === 'unread' || view === 'history' || view === 'outbox' ? { kind: 'shared', view } : { kind: 'host' }),
+    [view],
+  )
 
   // The sidebar rows this ROUTE owns. `ReaderSidebar` renders them without
   // interpreting them, so no module under `reader/` ever names 'settings',
@@ -5480,7 +5751,8 @@ function ReaderPage() {
   // **Recently read, Outbox**, Settings, Account, so the two SHARED rows sit in
   // the middle of the host rows. Rendering all host rows and then the shared
   // pair would silently reorder this sidebar.
-  const hostNavItems: HostNavItem[] = [
+  const stableSignOut = useStableCallback(signOut)
+  const hostNavItems = useMemo<HostNavItem[]>(() => [
     {
       key: 'add-feed',
       label: 'Add feed',
@@ -5568,10 +5840,41 @@ function ReaderPage() {
       icon: LogOut,
       testId: 'logout',
       active: false,
-      onClick: () => void signOut(),
+      onClick: () => void stableSignOut(), // Not awaited: it ends in a full page navigation.
       placement: 'footer',
     },
-  ]
+  ], [view, stableSignOut])
+
+  // The memoized chrome's handlers. Every one is called from an event and never
+  // while its component renders, which is the condition `useStableCallback` sets.
+  const sidebarHandlers = {
+    onSelectScope: useStableCallback(({ feed, folder }: { feed: string | null; folder: string | null }) => {
+      setSelectedFeed(feed)
+      setSelectedFolder(folder)
+      setView('unread')
+    }),
+    toggleFolderOpen: useStableCallback(toggleFolderOpen),
+    onFeedDragOver: useStableCallback(onFeedDragOver),
+    onFeedDrop: useStableCallback(onFeedDrop),
+    createStandaloneFolder: useStableCallback(createStandaloneFolder),
+    renameFolder: useStableCallback(renameFolder),
+    deleteFolder: useStableCallback(deleteFolder),
+    renameFeed: useStableCallback(renameFeed),
+    createFolderAndMove: useStableCallback(createFolderAndMove),
+    moveFeed: useStableCallback(moveFeed),
+    refreshFeed: useStableCallback(refreshFeed),
+    unsubscribe: useStableCallback(unsubscribe),
+  }
+  const toolbarHandlers = {
+    setDefaultModePref: useStableCallback(setDefaultModePref),
+    setLayoutPref: useStableCallback(setLayoutPref),
+    setDensityPref: useStableCallback(setDensityPref),
+    setTheme: useStableCallback(setTheme),
+  }
+  const actionBarHandlers = {
+    refreshScope: useStableCallback(refreshScope),
+    markAllInScope: useStableCallback(markAllInScope),
+  }
 
   return (
     <ReaderShell
@@ -5643,16 +5946,12 @@ function ReaderPage() {
         </>
       }
       sidebar={
-        <ReaderSidebar
+        <SidebarMemo
+          {...sidebarHandlers}
           sidebarCollapsed={sidebarCollapsed}
           hostNavItems={hostNavItems}
           activeView={activeView}
           onSelectSharedView={setView}
-          onSelectScope={({ feed, folder }) => {
-            setSelectedFeed(feed)
-            setSelectedFolder(folder)
-            setView('unread')
-          }}
           outboxPending={outboxPending}
           totalUnread={totalUnread}
           selectedFeed={selectedFeed}
@@ -5660,57 +5959,43 @@ function ReaderPage() {
           visibleFolders={visibleFolders}
           allFolders={allFolders}
           collapsedFolders={collapsedFolders}
-          toggleFolderOpen={toggleFolderOpen}
           dragOverKey={dragOverKey}
           setDragOverKey={setDragOverKey}
-          onFeedDragOver={onFeedDragOver}
-          onFeedDrop={onFeedDrop}
           draggingFeedRef={draggingFeedRef}
           creatingFolder={creatingFolder}
           setCreatingFolder={setCreatingFolder}
           standaloneFolderDraft={standaloneFolderDraft}
           setStandaloneFolderDraft={setStandaloneFolderDraft}
-          createStandaloneFolder={createStandaloneFolder}
           renamingFolderId={renamingFolderId}
           setRenamingFolderId={setRenamingFolderId}
           folderRenameDraft={folderRenameDraft}
           setFolderRenameDraft={setFolderRenameDraft}
-          renameFolder={renameFolder}
           folderMenuOpenId={folderMenuOpenId}
           setFolderMenuOpenId={setFolderMenuOpenId}
-          deleteFolder={deleteFolder}
           renamingSubId={renamingSubId}
           setRenamingSubId={setRenamingSubId}
           renameDraft={renameDraft}
           setRenameDraft={setRenameDraft}
-          renameFeed={renameFeed}
           newFolderSubId={newFolderSubId}
           setNewFolderSubId={setNewFolderSubId}
           newFolderDraft={newFolderDraft}
           setNewFolderDraft={setNewFolderDraft}
-          createFolderAndMove={createFolderAndMove}
           feedMenuOpenId={feedMenuOpenId}
           setFeedMenuOpenId={setFeedMenuOpenId}
-          moveFeed={moveFeed}
-          refreshFeed={refreshFeed}
-          unsubscribe={unsubscribe}
           manageNote={manageNote}
           setManageNote={setManageNote}
           capabilities={capabilities}
         />
       }
       toolbar={
-        <ReaderToolbar
+        <ToolbarMemo
+          {...toolbarHandlers}
           activeView={activeView}
           sidebarCollapsed={sidebarCollapsed}
           defaultMode={defaultMode}
-          setDefaultModePref={setDefaultModePref}
           layout={layout}
-          setLayoutPref={setLayoutPref}
           density={density}
-          setDensityPref={setDensityPref}
           pref={pref}
-          setTheme={setTheme}
           busy={busy}
           capabilities={capabilities}
         />
@@ -5723,17 +6008,16 @@ function ReaderPage() {
       // is: `scopeUnread()` is the expression the sidebar badges and the action
       // bar already read, so the ribbon cannot report a different number from
       // the badge beside it (AC 23).
-      scopeStrip={folders.length > 0 ? <ReaderScopeStrip label={scopeLabel()} unread={scopeUnread()} failing={scopeFailing()} /> : null}
+      scopeStrip={folders.length > 0 ? <ScopeStripMemo label={scopeLabel()} unread={scopeUnread()} failing={scopeFailing()} /> : null}
       actionBar={
         folders.length > 0 ? (
-          <ReaderActionBar
+          <ActionBarMemo
+            {...actionBarHandlers}
             refreshing={refreshing}
-            refreshScope={refreshScope}
             probeHasNew={probeHasNew}
             kickStatus={kickStatus}
             redditScheduleNotice={redditScheduleNotice}
             scopeUnread={scopeUnread()}
-            markAllInScope={markAllInScope}
             capabilities={capabilities}
           />
         ) : null
@@ -6201,9 +6485,7 @@ function ReaderPage() {
                     onClick={() => setSelectedFeed(feed.feedId)}
                     className="flex w-full items-center gap-3 border-b border-border px-6 py-3 text-left transition-colors hover:bg-accent"
                   >
-                    <span aria-hidden className="grid h-5 w-5 flex-none place-items-center overflow-hidden rounded-[5px] bg-muted">
-                      <Rss className="h-3 w-3 text-muted-foreground" />
-                    </span>
+                    <FeedIcon src={feed.faviconUrl} />
                     <span className="min-w-0 flex-1 truncate font-medium">{decodeEntities(feed.feedTitle)}</span>
                     {feed.unreadCount > 0 && <span className="flex-none text-xs tabular-nums text-muted-foreground">{feed.unreadCount}</span>}
                   </button>
@@ -6225,7 +6507,12 @@ function ReaderPage() {
           <EmptyState variant="all-caught-up" />
         )
       ) : (
-        <ReaderItemList
+        <ReaderVirtualList
+          key={listScopeKey}
+          virtualizerRef={virtualizerRef}
+          scopeKey={listScopeKey}
+          savedOffsetRef={savedListOffsetRef}
+          onVisibleRangeChange={onVisibleRangeChange}
           visibleItems={visibleItems}
           stateById={stateById}
           selectedId={selectedId}
@@ -6234,7 +6521,6 @@ function ReaderPage() {
           density={density}
           isGrid={isGrid}
           scrollRef={scrollRef}
-          virtualizer={virtualizer}
           rowRef={rowRef}
           rowEstimate={rowEstimate}
           justMarked={justMarked}

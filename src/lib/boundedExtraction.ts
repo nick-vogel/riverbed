@@ -1,4 +1,4 @@
-import { extractFromHtml } from './extraction'
+import { runArticleJob } from './articleWorker'
 import type { FetchDeps } from './feedFetcher'
 import { defaultFetchDeps, fetchPageHtml } from './feedFetcher'
 
@@ -6,34 +6,54 @@ import { defaultFetchDeps, fetchPageHtml } from './feedFetcher'
 //
 // A fetch timeout is not sufficient, and that is the entire reason this module
 // exists. `guardedFetch` applies `AbortSignal.timeout` PER HOP across up to 6
-// hops (`MAX_REDIRECTS = 5`), each preceded by a `politeWait` sleep of up to
-// `PER_HOST_SPACING_MS = 2_000`, and none of that covers JSDOM construction or
-// the Readability parse. A 5s fetch timeout therefore permits roughly 42
-// seconds — while a user sits waiting for their save to return.
+// hops (`MAX_REDIRECTS = 5`), each preceded by a `politeWait` sleep of
+// `PER_HOST_SPACING_MS = 2_000` or more, since callers queued on one host wait
+// for the first free gap. None of that covers JSDOM construction or the
+// Readability parse. A 5s fetch timeout therefore permits 42 seconds and up,
+// while a user sits waiting for their save to return.
 //
 // The save route calls this. Its guarantee is that a save always returns
-// promptly; the article is best-effort, and a later poll self-heals a miss.
+// promptly. An article that got no fair try is extracted by a later outbox poll.
 
-type BoundedExtractResult =
+/**
+ * `retryable` means what it means on `ArticleJobResult`: the article got no fair try.
+ * `refused` says that the site itself asked us to come back later. Such a site can say so
+ * for ever, so whoever tries again needs a limit. `refusedBy` is the address that said
+ * it, which after a redirect is not the one that was asked for.
+ */
+export type ArticleExtraction =
   | { status: 'ok'; html: string }
-  | { status: 'failed'; reason: string }
+  | { status: 'failed'; reason: string; retryable: boolean; refused?: true; refusedBy?: string; queued?: true }
+
+export const pageFailure = (
+  page: { error: string; status?: number; finalUrl?: string },
+  retryable: boolean,
+): ArticleExtraction =>
+  page.status === 429 || page.status === 503
+    ? { status: 'failed', reason: page.error, retryable: true, refused: true, refusedBy: page.finalUrl }
+    : retryable && page.status === undefined
+      ? { status: 'failed', reason: page.error, retryable: true, queued: true }
+      : { status: 'failed', reason: page.error, retryable: false }
 
 // 5s: long enough for a normal article on a normal connection, short enough
-// that a save never feels hung. Cutting it costs nothing permanent, because a
-// missed extraction is picked up on a later outbox read.
+// that a save never feels hung.
 export const EXTRACTION_BUDGET_MS = 5_000
 
 // The attempt itself. TOTAL by contract, like the converter: it resolves to a
 // `failed` result for every input rather than throwing, because the caller is
 // a save path that must not 500 on a hostile or malformed page.
 //
-// `extractArticle` is deliberately NOT wrapped. It takes no deps
-// (extraction.ts:51-55), which is exactly what makes it untestable under a
-// bound, so this composes the same two pieces it composes — `fetchPageHtml`
-// (which does accept deps) and `extractFromHtml`. Leaving `extractArticle`
-// untouched also keeps the open route on precisely the code it runs today, so
-// this phase cannot regress it.
-const attempt = async (url: string, deps: FetchDeps | undefined, signal: AbortSignal): Promise<BoundedExtractResult> => {
+// `extractArticle` (the open route and the outbox poll) is deliberately NOT wrapped: it
+// reads the same two pieces, `fetchPageHtml` and `runArticleJob`, with the same budget
+// on the parse and no bound on the whole attempt.
+const attempt = async (
+  url: string,
+  owner: string,
+  deps: FetchDeps | undefined,
+  signal: AbortSignal,
+  onQueued: () => void,
+  onFetched: () => void,
+): Promise<ArticleExtraction> => {
   try {
     // The signal rides on the deps, so it reaches `guardedFetch` whether the
     // caller injected deps or not. Spreading the real defaults (rather than
@@ -46,38 +66,46 @@ const attempt = async (url: string, deps: FetchDeps | undefined, signal: AbortSi
     const base = deps ?? defaultFetchDeps
     const composed = base.signal ? AbortSignal.any([base.signal, signal]) : signal
     // `interactive`: this path is POST /app-save, Riverbed's core save action.
-    const fetched = await fetchPageHtml(url, 'interactive', { ...base, signal: composed })
-    if ('error' in fetched) return { status: 'failed', reason: fetched.error }
+    const fetched = await fetchPageHtml(url, 'interactive', { ...base, signal: composed, onQueued })
+    if ('error' in fetched) return pageFailure(fetched, false)
+    onFetched()
 
-    // The one place the parse can be stopped. `extractFromHtml` is synchronous
-    // JSDOM + Readability with no interruption point inside it, so once it has
-    // started it runs to completion no matter what. Checking HERE is what makes
-    // the abort worth having: on a large document the parse is the slower half,
-    // and a race we lost during the fetch now never starts it at all.
-    if (signal.aborted) return { status: 'failed', reason: 'extraction aborted' }
+    if (signal.aborted) return { status: 'failed', reason: 'extraction aborted', retryable: true }
 
-    const parsed = extractFromHtml(fetched.html, fetched.finalUrl)
-    if (parsed.status !== 'ok') return { status: 'failed', reason: 'extraction produced no article' }
-    return { status: 'ok', html: parsed.html }
+    // The signal reaches the parse as well, so a race lost in the middle of it ends
+    // the worker's thread.
+    const parsed = await runArticleJob(
+      { kind: 'extract', html: fetched.html, url: fetched.finalUrl },
+      { owner, budgetMs: EXTRACTION_BUDGET_MS, signal },
+    )
+    if (parsed.status !== 'ok') return parsed
+    return { status: 'ok', html: parsed.output }
   } catch (err) {
-    return { status: 'failed', reason: err instanceof Error ? err.message : String(err) }
+    return { status: 'failed', reason: err instanceof Error ? err.message : String(err), retryable: false }
   }
 }
 
 export const extractArticleBounded = async (
   url: string,
+  owner: string,
   { budgetMs = EXTRACTION_BUDGET_MS, deps }: { budgetMs?: number; deps?: FetchDeps } = {},
-): Promise<BoundedExtractResult> => {
+): Promise<ArticleExtraction> => {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const expiry = new Promise<BoundedExtractResult>((resolve) => {
-    timer = setTimeout(() => resolve({ status: 'failed', reason: 'extraction timed out' }), budgetMs)
+  let notNow = false
+  const expiry = new Promise<ArticleExtraction>((resolve) => {
+    // A page that waited for its turn at the site, or a parse that began late, had less
+    // than its full time.
+    timer = setTimeout(() => resolve({ status: 'failed', reason: 'extraction timed out', retryable: notNow }), budgetMs)
   })
   const controller = new AbortController()
 
   try {
-    // The race is the mechanism. Remove it and the save inherits the ~42s
+    // The race is the mechanism. Remove it and the save inherits the 42s-plus
     // worst case above.
-    return await Promise.race([attempt(url, deps, controller.signal), expiry])
+    const markNotNow = () => {
+      notNow = true
+    }
+    return await Promise.race([attempt(url, owner, deps, controller.signal, markNotNow, markNotNow), expiry])
   } finally {
     clearTimeout(timer)
     // Cancels the ATTEMPT as well as the timer. Unconditional on purpose: if
@@ -87,26 +115,12 @@ export const extractArticleBounded = async (
   }
 }
 
-// THE LOSER OF THE RACE IS NOW CANCELLED — but be precise about how far that
-// goes, because "aborting the fetch" alone was explicitly called out as the
-// version not worth shipping.
-//
-// What losing the race stops:
+// WHAT LOSING THE RACE STOPS:
 //   - an in-flight fetch, at whatever hop it has reached (the signal is
 //     composed with the per-hop timeout inside `guardedFetch`);
-//   - a politeness sleep, which is re-checked on waking, so a cancelled
-//     attempt sitting in `politeWait` no longer goes on to make its request;
+//   - a politeness sleep, which the abort ends, so a cancelled attempt sitting
+//     in `politeWait` does not go on to make its request;
 //   - any FURTHER redirect hop, checked at the top of the loop;
-//   - the JSDOM construction and the Readability parse, PROVIDED they have not
-//     started yet — which is the common case, since the budget usually expires
-//     while the fetch is still outstanding.
-//
-// What it does not stop: a parse ALREADY IN PROGRESS. `extractFromHtml` is
-// synchronous JSDOM + Readability with no interruption point, so once it is
-// running it occupies the thread until it finishes; there is nothing to signal.
-// Interrupting that would mean moving the parse off-thread (a worker), which is
-// a different change with its own cost, and is NOT done here.
-//
-// So the residual window is: budget expires strictly after the parse has begun.
-// That window is bounded by the parse's own duration on a body already capped
-// at 2MB, rather than by the ~42s fetch chain this module exists to hide.
+//   - the JSDOM construction and the Readability parse, before they start or
+//     while they run. They are synchronous with no point at which they can be
+//     asked to stop, so `articleWorker.ts` runs them on a thread it can end.

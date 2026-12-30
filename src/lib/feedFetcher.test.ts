@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import type { FetchDeps } from './feedFetcher'
-import { _internals, fetchAndDiscover, fetchFeed, itemGuidHash, parseRetryAfter } from './feedFetcher'
+import { _internals, fetchAndDiscover, fetchBinary, fetchFeed, fetchPageHtml, itemGuidHash, parseRetryAfter } from './feedFetcher'
+import { FEED_URL_MAX } from './feedUrlLimit'
 
 const RSS_FIXTURE = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
@@ -189,6 +191,46 @@ describe('fetchAndDiscover', () => {
       mkDeps({ fetchImpl: async () => okResponse('<html><head></head></html>') }),
     )
     expect(res.error).toMatch(/no feed link/)
+  })
+
+  const discoverIn = (html: string) =>
+    fetchAndDiscover('https://example.com/blog/', 'interactive', mkDeps({ fetchImpl: async () => okResponse(html) }))
+  const FEED = 'rel="alternate" type="application/rss+xml"'
+
+  it.each([
+    ['&amp;', `<link ${FEED} href="/index.php?format=feed&amp;type=rss">`, '/index.php?format=feed&type=rss'],
+    ['a number code', `<link ${FEED} href="/feed?a=1&#38;b=2&#x26;c=3">`, '/feed?a=1&b=2&c=3'],
+    ['a code written twice, decoded once', `<link ${FEED} href="/feed?q=a&amp;amp;b">`, '/feed?q=a&amp;b'],
+    ['a plain &', `<link ${FEED} href="/feed?format=feed&type=rss&copy=1">`, '/feed?format=feed&type=rss&copy=1'],
+    ['no quotes', '<link rel=alternate type=application/rss+xml href=/index.xml title=Blog>', '/index.xml'],
+    ['no quotes, last in the tag', '<link rel=alternate type=application/rss+xml href=/index.xml>', '/index.xml'],
+    ['no quotes and &amp;', `<link ${FEED} href=/?format=feed&amp;type=rss>`, '/?format=feed&type=rss'],
+    ['no quotes, then " />"', `<link ${FEED} href=https://example.com/feed/ />`, '/feed/'],
+    ['no quotes, address ends in a slash', `<link ${FEED} href=https://example.com/feed/>`, '/feed/'],
+    ['an apostrophe in double quotes', `<link ${FEED} href="/bob's/feed">`, "/bob's/feed"],
+    ['a double quote in single quotes', `<link ${FEED} href='/feed?q="a"'>`, '/feed?q=%22a%22'],
+    ['spaces around the sign', `<link ${FEED} href = "/feed">`, '/feed'],
+    ['capital letters', `<LINK ${FEED} HREF="/feed">`, '/feed'],
+    ['no space before href', `<link rel="alternate" type="application/rss+xml"href="/feed">`, '/feed'],
+    ['data-href first', `<link ${FEED} data-href="/wrong" href="/feed">`, '/feed'],
+    ['href= inside another value', `<link ${FEED} title="the href=/wrong feed" href="/feed">`, '/feed'],
+    ['an empty href, then a good link', `<link ${FEED} href=""><link ${FEED} href="/feed">`, '/feed'],
+    ['a blank href, then a good link', `<link ${FEED} href=" "><link ${FEED} href="/feed">`, '/feed'],
+    ['a number code in the type', '<link rel="alternate" type="application/rss&#43;xml" href="/feed">', '/feed'],
+    ['an address of 1,024 characters', `<link ${FEED} href="/${'a'.repeat(1_023)}">`, `/${'a'.repeat(1_023)}`],
+    ['an address of 1,025 characters, then a good link', `<link ${FEED} href="/${'a'.repeat(1_024)}"><link ${FEED} href="/feed">`, '/feed'],
+  ])('reads the feed address: %s', async (_label, html, path) => {
+    expect(await discoverIn(html)).toEqual({ feedUrl: `https://example.com${path}` })
+  })
+
+  it.each([
+    ['empty', 'href=""'],
+    ['empty, no quotes', 'href='],
+    ['broken', 'href="http://&#91;"'],
+    ['broken, then a good link', `href="http://&#91;"><link ${FEED} href="/feed"`],
+    ['only on data-href', 'data-href="/wrong"'],
+  ])('reports no feed link when the address is %s', async (_label, href) => {
+    expect(await discoverIn(`<link ${FEED} ${href}>`)).toEqual({ error: 'no feed link found' })
   })
 })
 
@@ -431,6 +473,18 @@ describe('the loopback fetch escape hatch', () => {
     await expect(assertSafeUrl('http://127.0.0.1:9999/feed.xml', deps)).rejects.toThrow(/forbidden target/)
   })
 
+  it('refuses an address over the limit before it reads or resolves it', async () => {
+    const lookup = vi.fn(async () => ({ address: '93.184.216.34' }))
+    const ofLength = (length: number) => 'https://example.com/'.padEnd(length, 'a')
+    await expect(assertSafeUrl(ofLength(FEED_URL_MAX), mkDeps({ lookup }))).resolves.toMatchObject({ address: '93.184.216.34' })
+    lookup.mockClear()
+
+    await expect(assertSafeUrl(ofLength(FEED_URL_MAX + 1), mkDeps({ lookup }))).rejects.toThrow('address too long')
+    expect(lookup).not.toHaveBeenCalled()
+    // Not an address at all, so a parse would give another error.
+    await expect(assertSafeUrl('['.padEnd(FEED_URL_MAX + 1, 'a'), mkDeps({ lookup }))).rejects.toThrow('address too long')
+  })
+
   it('returns the address it validated, and its family, for the connection to pin to', async () => {
     // The three shapes that reach the socket. An IP literal must report ITS OWN
     // address rather than whatever a resolver would say, or a pinned literal
@@ -618,4 +672,459 @@ describe('fetchFeed: an unparseable body keeps its real HTTP status', () => {
     expect(res.status).toBe(0)
     expect(res.error).toMatch(/ENOTFOUND/)
   })
+})
+
+// One place for whole-feed fetches of a body the publisher got slightly wrong.
+const fetchBody = (body: BodyInit, headers: Record<string, string> = {}, url = 'https://odd.example/feeds/all.xml') =>
+  fetchFeed(
+    { url, scope: 'interactive' },
+    mkDeps({ fetchImpl: async () => new Response(body, { status: 200, headers }) }),
+  )
+const rss = (items: string, channel = '<link>https://odd.example</link>') =>
+  `<?xml version="1.0"?><rss version="2.0"><channel><title>Odd</title>${channel}${items}</channel></rss>`
+const atom = (entries: string) =>
+  `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Odd</title><link href="https://odd.example/"/>${entries}</feed>`
+
+describe('fetchFeed: a very long summary', () => {
+  // Payload refuses a textarea over 40,000 characters, counted as `.length`.
+  it.each([
+    ['RSS', (text: string) => rss(`<item><guid>1</guid><description>${text}</description></item>`)],
+    ['Atom', (text: string) => atom(`<entry><title>1</title><content>${text}</content></entry>`)],
+  ])('is shortened below the limit, and a normal one is not touched (%s)', async (_label, feed) => {
+    const long = 'abcdefghi '.repeat(4_500)
+    const [short] = (await fetchBody(feed('A normal summary.'))).items!
+    const [cut] = (await fetchBody(feed(long))).items!
+
+    expect(short.summary).toBe('A normal summary.')
+    expect(cut.summary!.length).toBeLessThan(40_000)
+    expect(cut.summary!.length).toBeGreaterThan(39_000)
+    expect(long.startsWith(cut.summary!)).toBe(true)
+  })
+
+  it('is never cut through the middle of an emoji', async () => {
+    // Each emoji is two characters, so one of these two puts the cut inside one.
+    const pairs = '\u{1F600}'.repeat(25_000)
+    for (const text of [pairs, `x${pairs}`]) {
+      const [item] = (await fetchBody(rss(`<item><guid>1</guid><description>${text}</description></item>`))).items!
+      expect(item.summary!.length).toBeLessThan(40_000)
+      // Throws on half an emoji.
+      expect(() => encodeURIComponent(item.summary!)).not.toThrow()
+    }
+  })
+})
+
+// THE STORED DEDUPE KEY. A changed hash makes an item the feed already holds look
+// new, so every feed would fill with duplicates. These values were taken from the
+// code at 2217cf2, before riverbed#52 touched the fetcher, and are never regenerated.
+describe('fetchFeed: item hashes stay what they were', () => {
+  const hashes = async (body: string) =>
+    (await fetchBody(body)).items!.map((item) => [item.title, item.guidHash])
+
+  it('for ordinary RSS items', async () => {
+    const items = `
+      <item><guid isPermaLink="false">tag:plain,1</guid><link>https://plain.example/1</link><title>Guid</title><pubDate>Thu, 16 Jul 2026 12:00:00 GMT</pubDate></item>
+      <item><link>https://plain.example/2</link><title>Link</title><pubDate>Thu, 16 Jul 2026 13:00:00 GMT</pubDate></item>
+      <item><link>/3</link><title>Relative link</title></item>
+      <item><title>Title and date</title><pubDate>Thu, 16 Jul 2026 14:00:00 +0200</pubDate></item>
+      <item><title>Title and unreadable date</title><pubDate>1 juillet 2026</pubDate></item>
+      <item><title>Title only</title></item>`
+
+    expect(await hashes(rss(items))).toEqual([
+      ['Guid', 'bb7c28cd972c7390cfb6a362fc1019bc5ea8b5e3b6688f6a755132365cb57c94'],
+      ['Link', 'e0714a0f87e2e3a041bdd136e4bc16fffaf3a91c562cb5620dbdcb3e1d67dc09'],
+      ['Relative link', '9bfcb92293710f489a674a629b0b333adbb35d0e2465964f9519de6242093050'],
+      ['Title and date', '18147eadba5517508553d90586d4c222874b24596e84f5145a28062e537263f6'],
+      ['Title and unreadable date', '93c7f574c571085936ca64155a4f10eba49c97919f09f300cb0c7f5fd9c55ff3'],
+      ['Title only', '86a441eae56817b9d94d90d4cd668833829fc1faaba2127eebcd3a1a2b319c93'],
+    ])
+  })
+
+  it('for ordinary Atom entries', async () => {
+    const entries = `
+      <entry><id>tag:plain,1</id><title>Link</title><link href="https://plain.example/1"/><published>2026-07-16T12:00:00+02:00</published><updated>2026-07-17T00:00:00Z</updated></entry>
+      <entry><id>tag:plain,2</id><title>Published</title><published>2026-07-16T12:00:00+02:00</published><updated>2026-07-17T00:00:00Z</updated></entry>
+      <entry><id>tag:plain,3</id><title>Updated</title><updated>2026-07-17T00:00:00Z</updated></entry>
+      <entry><id>tag:plain,4</id><title>Good published, bad updated</title><published>2026-07-16</published><updated>hier</updated></entry>
+      <entry><id>tag:plain,5</id><title>No date</title></entry>`
+
+    expect(await hashes(atom(entries))).toEqual([
+      ['Link', '310152d8186927dae79f94b3d20269b5cd218dc7ebd8075affaba716d921fb84'],
+      ['Published', '163c9cd913a2d28d54f960b529f2a00ab94e284d1778753bedb16220ddc83d4e'],
+      ['Updated', 'aee8cc0eca8589274256d24cbf7091e4dc03d8146517b17e94ebd5e8af7f4d3f'],
+      ['Good published, bad updated', '2c05e5734b8e4964d3d13d74aa5817740f92f5343a915b801b999fcdd2c27fd0'],
+      ['No date', '7a47f39fd22720a98bd3ae51f081cdfe79a1b247cadc90b12496b313c507271e'],
+    ])
+  })
+})
+
+describe('fetchFeed: an Atom date that cannot be read', () => {
+  it('costs that entry its date only', async () => {
+    const result = await fetchBody(
+      atom(`
+        <entry><title>Good</title><link href="https://odd.example/1"/><published>2026-07-16T12:00:00Z</published></entry>
+        <entry><title>Bad</title><link href="https://odd.example/2"/><published>1 juillet 2026 10h</published></entry>
+        <entry><title>Bad, but updated</title><link href="https://odd.example/3"/><published>hier</published><updated>2026-07-18T00:00:00Z</updated></entry>
+        <entry><title>Both bad</title><link href="https://odd.example/4"/><published>hier</published><updated>demain</updated></entry>`),
+    )
+
+    expect(result.error).toBeUndefined()
+    expect(result.items!.map((item) => [item.title, item.url, item.publishedAt])).toEqual([
+      ['Good', 'https://odd.example/1', '2026-07-16T12:00:00.000Z'],
+      ['Bad', 'https://odd.example/2', undefined],
+      ['Bad, but updated', 'https://odd.example/3', '2026-07-18T00:00:00.000Z'],
+      ['Both bad', 'https://odd.example/4', undefined],
+    ])
+  })
+
+  it('still tells apart two entries with one title and no link', async () => {
+    const result = await fetchBody(
+      atom('<entry><title>Daily</title><published>lundi</published></entry><entry><title>Daily</title><updated>mardi</updated></entry>'),
+    )
+
+    expect(new Set(result.items!.map((item) => item.guidHash)).size).toBe(2)
+  })
+})
+
+// xml2js hands back an object, not text, for an element that has attributes or
+// children and no text of its own.
+describe('fetchFeed: an element with attributes and no text', () => {
+  it.each(['<guid isPermaLink="false"></guid>', '<guid isPermaLink="false"/>'])(
+    'an empty guid falls back to the link, and the other items are stored (%s)',
+    async (guid) => {
+      const result = await fetchBody(
+        rss(`
+          <item>${guid}<link>https://odd.example/1</link><title>Empty guid</title></item>
+          <item><guid>g2</guid><link>https://odd.example/2</link><title>Good</title></item>`),
+      )
+
+      expect(result).toMatchObject({ status: 200 })
+      expect(result.items).toEqual([
+        // The hash of `link:https://odd.example/1`, as for an item with no guid at all.
+        expect.objectContaining({
+          title: 'Empty guid',
+          url: 'https://odd.example/1',
+          guid: undefined,
+          guidHash: '4f75bb41e45a120295a46125d2359578ca00c9ce6db4cabe73d6493e936f17d7',
+        }),
+        expect.objectContaining({ title: 'Good', guid: 'g2' }),
+      ])
+    },
+  )
+
+  it('is read as absent in the other fields too, which Payload would refuse as an object', async () => {
+    const result = await fetchBody(
+      rss(`
+        <item><guid>g1</guid><title type="html"/><link rel="x"/><author><name>Ann</name></author></item>
+        <item><title type="html"/><pubDate tz="x"/></item>`),
+    )
+
+    expect(result.items).toHaveLength(2)
+    for (const { title, url, author } of result.items!) expect([title, url, author]).toEqual([undefined, undefined, undefined])
+  })
+
+  it("is read as absent in the feed's own fields too", async () => {
+    const untitled = await fetchBody(
+      '<feed xmlns="http://www.w3.org/2005/Atom"><title type="text"></title><entry><title>One</title></entry></feed>',
+    )
+    expect([untitled.items?.length, untitled.feedTitle]).toEqual([1, undefined])
+
+    const channel = await fetchBody(rss('<item><guid>1</guid></item>', '<description type="html"/><link rel="x"/>'))
+    expect([channel.items?.length, channel.feedTitle]).toEqual([1, 'Odd'])
+    expect([channel.feedDescription, channel.siteUrl]).toEqual([undefined, undefined])
+  })
+
+  it("keeps a feed's title and description when they have both attributes and text", async () => {
+    const atomFeed = await fetchBody('<feed xmlns="http://www.w3.org/2005/Atom"><title type="text">Odd</title></feed>')
+    expect(atomFeed.feedTitle).toBe('Odd')
+    const channel = await fetchBody(rss('', '<description type="html">About</description>'))
+    expect(channel.feedDescription).toBe('About')
+  })
+})
+
+describe('fetchFeed: a relative item link', () => {
+  const urls = async (links: string[], channel?: string) =>
+    (await fetchBody(rss(links.map((link) => `<item><link>${link}</link></item>`).join(''), channel))).items!.map((item) => item.url)
+
+  it('is stored as a full URL on the site the feed names', async () => {
+    expect(await urls(['/posts/1', 'posts/2', '//cdn.example/3'], '<link>https://site.example/blog/</link>')).toEqual([
+      'https://site.example/posts/1',
+      'https://site.example/blog/posts/2',
+      'https://cdn.example/3',
+    ])
+  })
+
+  it.each([
+    ['names no site', ''],
+    ['names its site with a relative link', '<link>/</link>'],
+    ['names something that is not a web address', '<link>mailto:me@site.example</link>'],
+  ])('is resolved against the address the feed came from when the feed %s', async (_label, channel) => {
+    expect(await urls(['/posts/1', 'posts/2'], channel)).toEqual([
+      'https://odd.example/posts/1',
+      'https://odd.example/feeds/posts/2',
+    ])
+  })
+
+  it('uses the address after a redirect, and works for Atom', async () => {
+    const body = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="post/3"/></entry></feed>'
+    const fetchImpl = async (url: URL | RequestInfo) =>
+      String(url) === 'https://old.example/feed'
+        ? new Response(null, { status: 302, headers: { location: 'https://new.example/blog/feed' } })
+        : okResponse(body)
+
+    const result = await fetchFeed({ url: 'https://old.example/feed', scope: 'interactive' }, mkDeps({ fetchImpl }))
+
+    expect(result.items![0].url).toBe('https://new.example/blog/post/3')
+  })
+
+  it('leaves a full link, and one that cannot be resolved, exactly as published', async () => {
+    const links = ['HTTPS://Odd.example/a b', 'tag:odd,1', 'http://[broken', '\x01https://odd.example/a b', 'ht\ntps://odd.example/a b']
+    expect(await urls(links)).toEqual(links)
+  })
+
+  /** Text with no repeated character, which is what makes a host name slow to check. */
+  const distinct = (length: number) => String.fromCodePoint(...Array.from({ length }, (_, i) => 0x4e00 + ((i * 7919) % 20_000)))
+  const LONG_PATH = 'a'.repeat(39_000)
+
+  it.each([
+    ['is very long', `https://site.example/${LONG_PATH}/`],
+    ['is very long once written as a URL', `https://site.example/${distinct(1_000)}/`],
+    ['has a host name longer than DNS allows', `https://${distinct(250)}.example/`],
+  ])('is resolved against the address the feed came from when the site address %s', async (_label, site) => {
+    expect(await urls(['a'], `<link>${site}</link>`)).toEqual(['https://odd.example/feeds/a'])
+  })
+
+  it('is stored as published when the site and feed addresses are both very long', async () => {
+    const site = `<link>https://site.example/${LONG_PATH}/</link>`
+    const feedUrl = `https://odd.example/${'a'.repeat(1_024)}/feed`
+    const { items } = await fetchBody(rss('<item><link>a</link></item>', site), {}, feedUrl)
+    expect(items!.map((item) => item.url)).toEqual(['a'])
+  })
+
+  it('is stored as published when it is very long, or names a very long host', async () => {
+    const host = distinct(257)
+    const hosts = [`//${host}/a`, `/\t/${host}/a`, `\x01//${host}/a`, `////${host}/a`, `\\\\${host}\\a`]
+    const withMore = [`//me@${host.slice(3)}?a`, `//${host.slice(3)}:80#a`]
+    const links = [`/${'a'.repeat(1_024)}`, ...hosts, ...withMore]
+    expect(await urls(links)).toEqual(links)
+  })
+
+  it.each([
+    ['path', `//site.example/news/${encodeURIComponent('новости'.repeat(8))}/`],
+    ['query', `//site.example?utm_campaign=${'daily-news-'.repeat(25)}`],
+    ['fragment', `//site.example#${'daily-news-'.repeat(25)}`],
+  ])('is stored as a full URL when it names a short host and has a long %s', async (_label, link) => {
+    const [url] = await urls([link])
+    expect(url).toBe(new URL(`https:${link}`).href)
+    expect(url).toMatch(/^https:\/\/site\.example\//)
+  })
+
+  it('does not spend time on full links whose host names are slow to check', async () => {
+    const links = Array.from({ length: 60 }, () => `http://${distinct(5_000)}/`)
+    const started = performance.now()
+    expect(await urls(links)).toEqual(links)
+    // About 2 s on Node 26 when each link was parsed, on 2026-12-28.
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+})
+
+describe('the charset of a text body', () => {
+  const XML = '<?xml version="1.0" encoding="LABEL"?>'
+  const feedOf = (text: string, prolog = '') =>
+    `${prolog}<rss version="2.0"><channel><title>${text}</title><item><guid>g1</guid><title>${text}</title></item></channel></rss>`
+  /** One byte per character, which is windows-1252 for everything in these fixtures. */
+  const oneByte = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0))
+  const utf8 = (text: string) => new TextEncoder().encode(text)
+  const utf16le = (text: string) => new Uint8Array(Buffer.from(text, 'utf16le'))
+  const titleOf = async (body: Uint8Array<ArrayBuffer>, contentType?: string) => {
+    const result = await fetchBody(body, contentType ? { 'content-type': contentType } : {})
+    expect(result.feedTitle).toBe(result.items?.[0].title)
+    return result.items?.[0].title
+  }
+
+  it('is taken from Content-Type', async () => {
+    expect(await titleOf(oneByte(feedOf('Café')), 'text/xml; charset=ISO-8859-1')).toBe('Café')
+    expect(await titleOf(oneByte(feedOf('Café')), 'text/xml;Charset="iso-8859-1"; x=y')).toBe('Café')
+    // 0x93 and 0x94 are curly quotes in windows-1252, and control codes in a naive Latin-1.
+    expect(await titleOf(oneByte(feedOf('\x93Caf\xe9\x94')), 'text/xml; charset=windows-1252')).toBe('“Café”')
+    // Shift_JIS for 日本.
+    expect(await titleOf(oneByte(feedOf('\x93\xfa\x96\x7b')), 'text/xml; charset=Shift_JIS')).toBe('日本')
+  })
+
+  it('is taken from the XML declaration when Content-Type names none', async () => {
+    expect(await titleOf(oneByte(feedOf('Café', XML.replace('LABEL', 'iso-8859-1'))), 'text/xml')).toBe('Café')
+    expect(await titleOf(oneByte(feedOf('\xcf\xf0\xe8', XML.replace('LABEL', 'windows-1251'))))).toBe('При')
+  })
+
+  it('prefers Content-Type to the XML declaration, and a byte order mark to both', async () => {
+    const body = feedOf('\xcf\xf0\xe8', XML.replace('LABEL', 'iso-8859-1'))
+    expect(await titleOf(oneByte(body), 'text/xml; charset=windows-1251')).toBe('При')
+
+    const marked = utf16le(`\ufeff${feedOf('Café', XML.replace('LABEL', 'iso-8859-1'))}`)
+    expect(await titleOf(marked, 'text/xml; charset=iso-8859-1')).toBe('Café')
+  })
+
+  it('reads a 7-bit encoding that only its label gives away', async () => {
+    // ISO-2022-JP for 日本: every byte is ASCII.
+    const body = feedOf('\x1b$BF|K\\\x1b(B', XML.replace('LABEL', 'ISO-2022-JP'))
+    expect(await titleOf(oneByte(body))).toBe('日本')
+  })
+
+  // Every feed that is stored correctly today is UTF-8, and a guid read another way
+  // is a new hash, which is a duplicate item. So a wrong label must not move one.
+  it.each([
+    ['no label at all', feedOf('Café ☕'), undefined],
+    ['a wrong Content-Type', feedOf('Café ☕', XML.replace('LABEL', 'utf-8')), 'text/xml; charset=ISO-8859-1'],
+    ['a wrong XML declaration', feedOf('Café ☕', XML.replace('LABEL', 'iso-8859-1')), 'text/xml'],
+    ['a UTF-16 label on 8-bit text', feedOf('Café ☕', XML.replace('LABEL', 'utf-16')), 'text/xml; charset=utf-16'],
+    ['an unknown label', feedOf('Café ☕', XML.replace('LABEL', 'klingon')), 'text/xml; charset=nope'],
+  ])('still reads UTF-8 as UTF-8 with %s', async (_label, body, contentType) => {
+    expect(await titleOf(utf8(body), contentType)).toBe('Café ☕')
+  })
+
+  it.each(['ISO-8859-1', 'windows-1251', 'Shift_JIS'])(
+    'still reads UTF-8 as UTF-8 with a wrong label and one character cut in half (%s)',
+    async (label) => {
+      const body = Buffer.from(
+        rss('<item><guid>https://x.test/café</guid><title>Café ☕</title></item><item><guid>2</guid><title>cut#</title></item>'),
+      )
+      body[body.indexOf('#')] = 0xc3
+
+      const { items } = await fetchBody(body, { 'content-type': `text/xml; charset=${label}` })
+
+      expect(items!.map(({ guid, title }) => [guid, title])).toEqual([
+        ['https://x.test/café', 'Café ☕'],
+        ['2', 'cut\ufffd'],
+      ])
+      expect(items).toEqual((await fetchBody(body)).items)
+    },
+  )
+
+  it('still reads valid UTF-8 as UTF-8 when its only other characters are replacement characters', async () => {
+    expect(await titleOf(utf8(feedOf('Caf\ufffd')), 'text/xml; charset=ISO-8859-1')).toBe('Caf\ufffd')
+  })
+
+  // Some pairs of bytes in these are valid UTF-8 by chance, most of all in Thai and EUC-JP.
+  it.each([
+    ['windows-874', '\xa2\xe8\xd2\xc7\xc7\xd1\xb9\xb9\xd5\xe9 \xbd\xb9\xb5\xa1\xcb\xb9\xd1\xa1', 'ข่าววันนี้ ฝนตกหนัก'],
+    ['EUC-JP', '\xba\xa3\xc6\xfc\xa4\xce\xa5\xcb\xa5\xe5\xa1\xbc\xa5\xb9\xa1\xa2\xc5\xec\xb5\xfe\xa4\xcf\xb1\xab\xa4\xc7\xa4\xb9', '今日のニュース、東京は雨です'],
+    ['EUC-KR', '\xbf\xc0\xb4\xc3\xc0\xc7 \xb4\xba\xbd\xba, \xbc\xad\xbf\xef\xbf\xa1 \xba\xf1\xb0\xa1 \xbf\xc9\xb4\xcf\xb4\xd9', '오늘의 뉴스, 서울에 비가 옵니다'],
+    ['GBK', '\xbd\xf1\xcc\xec\xb5\xc4\xd0\xc2\xce\xc5\xa3\xac\xb1\xb1\xbe\xa9\xcf\xc2\xd3\xea\xc1\xcb', '今天的新闻，北京下雨了'],
+  ])('reads real text in another charset by its label (%s)', async (label, bytes, text) => {
+    expect(await titleOf(oneByte(feedOf(bytes)), `text/xml; charset=${label}`)).toBe(text)
+  })
+
+  it('reads plain ASCII with a UTF-16 label, and passes over a label nobody knows', async () => {
+    expect(await titleOf(utf8(feedOf('Plain')), 'text/xml; charset=utf-16')).toBe('Plain')
+    expect(await titleOf(oneByte(feedOf('Café', XML.replace('LABEL', 'iso-8859-1'))), 'text/xml; charset=nope')).toBe('Café')
+    // Nothing usable is named, so it is UTF-8 with a replacement character, not an error.
+    expect(await titleOf(oneByte(feedOf('Café')), 'text/xml; charset=nope')).toBe('Caf\ufffd')
+  })
+
+  it('is taken from a meta tag for a page, and never for a feed', async () => {
+    const page = async (html: string, contentType = 'text/html') => {
+      const fetchImpl = async () => new Response(oneByte(html), { status: 200, headers: { 'content-type': contentType } })
+      const result = await fetchPageHtml('https://odd.example/a', 'interactive', mkDeps({ fetchImpl }))
+      return 'html' in result ? result.html : result.error
+    }
+    expect(await page('<html><head><meta charset="iso-8859-1"></head><p>Café')).toContain('Café')
+    expect(
+      await page('<meta http-equiv="Content-Type" content="text/html; charset=windows-1251"><p>\xcf\xf0\xe8'),
+    ).toContain('При')
+    expect(await page('<p>Café', 'text/html; charset=iso-8859-1')).toContain('Café')
+
+    // The meta tag here is inside an article, and says nothing about the feed.
+    const quoted = '<rss version="2.0"><channel><title>\xcf</title><description><![CDATA[<meta charset="windows-1251">]]></description><item><title>\xcf</title></item></channel></rss>'
+    expect(await titleOf(oneByte(quoted))).toBe('\ufffd')
+  })
+
+  it('leaves the bytes of an image alone', async () => {
+    const bytes = Uint8Array.from([0xff, 0xfe, 0x00, 0xe9, 0x93, 0x80])
+    const fetchImpl = async () =>
+      new Response(bytes, { status: 200, headers: { 'content-type': 'image/x-icon; charset=iso-8859-1' } })
+
+    const result = await fetchBinary('https://odd.example/favicon.ico', { scope: 'interactive' }, mkDeps({ fetchImpl }))
+
+    expect([...result.buffer!]).toEqual([...bytes])
+  })
+})
+
+describe('fetchFeed: the summary of a text full of open tags', () => {
+  // Every rule of rss-parser's own code that the text below meets, and what that code gives: a
+  // block tag is a new line, another tag is nothing, a tag may hold a new line but not a carriage
+  // return, a block tag before a new line takes the text up to the next tag with it, and a code
+  // is its character. A changed summary is a changed item on screen.
+  const HTML = '<p>One</p><p>Two</p>a <img\nsrc="x"> b <img\rsrc="y"> c<p>\nlost <b>kept &eacute;'
+  const TEXT = 'One\nTwo\na  b <img\rsrc="y"> c\nkept \u00e9'
+
+  const field = (name: string) => (text: string) => `<${name}><![CDATA[${text}]]></${name}>`
+  it.each([
+    ['description', (text: string) => rss(`<item>${field('description')(text)}</item>`)],
+    ['content:encoded', (text: string) => rss(`<item>${field('content:encoded')(text)}</item>`)],
+    ['Atom content', (text: string) => atom(`<entry>${field('content')(text)}</entry>`)],
+  ])('is right, and takes one pass (%s)', async (label, feed) => {
+    for (const tag of ['<', 'a<p']) {
+      const body = feed(`${HTML}${tag.repeat(100_000 / tag.length)}`)
+      let summary: string | undefined
+      const ms = await cpuMs(async () => {
+        summary = (await fetchBody(body)).items?.[0].summary
+      })
+      // `content:encoded` costs the same work, and the summary comes from the description.
+      if (label !== 'content:encoded') expect(summary!.slice(0, TEXT.length)).toBe(TEXT)
+      expect(ms).toBeLessThan(ONE_PASS_MS)
+    }
+  }, 60_000)
+})
+
+describe('fetchFeed: a feed with text after its end', () => {
+  it('does not change how the next broken feed is read', async () => {
+    await fetchBody(`${rss('<item><guid>1</guid></item>')}text after the end`)
+
+    const broken = `<rss>${'<b>'.repeat(2_000)}${'</c>'.repeat(2_000)}`
+    let error: string | undefined
+    const ms = await cpuMs(async () => {
+      error = (await fetchBody(broken)).error
+    })
+    expect(error).toMatch(/Unexpected close tag/)
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
+})
+
+describe('fetchFeed: a feed full of long declarations', () => {
+  // U+0390 becomes three characters in upper case, which costs the parser the most.
+  it.each([
+    ['one with no end', `<!${'a'.repeat(200_000)}`],
+    ['one with no end, and white space before the `!`', `<rss>< \r\n\t!${'a'.repeat(200_000)}`],
+    ['many that end', rss(`<!${'\u0390'.repeat(1_000)}>`.repeat(300))],
+  ])('is refused before it is parsed, %s', async (_label, body) => {
+    let result: Awaited<ReturnType<typeof fetchBody>> | undefined
+    const ms = await cpuMs(async () => {
+      result = await fetchBody(body)
+    })
+    expect(result).toMatchObject({ status: 200, error: 'The declarations in this feed are too long to read' })
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
+
+  it('is read when its declarations are the ones of a real page in an item', async () => {
+    const page = '<!doctype html><!--[if mso]><p>Old</p><![endif]--><![if !mso]><p>New</p><![endif]><!-- a > b -->'
+    const item = `<item><title>One</title><description><![CDATA[${page}]]></description></item>`
+    const body = rss(item.repeat(2_000)).replace('<rss', `<!DOCTYPE rss [<!ENTITY note "${'long '.repeat(300)}">]><rss`)
+    expect((await fetchBody(body)).items).toHaveLength(2_000)
+  })
+})
+
+describe('fetchAndDiscover: a page full of open link tags', () => {
+  const LINK = '<link rel="alternate" type="application/rss+xml" href="/feed">'
+
+  it.each([
+    ['its feed named first', `${LINK}${'<link '.repeat(50_000)}`, 'https://odd.example/feed'],
+    ['its only feed tag not closed', `${LINK.replace('>', ' ')}${'<link '.repeat(50_000)}`, undefined],
+  ])('is read in one pass, %s', async (_label, page, feedUrl) => {
+    const fetchImpl = async () => okResponse(page)
+    let found: string | undefined
+    const ms = await cpuMs(async () => {
+      found = (await fetchAndDiscover('https://odd.example/', 'interactive', mkDeps({ fetchImpl }))).feedUrl
+    })
+    expect(found).toBe(feedUrl)
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
 })

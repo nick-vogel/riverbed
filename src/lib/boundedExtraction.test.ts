@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { runArticleJob } from './articleWorker'
 import { EXTRACTION_BUDGET_MS, extractArticleBounded } from './boundedExtraction'
-import { extractFromHtml } from './extraction'
 import { fetchPageHtml } from './feedFetcher'
 import type { FetchDeps } from './feedFetcher'
 
@@ -10,9 +10,9 @@ import type { FetchDeps } from './feedFetcher'
 // only so the abort tests can ask whether the parse was ENTERED — the one
 // question no observation of the return value can answer, since a lost race
 // returns 'failed' either way.
-vi.mock('./extraction', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./extraction')>()
-  return { ...actual, extractFromHtml: vi.fn(actual.extractFromHtml) }
+vi.mock('./articleWorker', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./articleWorker')>()
+  return { ...actual, runArticleJob: vi.fn(actual.runArticleJob) }
 })
 
 // Spied the same way, and for the same reason: every test in this file keeps
@@ -48,7 +48,7 @@ const never = new Promise<Response>(() => {})
 
 describe('extractArticleBounded', () => {
   it('extracts a normal article within the budget', async () => {
-    const result = await extractArticleBounded('https://example.com/a', {
+    const result = await extractArticleBounded('https://example.com/a', 'u1', {
       deps: mkDeps({ fetchImpl: async () => new Response(ARTICLE, { status: 200 }) }),
     })
     expect(result.status).toBe('ok')
@@ -59,7 +59,7 @@ describe('extractArticleBounded', () => {
     // The property the whole module exists for. Without the race this awaits
     // the hung fetch forever and the test times out instead of failing fast.
     const started = Date.now()
-    const result = await extractArticleBounded('https://example.com/hang', {
+    const result = await extractArticleBounded('https://example.com/hang', 'u1', {
       budgetMs: 120,
       deps: mkDeps({ fetchImpl: () => never }),
     })
@@ -70,7 +70,7 @@ describe('extractArticleBounded', () => {
   })
 
   it('reports failure rather than throwing when the fetch rejects', async () => {
-    const result = await extractArticleBounded('https://example.com/boom', {
+    const result = await extractArticleBounded('https://example.com/boom', 'u1', {
       deps: mkDeps({
         fetchImpl: async () => {
           throw new Error('socket hang up')
@@ -81,7 +81,7 @@ describe('extractArticleBounded', () => {
   })
 
   it('reports failure rather than throwing on an HTTP error', async () => {
-    const result = await extractArticleBounded('https://example.com/404', {
+    const result = await extractArticleBounded('https://example.com/404', 'u1', {
       deps: mkDeps({ fetchImpl: async () => new Response('nope', { status: 404 }) }),
     })
     expect(result.status).toBe('failed')
@@ -89,7 +89,7 @@ describe('extractArticleBounded', () => {
   })
 
   it('reports failure rather than throwing when Readability finds no article', async () => {
-    const result = await extractArticleBounded('https://example.com/empty', {
+    const result = await extractArticleBounded('https://example.com/empty', 'u1', {
       deps: mkDeps({ fetchImpl: async () => new Response('<html><body></body></html>', { status: 200 }) }),
     })
     expect(result.status).toBe('failed')
@@ -101,7 +101,7 @@ describe('extractArticleBounded', () => {
     // happen. The other three ways in (a good response, an HTTP error, a
     // rejected fetch) each have their own case above; the guard's rejection
     // arrives before any of them and had none.
-    const result = await extractArticleBounded('https://internal.corp/x', {
+    const result = await extractArticleBounded('https://internal.corp/x', 'u1', {
       budgetMs: 200,
       deps: mkDeps({ lookup: async () => ({ address: '10.1.2.3' }) }),
     })
@@ -116,18 +116,86 @@ describe('extractArticleBounded', () => {
     // long: a fetch-level timeout would never fire at all, and only a bound on
     // the whole attempt returns.
     const started = Date.now()
-    const result = await extractArticleBounded('https://example.com/slow-sleep', {
+    const result = await extractArticleBounded('https://slow-sleep.example/a', 'u1', {
       budgetMs: 120,
       deps: mkDeps({
         fetchImpl: async () => new Response(ARTICLE, { status: 200 }),
         sleep: () => new Promise(() => {}),
-        // Force politeWait to actually wait: last fetch is "now", so the
-        // spacing has not elapsed.
+        // Force politeWait to actually wait: a host nobody has fetched counts
+        // as fetched at 0, so on this clock the spacing has not elapsed. The
+        // host is this test's own, because the slots outlive a test.
         now: () => 0,
       }),
     })
     expect(result.status).toBe('failed')
     expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  // `retryable` decides whether the outbox tries again or delivers without the article.
+  describe('says whether another try could help', () => {
+    const answerFor = async (fetchImpl: FetchDeps['fetchImpl'], url = 'https://example.com/a', deps: Partial<FetchDeps> = {}) =>
+      extractArticleBounded(url, 'u1', { budgetMs: 120, deps: mkDeps({ fetchImpl, ...deps }) })
+    // On this clock a host that nobody has fetched still owes its spacing, so the request is queued.
+    const queued = { now: () => 0 }
+
+    it('yes, when the budget ended during the parse, which then had less than its own', async () => {
+      // The page arrives at once, so the budget ends during the parse.
+      vi.mocked(runArticleJob).mockReturnValueOnce(new Promise(() => {}))
+      expect(await answerFor(async () => new Response(ARTICLE))).toMatchObject({ status: 'failed', retryable: true })
+    })
+
+    it('yes, when no worker was free', async () => {
+      vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'busy', retryable: true })
+      expect(await answerFor(async () => new Response(ARTICLE))).toMatchObject({ status: 'failed', retryable: true })
+    })
+
+    it('no, when the page has no article', async () => {
+      vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'no article', retryable: false })
+      expect(await answerFor(async () => new Response(ARTICLE))).toMatchObject({ status: 'failed', retryable: false })
+    })
+
+    it('no, when the budget ended before the page arrived and nobody was queued for the site', async () => {
+      expect(await answerFor(() => never, 'https://slow-site.example/a')).toMatchObject({ status: 'failed', retryable: false })
+    })
+
+    it('yes, when the budget ended while the request waited for its turn at the site', async () => {
+      const sleep = () => new Promise<void>(() => {})
+      expect(await answerFor(() => never, 'https://queued.example/a', { ...queued, sleep })).toMatchObject({
+        status: 'failed',
+        retryable: true,
+      })
+    })
+
+    it('yes, when the request got its turn and had too little of the budget left', async () => {
+      expect(await answerFor(() => never, 'https://queued-late.example/a', queued)).toMatchObject({ status: 'failed', retryable: true })
+    })
+
+    it('no, when the address answers with an error after the wait', async () => {
+      const refuse = async () => new Response('', { status: 404 })
+      expect(await answerFor(refuse, 'https://queued-404.example/a', queued)).toMatchObject({ status: 'failed', retryable: false })
+    })
+
+    it.each([429, 503])('yes, when the site answers %s, and it says that the site refused', async (status) => {
+      expect(await answerFor(async () => new Response('', { status }))).toEqual({
+        status: 'failed',
+        reason: `HTTP ${status}`,
+        retryable: true,
+        refused: true,
+        refusedBy: 'https://example.com/a',
+      })
+    })
+
+    it('names the address that refused, and not the one that redirected to it', async () => {
+      const redirect = async (url: unknown) =>
+        String(url).startsWith('https://links.example/')
+          ? new Response('', { status: 302, headers: { location: 'https://down.example/a' } })
+          : new Response('', { status: 429 })
+      expect(await answerFor(redirect, 'https://links.example/a')).toMatchObject({ refused: true, refusedBy: 'https://down.example/a' })
+    })
+
+    it('no, when the address answers with an error', async () => {
+      expect(await answerFor(async () => new Response('', { status: 404 }))).toMatchObject({ status: 'failed', retryable: false })
+    })
   })
 
   it('ships a 5s default budget', () => {
@@ -139,7 +207,7 @@ describe('extractArticleBounded', () => {
     // EARLIER test can still be in flight when the next one starts. Clearing
     // per test keeps "was the parse entered" a question about this test only.
     beforeEach(() => {
-      vi.mocked(extractFromHtml).mockClear()
+      vi.mocked(runArticleJob).mockClear()
     })
 
     it('aborts an in-flight fetch when the budget expires', async () => {
@@ -150,7 +218,7 @@ describe('extractArticleBounded', () => {
       let observed: AbortSignal | undefined
       let abortedDuringCall = false
 
-      const result = await extractArticleBounded('https://example.com/hang', {
+      const result = await extractArticleBounded('https://example.com/hang', 'u1', {
         budgetMs: 120,
         deps: mkDeps({
           fetchImpl: (_url, init) => {
@@ -187,7 +255,7 @@ describe('extractArticleBounded', () => {
       let fetchReturned = false
       const started = Date.now()
 
-      const result = await extractArticleBounded('https://example.com/late', {
+      const result = await extractArticleBounded('https://example.com/late', 'u1', {
         budgetMs: 60,
         deps: mkDeps({
           // Resolves AFTER the budget has already expired, so the attempt
@@ -211,7 +279,28 @@ describe('extractArticleBounded', () => {
       // this the call-count assertion below would also pass if the fetch had
       // simply failed and the parse were never reached for an unrelated reason.
       expect(fetchReturned).toBe(true)
-      expect(vi.mocked(extractFromHtml)).not.toHaveBeenCalled()
+      expect(vi.mocked(runArticleJob)).not.toHaveBeenCalled()
+    })
+
+    it('tells a parse that is running to stop when the budget expires', async () => {
+      let stopped = false
+      vi.mocked(runArticleJob).mockImplementationOnce(
+        (_job, { signal }) =>
+          new Promise((resolve) => {
+            signal?.addEventListener('abort', () => {
+              stopped = true
+              resolve({ status: 'failed', reason: 'aborted', retryable: true })
+            })
+          }),
+      )
+
+      const result = await extractArticleBounded('https://example.com/parsing', 'u1', {
+        budgetMs: 120,
+        deps: mkDeps({ fetchImpl: async () => new Response(ARTICLE, { status: 200 }) }),
+      })
+
+      expect(result.status).toBe('failed')
+      expect(stopped).toBe(true)
     })
 
     it('composes a caller-supplied signal rather than dropping it', async () => {
@@ -220,7 +309,7 @@ describe('extractArticleBounded', () => {
       const caller = new AbortController()
       const started = Date.now()
 
-      const result = await extractArticleBounded('https://example.com/both', {
+      const result = await extractArticleBounded('https://example.com/both', 'u1', {
         // 1s, NOT the 5s default: the budget must be comfortably under vitest's
         // 5s test timeout, or a dropped signal hangs the call until the harness
         // kills the test and the assertion below never executes at all.
@@ -272,7 +361,7 @@ describe('extractArticleBounded', () => {
       const caller = new AbortController() // deliberately never aborted
       let abortedDuringCall = false
 
-      const result = await extractArticleBounded('https://example.com/budget-wins', {
+      const result = await extractArticleBounded('https://example.com/budget-wins', 'u1', {
         budgetMs: 120,
         deps: mkDeps({
           signal: caller.signal,
@@ -305,7 +394,7 @@ describe('extractArticleBounded', () => {
       let lookups = 0
       let fetchCalls = 0
 
-      const result = await extractArticleBounded('https://redirect-a.example/start', {
+      const result = await extractArticleBounded('https://redirect-a.example/start', 'u1', {
         budgetMs: 80,
         deps: mkDeps({
           lookup: async () => {
@@ -340,7 +429,7 @@ describe('extractArticleBounded', () => {
     it('leaves a winning attempt untouched', async () => {
       // The abort in `finally` is unconditional, so this pins that firing it
       // after a successful attempt cannot damage the result.
-      const result = await extractArticleBounded('https://example.com/fast', {
+      const result = await extractArticleBounded('https://example.com/fast', 'u1', {
         budgetMs: 5_000,
         deps: mkDeps({ fetchImpl: async () => new Response(ARTICLE, { status: 200 }) }),
       })
@@ -349,7 +438,7 @@ describe('extractArticleBounded', () => {
       // Positive control for the spy the test above depends on. A spy that is
       // never called under ANY condition would make that assertion pass for
       // free; this proves it does register a parse when one happens.
-      expect(vi.mocked(extractFromHtml)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(runArticleJob)).toHaveBeenCalledTimes(1)
     })
 
     it('stops a cancelled attempt from fetching after the politeness sleep', async () => {
@@ -359,7 +448,7 @@ describe('extractArticleBounded', () => {
       let fetchCalls = 0
       let releaseSleep: (() => void) | undefined
 
-      const result = await extractArticleBounded('https://example.com/polite', {
+      const result = await extractArticleBounded('https://polite.example/a', 'u1', {
         budgetMs: 80,
         deps: mkDeps({
           now: () => 0,
@@ -386,7 +475,7 @@ describe('extractArticleBounded', () => {
 })
 
 // AC 10. The scope is a VALUE, and `tsc` proves only that the parameter is
-// there. Flip the literal at boundedExtraction.ts:49 from 'interactive' to
+// there. Flip the literal in `attempt` from 'interactive' to
 // 'background' and the type checker stays silent while every save of a Reddit
 // self-text post loses its article body: the background scope puts the fetch
 // behind Reddit's 60-second spacing budget, and this module's own 5s race then
@@ -403,7 +492,7 @@ describe('extractArticleBounded — fetch scope (AC 10)', () => {
   })
 
   it("asks fetchPageHtml for the 'interactive' budget, never the background one", async () => {
-    const result = await extractArticleBounded(REDDIT_POST, {
+    const result = await extractArticleBounded(REDDIT_POST, 'u1', {
       deps: mkDeps({ fetchImpl: async () => new Response(ARTICLE, { status: 200 }) }),
     })
     expect(result.status).toBe('ok')

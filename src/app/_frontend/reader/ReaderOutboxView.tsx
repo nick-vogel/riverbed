@@ -19,6 +19,7 @@ import React from 'react'
 import { AlertTriangle, Clock, RefreshCw, Trash2 } from 'lucide-react'
 import { decodeEntities } from '../../../lib/textDecode'
 import { EmptyState } from './EmptyState'
+import { FeedIcon } from './FeedIcon'
 import { resolveCapabilities, type OutboxSave, type ReaderCapabilities } from './adapter'
 import { OUTBOX_STALLED_AFTER_MS, relativeTime } from './shared'
 
@@ -166,6 +167,7 @@ export function ReaderOutboxView({
                     {decodeEntities(save.title ?? 'Untitled')}
                   </p>
                   <p className="mt-0.5 wrap-anywhere text-[0.8rem] text-muted-foreground">
+                    <FeedIcon src={save.faviconUrl} className="mr-1.5 inline-block h-4 w-4 align-[-0.2em]" />
                     {save.feedTitle}
                     {` · Saved ${relativeTime(save.savedAt)}`}
                   </p>

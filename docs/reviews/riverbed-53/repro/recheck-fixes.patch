@@ -1,0 +1,168 @@
+--- a/src/app/_frontend/reader.tsx
++++ b/src/app/_frontend/reader.tsx
+@@ -318,15 +318,13 @@
+  * normal path — a kick that resolves is consumed the moment its id matches.
+  */
+ const KICK_WAIT_CEILING_MS = 100_000
+-
+-/** While a feed is added a list read starts every 2 seconds, and on a slow connection each one overtakes a reload. */
+-const RELOAD_MAX_READS = 5
+ 
+ /** Controls that use Enter themselves. A row, its title and the list are none of these. */
+ const CONTROL_SELECTOR =
+   'button, a[href], select, summary, [role="button"], [role="link"], [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
+ /** The ones that use the arrows too. A plain button does not, and Chromium leaves focus on it after a click. */
+-const ARROW_CONTROL_SELECTOR = 'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"]'
++const ARROW_CONTROL_SELECTOR =
++  'select, [role^="menu"], [role="tab"], [role="option"], [role="listbox"], [role="combobox"], [role="dialog"], [role="alertdialog"]'
+ 
+ /*
+  * `KICK_STATUS_VISIBLE_MS` used to live here. The kick's failure is a warning
+@@ -736,7 +734,7 @@
+   const foldersRef = useRef<FolderRow[]>(folders)
+   foldersRef.current = folders
+   const loadSeqRef = useRef(0)
+-  const reloadRef = useRef<{ readsLeft: number; done: Promise<void> } | null>(null)
++  const newestReadRef = useRef<Promise<UnreadItem[] | null>>(Promise.resolve(null))
+   // Starts true when the loader seeded the initial unread data (SSR), so the
+   // first paint renders the list, not "Loading…".
+   const [loaded, setLoaded] = useState(Boolean(initialUnread))
+@@ -1441,7 +1439,7 @@
+     // The URL is built inside the adapter now; the SEQUENCING stays here,
+     // because `loadSeqRef` is this component's state and the fixture adapter
+     // must not have to reimplement it.
+-    return fetchUnread({ feed, folder })
++    const read = fetchUnread({ feed, folder })
+       .then((j): UnreadItem[] | null => {
+         // Drop a stale response: a newer load (e.g. a quick scope switch) has
+         // already started, so this one must not clobber its items.
+@@ -1480,6 +1478,8 @@
+         setLoaded(true)
+         return fresh
+       })
++    newestReadRef.current = read
++    return read
+   }
+ 
+   /**
+@@ -1818,41 +1818,26 @@
+     setTotalUnread(page.totalUnread ?? 0)
+   }
+ 
+-  // Reads until a read that no newer one overtook has brought the rows and the
+-  // counts. Every caller shares one run, because two at once would overtake each
+-  // other's reads in turn. A caller that joins has the run read again: the read
+-  // under way may be older than the change that caller made on the server.
+-  const reloadListAndCounts = (): Promise<void> => {
+-    const running = reloadRef.current
+-    if (running) {
+-      loadSeqRef.current += 1
+-      running.readsLeft = RELOAD_MAX_READS
+-      return running.done
+-    }
+-    const run = { readsLeft: RELOAD_MAX_READS, done: Promise.resolve() }
+-    reloadRef.current = run
+-    const reload = async () => {
++  const reloadListAndCounts = async (): Promise<void> => {
++    let own = loadUnread()
++    let countsLoaded = false
++    for (;;) {
++      const read = newestReadRef.current
++      const overtaken = () => read !== newestReadRef.current
+       try {
+-        while (run.readsLeft > 0) {
+-          run.readsLeft -= 1
+-          const read = loadUnread()
+-          const seq = loadSeqRef.current
+-          try {
+-            const applied = await read
+-            // An unscoped read has brought the counts with it.
+-            if (applied && (selectedFeedRef.current || selectedFolderRef.current)) await loadCounts()
+-          } catch (err) {
+-            if (seq === loadSeqRef.current) throw err
+-          }
+-          if (seq === loadSeqRef.current) return
++        await read
++        if (overtaken()) continue
++        if (!countsLoaded && (selectedFeedRef.current || selectedFolderRef.current)) {
++          await loadCounts()
++          countsLoaded = true
+         }
+-        throw new Error('newer list reads overtook every reload')
+-      } finally {
+-        reloadRef.current = null
++        if (!overtaken()) return
++      } catch (err) {
++        if (overtaken()) continue
++        if (read === own) throw err
++        own = loadUnread()
+       }
+     }
+-    run.done = reload()
+-    return run.done
+   }
+ 
+   // A mark-all with no usable answer: the server may have marked everything or
+--- a/src/app/_frontend/readerPage.test.tsx
++++ b/src/app/_frontend/readerPage.test.tsx
+@@ -285,6 +285,15 @@
+     expect(sheet()).toBeNull()
+   })
+ 
++  it('leave the selection alone on a button in an open dialog', async () => {
++    await mountReader()
++    await press('j')
++    await click(screen.getByRole('button', { name: 'Add feed' }))
++    screen.getByRole('button', { name: 'Cancel' }).focus()
++    for (const key of ARROWS) expect(await press(key), key).toBe(true)
++    expect(selected()).toBe('item-0')
++  })
++
+   it.each([
+     ['j', 'item-2'],
+     ['k', 'item-0'],
+@@ -415,7 +424,6 @@
+   const ONE_FEED = { feed: FEED, folder: null }
+   const ALL_ROWS = ['item-0', 'item-1', 'item-2']
+   const FAILED = 'Something went wrong with Mark all read. The list now shows what is still unread.'
+-  const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
+   const refused = () => Response.json({}, { status: 500 })
+   const unreadReads = () => requests.filter((r) => r.startsWith('/app-reader/unread'))
+   const openFeed = () => click(screen.getByTestId('feed-row'))
+@@ -480,19 +488,32 @@
+     expect(notices()).toEqual([FAILED])
+   })
+ 
+-  it('gives up and offers Try again when every read is overtaken', async () => {
++  it('waits for the newer reads, however many there are', async () => {
+     await mountReader(ONE_FEED)
+     const { waiting, answerAll } = holdReads()
+     await failMarkAll()
+     for (let i = 0; i < 10; i++) {
+       await (i % 2 === 0 ? openAll() : openFeed())
++      expect(waiting).toHaveLength(1 + Number(i === 0))
+       await answerAll()
+     }
+-    expect(waiting).toHaveLength(0)
+-    expect(notices()).toEqual([NOT_RELOADED])
+-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeNull()
++    for (let i = 0; i < 2; i++) await answerAll()
++    expect(rows()).toEqual(ALL_ROWS)
++    expect(notices()).toEqual([FAILED])
+   })
+ 
++  it('leaves Refresh its own answer', async () => {
++    await mountReader(ONE_FEED)
++    const { waiting, answerAll } = holdReads()
++    await failMarkAll()
++    await click(screen.getByTestId('refresh-scope'))
++    waiting.shift()!(false)
++    await advance(50)
++    for (let i = 0; i < 3; i++) await answerAll()
++    expect(notices()).toContain('3 new items')
++    expect(notices()).toContain(FAILED)
++  })
++
+   it('shares one reload between an Undo and a failure, and reads once more for the second', async () => {
+     await mountReader(ONE_FEED)
+     routes['/app-items/mark-all'] = () => Response.json({ ok: true, markedIds: ALL_ROWS })

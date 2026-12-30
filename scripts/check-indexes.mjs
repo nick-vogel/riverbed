@@ -103,6 +103,17 @@ try {
   if (hasIndex(itemIndexes, { publishedAt: 1 })) ok('items publishedAt index exists')
   else fail(`items publishedAt index missing; have: ${JSON.stringify(itemIndexes.map((i) => i.key))}`)
 
+  // The per-user read history, for the unread summary's exclusion list and for
+  // Recently Read. Same restart caveat as the items indexes above.
+  const itemStateIndexes = await db.collection('item-states').indexes()
+  if (hasIndex(itemStateIndexes, { user: 1, readAt: 1, item: 1 })) ok('item-states (user, readAt, item) index exists')
+  else fail(`item-states (user, readAt, item) index missing; have: ${JSON.stringify(itemStateIndexes.map((i) => i.key))}`)
+
+  // The pending outbox: a user's un-acked saves, newest first.
+  const saveIndexes = await db.collection('saves').indexes()
+  if (hasIndex(saveIndexes, { user: 1, ackedAt: 1, createdAt: 1 })) ok('saves (user, ackedAt, createdAt) index exists')
+  else fail(`saves (user, ackedAt, createdAt) index missing; have: ${JSON.stringify(saveIndexes.map((i) => i.key))}`)
+
   // --- the TTL indexes, one per collection classified `expires` --------------
   //
   // `lib/collection-taxonomy.mjs` gives every collection this application writes

@@ -20,6 +20,13 @@ export const Route = createFileRoute('/app-reader/recently-read')({
           // depth 2 so item.feed populates to the feed doc for its title (the
           // source), which the Recently Read row shows and the sheet needs.
           depth: 2,
+          // Only what the rows below read, so no item's `extractedHtml` (up to a
+          // megabyte each) leaves the database.
+          select: { item: true, readAt: true },
+          populate: {
+            items: { title: true, summary: true, url: true, publishedAt: true, feed: true },
+            feeds: { title: true, url: true },
+          },
           // Bounded: the most recent 100 reads (v3 AC 5). Read history grows
           // without limit and depth-2 population is heavy, so this view is never
           // an unbounded load; older reads age out of the VIEW only (the

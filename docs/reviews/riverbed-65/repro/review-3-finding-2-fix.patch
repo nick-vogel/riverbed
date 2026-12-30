@@ -1,0 +1,12 @@
+diff --git a/scripts/gate-version-orphans.mjs b/scripts/gate-version-orphans.mjs
+--- a/scripts/gate-version-orphans.mjs
++++ b/scripts/gate-version-orphans.mjs
+@@ -103,7 +103,7 @@
+       continue
+     }
+     const m = section && /^\s+(\S+)\s+(\d+)\s*$/.exec(line)
+-    if (m) out[`${section}/${m[1]}`] = Number(m[2])
++    if (m && (section !== 'what remains' || SEEDED.includes(m[1]))) out[`${section}/${m[1]}`] = Number(m[2])
+   }
+   return out
+ }

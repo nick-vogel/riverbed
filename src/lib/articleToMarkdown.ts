@@ -14,7 +14,7 @@ import { cutTo } from './cutText'
 // imports this: the demo gets markdown pre-converted in Node at build time.
 //
 // Loaded through createRequire, NOT a bare `import`, for the same reason
-// extraction.ts loads jsdom that way. With a plain ESM import Vite's
+// extractFromHtml.ts loads jsdom that way. With a plain ESM import Vite's
 // server-route module runner resolves turndown's `module` entry
 // (lib/turndown.es.js), whose `createHTMLParser` calls
 // `require('@mixmark-io/domino')` when no DOM is present — and there is no
@@ -197,7 +197,7 @@ export const convertArticleHtml = (html: string): string => {
 // of the marker that varies with input is bounded before anything else.
 const MAX_MARKER_URL = 200
 
-const buildMarker = (sourceUrl: string): string => {
+const boundedUrl = (sourceUrl: string): string => {
   // Collapsed BEFORE the bound, so MAX_MARKER_URL counts real characters.
   // `sourceUrl` is the feed item's link and this marker is appended into the
   // rendered note on its own line: interpolated raw, a URL carrying
@@ -207,9 +207,14 @@ const buildMarker = (sourceUrl: string): string => {
   // Through cutTo, not a bare slice: `sourceUrl` is the feed item's link, so it
   // is untrusted input, and an IRI containing an astral character split here
   // would seal a lone surrogate mid-marker where nothing downstream can trim it.
-  const bounded = url.length > MAX_MARKER_URL ? `${cutTo(url, MAX_MARKER_URL - 1)}…` : url
-  return `\n\n[Truncated. Full article at ${bounded}]`
+  return url.length > MAX_MARKER_URL ? `${cutTo(url, MAX_MARKER_URL - 1)}…` : url
 }
+
+const buildMarker = (sourceUrl: string): string => `\n\n[Truncated. Full article at ${boundedUrl(sourceUrl)}]`
+
+/** Stands in for the article in a capture whose conversion was stopped. */
+export const conversionStoppedNote = (sourceUrl: string): string =>
+  `[This article could not be converted. Full article at ${boundedUrl(sourceUrl)}]`
 
 // Truncate the FINAL rendered markdown to `cap`, appending a marker pointing at
 // the source.
@@ -318,7 +323,9 @@ const closeOpenFence = (body: string, budget: number): string => {
 const scanFences = (text: string): number | null => {
   let open: number | null = null
   for (const raw of text.split('\n')) {
-    const match = /^ {0,3}(`{3,})(.*)$/.exec(raw.trimEnd())
+    // `(?!`)` keeps the run whole. Without it, a line that is no fence is tried again for each
+    // shorter run of backticks.
+    const match = /^ {0,3}(`{3,})(?!`)(.*)$/.exec(raw.trimEnd())
     if (!match) continue
     const [, ticks, info] = match
     if (open === null) {

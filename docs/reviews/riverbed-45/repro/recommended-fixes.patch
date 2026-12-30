@@ -1,0 +1,288 @@
+diff --git a/src/app/_frontend/AccountPanel.tsx b/src/app/_frontend/AccountPanel.tsx
+index 3fb6d53..5ea10d7 100644
+--- a/src/app/_frontend/AccountPanel.tsx
++++ b/src/app/_frontend/AccountPanel.tsx
+@@ -1,4 +1,4 @@
+-import React, { useEffect, useState } from 'react'
++import React, { useEffect, useRef, useState } from 'react'
+ 
+ import { authClient } from '../../lib/authClient'
+ import { asVoidHandler } from '../../lib/asVoidHandler'
+@@ -141,7 +141,7 @@ export function AccountPanel({
+   const [me, setMe] = useState<Me | null>(null)
+   const [loaded, setLoaded] = useState(false)
+   const [loadFailed, setLoadFailed] = useState(false)
+-  const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[]>([])
++  const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null }[] | null>(null)
+   const [passkeyListFailed, setPasskeyListFailed] = useState(false)
+   const [notice, setNotice] = useState<string | null>(null)
+   const [exporting, setExporting] = useState(false)
+@@ -159,10 +159,13 @@ export function AccountPanel({
+   const [prefs, setPrefs] = useState<PrefValues>(PREF_DEFAULTS)
+   const [prefBusy, setPrefBusy] = useState<UserPrefField | null>(null)
+ 
++  const latestPasskeyRead = useRef(0)
+   // Reports its own failure and never rejects, so a passkey change is judged on its
+   // own answer. A failed read keeps the list that is on screen.
+   const refreshPasskeys = async () => {
++    const read = ++latestPasskeyRead.current
+     const res = await authClient.passkey.listUserPasskeys().catch(() => null)
++    if (read !== latestPasskeyRead.current) return
+     const failed = !res || Boolean(res.error)
+     setPasskeyListFailed(failed)
+     if (!failed) setPasskeys(res.data ?? [])
+@@ -228,7 +231,7 @@ export function AccountPanel({
+       if (res?.error) setNotice(failed)
+       else {
+         // Off the list now, so a failed reload cannot leave a removed passkey on screen.
+-        setPasskeys((list) => list.filter((p) => p.id !== id))
++        setPasskeys((list) => list?.filter((p) => p.id !== id) ?? null)
+         setNotice('Passkey removed. Email sign-in still works.')
+       }
+       await refreshPasskeys()
+@@ -448,8 +451,8 @@ export function AccountPanel({
+ 
+       <section data-testid="passkey-list" className="flex flex-col gap-2">
+         <p className="text-sm font-semibold text-foreground">Your passkeys</p>
+-        {passkeys.length === 0 && !passkeyListFailed && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
+-        {passkeys.map((p) => (
++        {passkeys?.length === 0 && !passkeyListFailed && <p className="text-sm text-muted-foreground">No passkeys yet.</p>}
++        {passkeys?.map((p) => (
+           <div key={p.id} className="flex items-center justify-between gap-2">
+             <span className="text-sm text-foreground">{p.name || 'Passkey'}</span>
+             <Button type="button" variant="ghost" size="sm" onClick={asVoidHandler(() => removePasskey(p.id))}>
+diff --git a/src/app/_frontend/AddFeedDialog.tsx b/src/app/_frontend/AddFeedDialog.tsx
+index e8f3097..8e6d04b 100644
+--- a/src/app/_frontend/AddFeedDialog.tsx
++++ b/src/app/_frontend/AddFeedDialog.tsx
+@@ -410,7 +410,7 @@ function AddFeedForm({
+           <Button type="button" variant="ghost" onClick={close}>
+             Cancel
+           </Button>
+-          <Button type="button" data-testid="opml-import" disabled={!opmlText} onClick={startOpmlImport}>
++          <Button type="button" data-testid="opml-import" disabled={!opmlText || adding} onClick={startOpmlImport}>
+             Import
+           </Button>
+         </div>
+diff --git a/src/app/_frontend/ManageFeedsPanel.test.tsx b/src/app/_frontend/ManageFeedsPanel.test.tsx
+index 63a7b49..5b54f8d 100644
+--- a/src/app/_frontend/ManageFeedsPanel.test.tsx
++++ b/src/app/_frontend/ManageFeedsPanel.test.tsx
+@@ -195,6 +195,10 @@ describe('an action on a feed', () => {
+     actions[action]()
+ 
+     expect((await screen.findByRole('alert')).textContent).toBe(message)
++    if (action === 'rename') {
++      expect(screen.getByDisplayValue('The Verge')).toBeTruthy()
++      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
++    }
+     await waitFor(() => expect(refreshButton().disabled).toBe(false))
+     expect(refreshButton().textContent).toBe('Refresh')
+   })
+@@ -213,12 +217,16 @@ describe('an action on a feed', () => {
+   })
+ 
+   it('says a refresh came too soon without calling it an error', async () => {
+-    await openWith(() => Promise.resolve(Response.json({ ok: false, error: 'rate limited' }, { status: 429 })))
++    const server = await openWith(() => Promise.resolve(Response.json({ ok: false, error: 'rate limited' }, { status: 429 })))
+     actions.refresh()
+ 
+     expect((await screen.findByRole('status')).textContent).toBe('You just refreshed this feed. Try again in a minute.')
+     expect(screen.queryByRole('alert')).toBeNull()
+     expect(refreshButton().disabled).toBe(false)
++
++    server.answer = works
++    actions.move()
++    await waitFor(() => expect(messages()).toEqual([]))
+   })
+ 
+   it.each([
+diff --git a/src/app/_frontend/ManageFeedsPanel.tsx b/src/app/_frontend/ManageFeedsPanel.tsx
+index bb43e6e..b8d460f 100644
+--- a/src/app/_frontend/ManageFeedsPanel.tsx
++++ b/src/app/_frontend/ManageFeedsPanel.tsx
+@@ -107,9 +107,12 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
+   const rename = async (subId: string, title: string) => {
+     clearMessages()
+     const ok = await renameSubscription(subId, title).catch(() => false)
+-    if (!ok) setError('Rename did not save. Try again.')
++    if (!ok) {
++      setError('Rename did not save. Try again.')
++      return
++    }
+     setRenamingId(null)
+-    if (ok) await reload()
++    await reload()
+   }
+ 
+   const move = async (subId: string, folderId: string | null) => {
+@@ -139,7 +142,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
+     // Read from the CURRENT `subs`, before `reload()` replaces them, so the
+     // lookup cannot miss on a feed the reload happens to reorder or drop.
+     const url = subs.find((s) => String(s.feed?.id) === feedId)?.feed?.url
+-    if (url && isRedditUrl(url)) setRefreshNotice(REFRESH_REDDIT_NOTICE)
++    if (result.ok && url && isRedditUrl(url)) setRefreshNotice(REFRESH_REDDIT_NOTICE)
+     await reload()
+   }
+ 
+diff --git a/src/components/MarketingBlocks.test.tsx b/src/components/MarketingBlocks.test.tsx
+index b4dffe2..7853848 100644
+--- a/src/components/MarketingBlocks.test.tsx
++++ b/src/components/MarketingBlocks.test.tsx
+@@ -51,7 +51,10 @@ const submitWaitlist = async ({ typed }: { typed: 'before hydration' | 'after hy
+ 
+   // The event and not a click, because `required` stops a click on an empty field
+   // before the form's own check runs.
+-  await act(async () => fireEvent.submit(field.form!))
++  await act(async () => {
++    if (typed === 'never') fireEvent.submit(field.form!)
++    else form.getByRole('button', { name: 'Join' }).click()
++  })
+   return { sent, form, field }
+ }
+ 
+diff --git a/src/hooks/folderCascade.test.ts b/src/hooks/folderCascade.test.ts
+index 3f3e42b..4c7a19f 100644
+--- a/src/hooks/folderCascade.test.ts
++++ b/src/hooks/folderCascade.test.ts
+@@ -7,11 +7,19 @@ import { nullifySubscriptionsOnFolderDelete } from './folderCascade'
+ // update really resolves with its failures in `errors`, or that a throw here stops
+ // the delete. No gate covers it. riverbed#45 checked both by hand against a real
+ // Mongo, with one subscription that could not be updated.
+-it('refuses the folder delete when a feed could not be moved out of it', async () => {
+-  const update = async () => ({ docs: [], errors: [{ message: 'locked' }] })
+-  const req = { payload: { update } as unknown as Payload } as PayloadRequest
+-  const hook = nullifySubscriptionsOnFolderDelete({ id: 'folder-1', req } as unknown as Parameters<
++const deleteFolder = (stillInFolder: { id: string }[]) => {
++  const update = async () => ({ docs: [], errors: [{ id: 'sub-1', message: 'locked' }] })
++  const find = async () => ({ docs: stillInFolder })
++  const req = { payload: { update, find } as unknown as Payload } as PayloadRequest
++  return nullifySubscriptionsOnFolderDelete({ id: 'folder-1', req } as unknown as Parameters<
+     typeof nullifySubscriptionsOnFolderDelete
+   >[0])
+-  await expect(hook).rejects.toThrow(/^Could not delete folder folder-1: 1 feed subscription\(s\) could not be moved out \(locked\)\./)
++}
++
++it('allows the folder delete when the feed that failed to move was unsubscribed meanwhile', async () => {
++  await expect(deleteFolder([])).resolves.toBeUndefined()
++})
++
++it('refuses the folder delete when a feed could not be moved out of it', async () => {
++  await expect(deleteFolder([{ id: 'sub-1' }])).rejects.toThrow(/^Could not delete folder folder-1: 1 feed subscription\(s\) could not be moved out \(locked\)\./)
+ })
+diff --git a/src/hooks/folderCascade.ts b/src/hooks/folderCascade.ts
+index 91eed60..4c3f07c 100644
+--- a/src/hooks/folderCascade.ts
++++ b/src/hooks/folderCascade.ts
+@@ -9,14 +9,29 @@ import { refuseOnError } from './refuseOnError'
+ // another user's subscriptions (they can't reference a folder they don't own).
+ // If any of them cannot be updated, the delete is refused.
+ export const nullifySubscriptionsOnFolderDelete: CollectionBeforeDeleteHook = async ({ id, req }) => {
+-  await refuseOnError(
+-    req.payload.update({
++  const inFolder = { folder: { equals: id } }
++  const moveOut = async () => {
++    const result = await req.payload.update({
+       collection: 'subscriptions',
+-      where: { folder: { equals: id } },
++      where: inFolder,
+       data: { folder: null },
+       overrideAccess: true,
+       req,
+-    }),
++    })
++    if (result.errors.length === 0) return result
++    const left = await req.payload.find({
++      collection: 'subscriptions',
++      where: inFolder,
++      depth: 0,
++      pagination: false,
++      overrideAccess: true,
++      req,
++    })
++    const stillIn = new Set(left.docs.map((doc) => doc.id))
++    return { ...result, errors: result.errors.filter((error) => stillIn.has(String(error.id))) }
++  }
++  await refuseOnError(
++    moveOut(),
+     {
+       target: `folder ${id}`,
+       failed: 'feed subscription(s) could not be moved out',
+diff --git a/src/lib/accountDelete.test.ts b/src/lib/accountDelete.test.ts
+index 4a1bf2b..96d6f1b 100644
+--- a/src/lib/accountDelete.test.ts
++++ b/src/lib/accountDelete.test.ts
+@@ -187,6 +187,9 @@ describe('cascadeDelete (AC11b)', () => {
+       expect(call.options.where).toEqual({ [key]: { equals: actingUser.id } })
+     }
+ 
++    const order = calls.map((c) => c.options.collection)
++    expect(order.indexOf('subscriptions')).toBeLessThan(order.indexOf('folders'))
++
+     // Crash-biased ordering (spec D2): the users doc goes last, after every
+     // owned collection, so a partial run can never leave a re-adoptable
+     // Payload user with its data intact.
+diff --git a/src/lib/accountDelete.ts b/src/lib/accountDelete.ts
+index be4e577..9e98810 100644
+--- a/src/lib/accountDelete.ts
++++ b/src/lib/accountDelete.ts
+@@ -57,11 +57,11 @@ const idMatchers = (id: string): (string | ObjectId)[] =>
+ const OWNER_DELETABLE_COLLECTIONS = [
+   'api-tokens',
+   'capture-templates',
++  'subscriptions',
+   'folders',
+   'item-states',
+   'opml-imports',
+   'saves',
+-  'subscriptions',
+ ] as const
+ 
+ // The ONE bootstrap lookup. It runs inside Better Auth's beforeDelete, where
+diff --git a/src/lib/addFeedActions.test.ts b/src/lib/addFeedActions.test.ts
+index d7462e2..18ef982 100644
+--- a/src/lib/addFeedActions.test.ts
++++ b/src/lib/addFeedActions.test.ts
+@@ -32,7 +32,7 @@ const spies = vi.hoisted(() => {
+ vi.mock('./op', () => ({ op: () => ({ track: spies.trackSpy }) }))
+ vi.mock('./feedManageActions', () => ({ moveSubscriptionFolder: spies.moveSubscriptionFolder }))
+ 
+-import { addFeed, formatOpmlImportSummary, importOpml, pollFeedAdd, pollOpmlImport, serverReason } from './addFeedActions'
++import { addFeed, findOrCreateFolder, formatOpmlImportSummary, importOpml, pollFeedAdd, pollOpmlImport, serverReason } from './addFeedActions'
+ import type { OpmlReport } from './addFeedActions'
+ 
+ // The regression net under the folder-creation bug (Asana 1216984828423290).
+@@ -304,3 +304,22 @@ describe('formatOpmlImportSummary', () => {
+     }
+   })
+ })
++
++describe('findOrCreateFolder, when the create is refused', () => {
++  afterEach(() => vi.unstubAllGlobals())
++
++  it.each<[string, () => Promise<Response>]>([
++    ['finds no such folder', async () => Response.json({ docs: [] })],
++    ['is refused', async () => new Response('<html>', { status: 502 })],
++    ['answers with a page', async () => new Response('<html>')],
++    ['is dropped', () => Promise.reject(new TypeError('Failed to fetch'))],
++  ])("gives the server's reason when the lookup %s", async (_how, lookup) => {
++    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) =>
++      init?.method === 'POST' ? Promise.resolve(Response.json({ errors: [{ message: 'Name is too long.' }] }, { status: 400 })) : lookup(),
++    )
++    await expect(findOrCreateFolder('News', [])).resolves.toEqual({
++      ok: false,
++      error: 'Could not create that folder. Name is too long.',
++    })
++  })
++})
+diff --git a/src/lib/feedManageActions.ts b/src/lib/feedManageActions.ts
+index 2299f0e..d56cf56 100644
+--- a/src/lib/feedManageActions.ts
++++ b/src/lib/feedManageActions.ts
+@@ -62,5 +62,5 @@ export async function refreshFeedNow(feedId: string): Promise<RefreshResult> {
+   if (res.status === 429) return { ok: false, refreshDenied: true }
+   // A proxy answers an error with an HTML page, which is a failed refresh.
+   const json = await res.json().catch(() => null)
+-  return { ok: Boolean(json?.ok), newItems: json?.newItems }
++  return { ok: Boolean(json?.ok) && json.outcome !== 'failed', newItems: json?.newItems }
+ }

@@ -1,0 +1,26 @@
+--- a/scripts/gate-version-orphans.mjs
++++ b/scripts/gate-version-orphans.mjs
+@@ -149,6 +149,13 @@
+   for (const coll of SEEDED) await db.collection(coll).deleteMany({ __gateMark: MARK })
+ }
+ 
++let stopped = null
++for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => (stopped = signal))
++const haltIfStopped = async () => {
++  await new Promise((done) => setTimeout(done, 20))
++  if (stopped) throw new Error(`stopped by ${stopped}`)
++}
++
+ try {
+   await clear()
+ 
+@@ -258,7 +265,9 @@
+     `the dry run also previews the doomed parent history (${total(dryVersions)})`,
+   )
+ 
++  await haltIfStopped()
+   const applied = purge('--apply')
++  await haltIfStopped()
+   assert(applied.status === 0, `the apply run exits 0 (${applied.status})`)
+   assert((applied.stdout || '').includes('=== APPLYING ==='), 'the apply run really applied')
+   const appliedCounts = reportedCounts(applied.stdout)

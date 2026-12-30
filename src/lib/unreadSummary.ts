@@ -76,6 +76,12 @@ type UnreadSummary =
       totalUnread: number
       cursor: string
       windowFloor: string | null
+      /**
+       * The `listScope` list, when one was asked for and it named a feed the user
+       * subscribes to, or any folder. `items`, `cursor` and `windowFloor` beside
+       * it stay the All river's.
+       */
+      listScopeItems?: SummaryItem[]
     }
 
 // "Published at or after the floor, OR carrying no date at all."
@@ -125,6 +131,149 @@ export function feedScopeWithFloors(feedIds: string[], floorByFeed: Map<string, 
   if (floored.length === 0) return { feed: { in: feedIds } }
   if (unfloored.length === 0) return { or: floored }
   return { or: [{ feed: { in: unfloored } }, ...floored] }
+}
+
+type ItemsModel = Payload['db']['collections'][string]
+
+/**
+ * Unread counts for every feed, from ONE aggregation, or `null` when the adapter
+ * exposes no Mongoose model and the caller has to count another way.
+ *
+ * `payload.count` applies the collection's read access and this does not, so
+ * `feedIds` must already be the caller's own subscribed feeds. Feeds with no
+ * unread item are absent from the map.
+ *
+ * The match is `feedScopeWithFloors` written in Mongo's own terms, and the two
+ * must keep admitting the same documents or a badge disagrees with its list.
+ * `aggregate` does no schema casting, so every id and date is converted here.
+ */
+async function aggregateUnreadCounts(opts: {
+  payload: Payload
+  feedIds: string[]
+  floorByFeed: Map<string, string | null>
+  actedItemIds: string[]
+}): Promise<Map<string, number> | null> {
+  const { payload, feedIds, floorByFeed, actedItemIds } = opts
+  const model = (payload.db as Partial<Payload['db']> | undefined)?.collections?.items as ItemsModel | undefined
+  // The model's OWN ObjectId class. The one this repo can import comes from
+  // `mongodb`, a different BSON major than mongoose's driver, which refuses it.
+  const ObjectId = model?.base?.Types?.ObjectId
+  if (!model || !ObjectId) return null
+
+  const toId = (id: string) => (/^[0-9a-f]{24}$/i.test(id) ? new ObjectId(id) : id)
+
+  const unfloored: string[] = []
+  const floored: Record<string, unknown>[] = []
+  for (const id of feedIds) {
+    const floor = floorByFeed.get(id)
+    if (!floor) unfloored.push(id)
+    else {
+      floored.push({
+        feed: toId(id),
+        // `null` matches an explicit null AND a missing field: `itemAtOrAfter`.
+        $or: [{ publishedAt: { $gte: new Date(floor) } }, { publishedAt: null }],
+      })
+    }
+  }
+
+  const rows = await model.aggregate<{ _id: unknown; count: number }>([
+    {
+      $match: {
+        $or: [...(unfloored.length > 0 ? [{ feed: { $in: unfloored.map(toId) } }] : []), ...floored],
+        ...(actedItemIds.length > 0 ? { _id: { $nin: actedItemIds.map(toId) } } : {}),
+      },
+    },
+    { $group: { _id: '$feed', count: { $sum: 1 } } },
+  ])
+  return new Map(rows.map((row) => [String(row._id), row.count]))
+}
+
+/** Unread counts per feed. Real counts, never derived from the capped list. */
+async function unreadCountsByFeed(opts: {
+  payload: Payload
+  req: PayloadRequest
+  feedIds: string[]
+  floorByFeed: Map<string, string | null>
+  actedItemIds: string[]
+}): Promise<Map<string, number>> {
+  const { payload, req, feedIds, floorByFeed, actedItemIds } = opts
+  const aggregated = await aggregateUnreadCounts({ payload, feedIds, floorByFeed, actedItemIds })
+  if (aggregated) return aggregated
+
+  const countByFeed = new Map<string, number>()
+  await Promise.all(
+    feedIds.map(async (feedId) => {
+      const floor = floorByFeed.get(feedId)
+      const { totalDocs } = await payload.count({
+        collection: 'items',
+        where: {
+          and: [
+            { feed: { equals: feedId } },
+            // The sidebar count has to agree with the list, or a feed shows
+            // unread items the river will never surface. Same undated-item
+            // caveat as itemAtOrAfter, which is why it goes through the helper.
+            ...(floor ? [itemAtOrAfter(floor)] : []),
+            ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
+          ],
+        },
+        overrideAccess: false,
+        req,
+      })
+      countByFeed.set(feedId, totalDocs)
+    }),
+  )
+  return countByFeed
+}
+
+/**
+ * Every item id this user has marked read (`readAt` present and non-null).
+ *
+ * Uses a lean Mongoose projection when available so a user with tens of
+ * thousands of read items does not pay for Payload's per-document `afterRead`
+ * hydration loop just to pluck `item` ids, and lets Mongo serve the query
+ * directly from the `{ user, readAt, item }` index. Falls back to the Local API
+ * when no Mongoose model is present.
+ *
+ * `ItemStates.access.read` is `ownerOnly` and the collection carries no
+ * `afterRead` hooks, so filtering by `user.id` here is access-equivalent.
+ */
+export async function readActedItemIds(opts: {
+  payload: Payload
+  req: PayloadRequest
+  user: { id: string | number }
+}): Promise<string[]> {
+  const { payload, req, user } = opts
+  const model = (payload.db as Partial<Payload['db']> | undefined)?.collections?.['item-states'] as
+    | {
+        base?: { Types?: { ObjectId?: new (id: string) => unknown } }
+        find?: (
+          filter: Record<string, unknown>,
+          projection: Record<string, 0 | 1>,
+        ) => { lean: () => Promise<Array<{ item?: unknown }>> }
+      }
+    | undefined
+  const ObjectId = model?.base?.Types?.ObjectId
+  if (model && typeof model.find === 'function' && ObjectId) {
+    const rawId = String(user.id)
+    const userId = /^[0-9a-f]{24}$/i.test(rawId) ? new ObjectId(rawId) : user.id
+    const rows = await model
+      .find({ user: userId, readAt: { $exists: true, $ne: null } }, { item: 1, _id: 0 })
+      .lean()
+    return rows.map((row) => String(row.item))
+  }
+
+  const actedStates = await payload.find({
+    collection: 'item-states',
+    where: {
+      and: [{ user: { equals: user.id } }, { readAt: { exists: true } }],
+    },
+    depth: 0,
+    pagination: false,
+    select: { item: true },
+    overrideAccess: false,
+    req,
+  })
+  return actedStates.docs.map((d) => String(relId(d.item)))
 }
 
 /**
@@ -235,6 +384,12 @@ export async function computeUnreadSummary(opts: {
   user: { id: string | number }
   /** Absent or both-axes-empty = the unscoped All river. */
   scope?: ReadScope
+  /**
+   * For the SSR seed: the UNSCOPED summary, plus this scope's list as
+   * `listScopeItems`, from one read of the subscriptions, the read states and
+   * the cursor. Ignored when `scope` is set.
+   */
+  listScope?: ReadScope
 }): Promise<UnreadSummary> {
   const { payload, req, user } = opts
   const { feed: scopeFeed = null, folder: scopeFolder = null } = opts.scope ?? {}
@@ -309,7 +464,15 @@ export async function computeUnreadSummary(opts: {
   const SCOPE_LIMIT = 5000
   const RIVER_LIMIT = 500
 
-  const inScope = scopeFeedIds(opts.scope, new Map([...feedById].map(([id, feed]) => [id, feed.folderId])))
+  // One rule for which feeds a scope covers (`scopeFeedIds`), shared with the
+  // probe and mark-all.
+  const folderByFeed = new Map([...feedById].map(([id, feed]) => [id, feed.folderId]))
+  const inScope = scopeFeedIds(opts.scope, folderByFeed)
+  // No second list when `listScope` names nothing the reader can narrow to: that
+  // list would be the river again.
+  const { feed: listFeed, folder: listFolder } = opts.listScope ?? {}
+  const narrowsList = Boolean((listFeed && feedById.has(listFeed)) || listFolder)
+  const listScopeFeedIds = !isScoped && narrowsList ? scopeFeedIds(opts.listScope, folderByFeed) : null
 
   // The cursor is taken BEFORE the list query, and the order is load-bearing.
   //
@@ -317,80 +480,74 @@ export async function computeUnreadSummary(opts: {
   // commits a batch between the two queries gets picked up by the cursor but not
   // by the list, so every item in that batch lands below the cursor and the probe
   // reports nothing new about them — forever, if that feed set then goes quiet.
-  // The unscoped path made this easy to hit, because the per-feed count fan-out
-  // sits between the two and the whole summary measures ~55ms.
+  // So this await must finish before any list query starts; the lists and the
+  // counts can then run together.
   //
   // Taken first, the cursor is never newer than the list's own snapshot. An
   // arrival in the window is then reported as new on the next probe even though
   // the read already showed it, which is a redundant dot the next read clears.
   // That is the direction the deleted `cursorFromItems` was careful to fail in,
   // and the plan's Step 2 is explicit about not trading it away.
-  const cursor = await newestArrivalCursor({
-    payload,
-    req,
-    feedIds: inScope,
-    floorByFeed,
-    fallback: new Date().toISOString(),
-  })
+  const [cursor, actedItemIds] = await Promise.all([
+    newestArrivalCursor({
+      payload,
+      req,
+      feedIds: inScope,
+      floorByFeed,
+      fallback: new Date().toISOString(),
+    }),
+    readActedItemIds({ payload, req, user }),
+  ])
 
-  const actedStates = await payload.find({
-    collection: 'item-states',
-    where: {
-      and: [{ user: { equals: user.id } }, { readAt: { exists: true } }],
-    },
-    depth: 0,
-    pagination: false,
-    select: { item: true },
-    overrideAccess: false,
-    req,
-  })
-  const actedItemIds = actedStates.docs.map((d) => String(relId(d.item)))
-
-  const notRead: Where[] = actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []
-
-  // Named because `listWindowFloor` has to compare against the SAME number the
-  // query used — inlining it in both places is how the two drift apart.
-  const listLimit = isScoped ? SCOPE_LIMIT : RIVER_LIMIT
-
-  const unread = await payload.find({
-    collection: 'items',
-    where: {
-      and: [
-        feedScopeWithFloors(inScope, floorByFeed),
-        ...notRead,
-      ],
-    },
-    depth: 0,
-    pagination: false,
-    limit: listLimit,
-    sort: UNREAD_SORT,
-    overrideAccess: false,
-    req,
-  })
-
-  // The bottom edge of what this read can show, issued to the client alongside
-  // the cursor so the probe cannot promise an item the river will not display.
-  const windowFloor = listWindowFloor(unread.docs, listLimit)
-
-  const items: SummaryItem[] = unread.docs.map((item) => {
-    const feedId = String(item.feed)
-    const feed = feedById.get(feedId)
+  const readList = async (
+    listFeedIds: string[],
+    limit: number,
+  ): Promise<{ items: SummaryItem[]; windowFloor: string | null }> => {
+    if (listFeedIds.length === 0) return { items: [], windowFloor: null }
+    const unread = await payload.find({
+      collection: 'items',
+      where: {
+        and: [
+          feedScopeWithFloors(listFeedIds, floorByFeed),
+          ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
+        ],
+      },
+      depth: 0,
+      pagination: false,
+      limit,
+      // Every field `SummaryItem` carries and nothing else: an item's
+      // `extractedHtml` can run to a megabyte, and a list never shows it.
+      select: { title: true, summary: true, url: true, publishedAt: true, createdAt: true, feed: true },
+      sort: UNREAD_SORT,
+      overrideAccess: false,
+      req,
+    })
     return {
-      id: String(item.id),
-      title: item.title ?? '',
-      summary: item.summary,
-      url: item.url,
-      publishedAt: item.publishedAt,
-      createdAt: item.createdAt,
-      feedId,
-      feedTitle: feed?.title ?? 'Unknown feed',
+      items: unread.docs.map((item) => {
+        const feedId = String(item.feed)
+        return {
+          id: String(item.id),
+          title: item.title ?? '',
+          summary: item.summary,
+          url: item.url,
+          publishedAt: item.publishedAt,
+          createdAt: item.createdAt,
+          feedId,
+          feedTitle: feedById.get(feedId)?.title ?? 'Unknown feed',
+        }
+      }),
+      // The bottom edge of what this read can show, issued to the client alongside
+      // the cursor so the probe cannot promise an item the river will not display.
+      // Compared against the SAME limit the query used.
+      windowFloor: listWindowFloor(unread.docs, limit),
     }
-  })
+  }
 
   // A scoped request wants only that scope's items — the sidebar counts are
   // unchanged by navigation, so skip the per-feed count queries and folder
   // grouping and return early.
   if (isScoped) {
+    const { items, windowFloor } = await readList(inScope, SCOPE_LIMIT)
     // Scoped to the same feeds the list was, because the probe scopes itself the
     // same way — a cursor from a wider scope would sit ahead of this view and
     // swallow arrivals in it.
@@ -403,27 +560,11 @@ export async function computeUnreadSummary(opts: {
     }
   }
 
-  // Counts are real payload.count() queries, NOT derived from the capped
-  // `items` above (a feed's true unread can exceed its share of the 500).
-  const countByFeed = new Map<string, number>()
-  await Promise.all(
-    feedIds.map(async (feedId) => {
-      const { totalDocs } = await payload.count({
-        collection: 'items',
-        where: {
-          and: [
-            // The sidebar count has to agree with the list, or a feed shows
-            // unread items the river will never surface.
-            feedScopeWithFloors([feedId], floorByFeed),
-            ...notRead,
-          ],
-        },
-        overrideAccess: false,
-        req,
-      })
-      countByFeed.set(feedId, totalDocs)
-    }),
-  )
+  const [{ items, windowFloor }, countByFeed, listScopeRead] = await Promise.all([
+    readList(feedIds, RIVER_LIMIT),
+    unreadCountsByFeed({ payload, req, feedIds, floorByFeed, actedItemIds }),
+    listScopeFeedIds ? readList(listScopeFeedIds, SCOPE_LIMIT) : null,
+  ])
 
   // Ungrouped feeds (folderId null) all key to the same '' bucket.
   const folderMap = new Map<string, SummaryFolder>()
@@ -455,5 +596,6 @@ export async function computeUnreadSummary(opts: {
     totalUnread,
     cursor,
     windowFloor,
+    ...(listScopeRead ? { listScopeItems: listScopeRead.items } : {}),
   }
 }

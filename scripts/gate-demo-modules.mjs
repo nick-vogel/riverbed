@@ -128,7 +128,7 @@ try {
   await page.waitForSelector('[data-testid="unread-item"]')
   await sleep(600)
 
-  for (const testid of ['reader-shell', 'reader-sidebar', 'reader-toolbar', 'scope-strip', 'reader-action-bar', 'unread-list', 'unread-item', 'open-item']) {
+  for (const testid of ['reader-shell', 'reader-sidebar', 'reader-toolbar', 'scope-strip', 'reader-action-bar', 'unread-list', 'unread-item', 'open-item', 'feed-favicon']) {
     await present(testid, 'on load')
   }
 

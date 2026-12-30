@@ -1,10 +1,12 @@
-// Seed the launch blog posts (UI-overhaul Phase 4, AC 19). Idempotent: upserts
-// each post by slug, so it is safe to re-run and is how a fresh dev DB (and
-// production) gets the launch content. Topics approved by Nick 2026-07-24: what
+// Seed the launch blog posts (UI-overhaul Phase 4, AC 19). Creates each post that
+// is missing, and is how a fresh dev DB (and production) gets the launch content.
+// The posts are edited in the admin, so one that exists is left alone unless you
+// name its slug, and naming slugs writes only those. Topics approved by Nick 2026-07-24: what
 // RSS still solves, choosing a feed reader, save-with-why, and markdown-vault
 // reading workflows. No em-dashes anywhere (site copy rule).
 //
 // Usage: BASE_URL=http://localhost:3200 node scripts/seed-blog-posts.mjs
+//        node scripts/seed-blog-posts.mjs save-with-why   # overwrite this one
 
 import { requireLane } from './lib/lane.mjs'
 
@@ -473,7 +475,16 @@ const POSTS = [
   },
 ]
 
-// --- upsert ------------------------------------------------------------------
+// Before any auth, so a typo cannot burn a one-time sign-in code.
+const KNOWN_POSTS = POSTS.map((post) => post.slug)
+const requested = process.argv.slice(2)
+const unknown = requested.filter((s) => !KNOWN_POSTS.includes(s))
+if (unknown.length) {
+  console.error(`unknown post(s): ${unknown.join(', ')}. Known: ${KNOWN_POSTS.join(', ')}`)
+  process.exit(1)
+}
+
+// --- write -------------------------------------------------------------------
 let token = (await api('POST', '/users/login', { body: ADMIN })).json?.token ?? null
 if (!token) {
   const first = await api('POST', '/users/first-register', { body: { ...ADMIN, name: 'Matrix Admin' } })
@@ -508,15 +519,29 @@ if (!token) {
   }
 }
 
-for (const post of POSTS) {
+const targets = requested.length ? POSTS.filter((post) => requested.includes(post.slug)) : POSTS
+const failed = []
+const leftAlone = []
+for (const post of targets) {
   const existing = (await api('GET', `/posts?where[slug][equals]=${post.slug}&limit=1&depth=0`, { token })).json?.docs?.[0]
-  const payloadBody = { ...post, _status: 'published' }
-  if (existing) {
-    const r = await api('PATCH', `/posts/${existing.id}`, { token, body: payloadBody })
-    console.log(`updated  ${post.slug} (${r.status})`)
-  } else {
-    const r = await api('POST', '/posts', { token, body: payloadBody })
-    console.log(`created  ${post.slug} (${r.status})`)
+  if (existing && !requested.length) {
+    console.log(`left alone  ${post.slug} (exists)`)
+    leftAlone.push(post.slug)
+    continue
   }
+  const payloadBody = { ...post, _status: 'published' }
+  const r = existing
+    ? await api('PATCH', `/posts/${existing.id}`, { token, body: payloadBody })
+    : await api('POST', '/posts', { token, body: payloadBody })
+  console.log(`${existing ? 'updated' : 'created'}  ${post.slug} (${r.status})`)
+  if (r.status >= 400) failed.push(`${post.slug} (${r.status})`)
 }
-console.log(`seed-blog-posts: ${POSTS.length} posts seeded`)
+const writes = targets.length - leftAlone.length
+if (failed.length) {
+  console.error(`seed-blog-posts: ${failed.length} of ${writes} writes failed: ${failed.join(', ')}`)
+  process.exit(1)
+}
+console.log(`seed-blog-posts: ${writes} posts seeded, ${leftAlone.length} left alone`)
+if (leftAlone.length) {
+  console.log(`To overwrite a post, name it, e.g. \`node scripts/seed-blog-posts.mjs ${leftAlone[0]}\`.`)
+}

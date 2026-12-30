@@ -145,5 +145,20 @@ export function subscribeThemePref(onChange: (pref: ThemePref) => void): () => v
   }
 }
 
+/**
+ * Keep `<html>` on the theme another tab chooses, and return a function that stops.
+ *
+ * `applyThemePref` stamps only the page it runs in. Without this, a switch here
+ * hears about the other tab's choice and shows it, on a page that did not change.
+ */
+export function followThemeOfOtherTabs(): () => void {
+  const follow = () => {
+    const pref = readThemePref()
+    document.documentElement.setAttribute('data-theme', pref === 'system' ? getImplicitPreference() : pref)
+  }
+  window.addEventListener('storage', follow)
+  return () => window.removeEventListener('storage', follow)
+}
+
 export const getImplicitPreference = (): 'dark' | 'light' =>
   window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'

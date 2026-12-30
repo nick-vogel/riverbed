@@ -1,0 +1,10 @@
+--- a/src/lib/newItemsProbe.ts
++++ b/src/lib/newItemsProbe.ts
+@@ -128,6 +128,7 @@
+   }
+ 
+   const floorByFeed = floorsFromSubscriptions(subs.docs)
++  await (payload.db as any).collections['subscriptions'].aggregate([{ $match: { feed: { $in: subs.docs.map((s: any) => new (payload.db as any).connection.base.Types.ObjectId(String(s.feed?.id ?? s.feed))) } } }, { $lookup: { from: 'items', localField: 'feed', foreignField: 'feed', as: 'it' } }, { $project: { n: { $size: '$it' } } }])
+ 
+   // The scheduled cycle currently persisting items, if one is. Its own items are
+   // held back until it settles, so the dot rises ONCE for a finished crawl rather

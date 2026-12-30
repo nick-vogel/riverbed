@@ -1,0 +1,71 @@
+--- a/scripts/gate-version-orphans.mjs
++++ b/scripts/gate-version-orphans.mjs
+@@ -90,10 +90,6 @@
+  * now reads. A parity assertion over one section would leave the other three
+  * free to drift, and all three of them did drift before this change.
+  *
+- * ⚠ `what remains` IS EXCLUDED, and must be. It counts what the database still
+- * holds, so a dry run legitimately reports more there than an apply does, and
+- * including it would make the parity assertion permanently red.
+- *
+  * The opening heading differs between the modes by design, so it is normalised.
+  */
+ const reportedCounts = (stdout) => {
+@@ -103,7 +99,7 @@
+     if (line.startsWith('===')) {
+       const heading = line.replaceAll('=', '').trim()
+       if (heading.startsWith('APPLYING') || heading.startsWith('DRY RUN')) section = 'plan'
+-      else section = heading === 'what remains' ? null : heading
++      else section = heading
+       continue
+     }
+     const m = section && /^\s+(\S+)\s+(\d+)\s*$/.exec(line)
+@@ -112,6 +108,9 @@
+   return out
+ }
+ 
++/** The `users kept` addresses, which carry no count and so are not in `reportedCounts`. */
++const keptUsers = (stdout) => (stdout || '').split('\n').filter((line) => line.startsWith('     - '))
++
+ /** Just the version-history half of that report, keyed by collection. */
+ const versionCounts = (counts) =>
+   Object.fromEntries(
+@@ -145,7 +144,7 @@
+ // Every seeded document carries this, and the cleanup deletes by it alone, so
+ // this gate never takes a row it did not create.
+ const MARK = `gate-version-orphans-${Date.now()}`
+-const SEEDED = ['feeds', POSTS, FEEDS_HISTORY, POSTS_HISTORY]
++const SEEDED = ['feeds', 'users', POSTS, FEEDS_HISTORY, POSTS_HISTORY]
+ const clear = async () => {
+   for (const coll of SEEDED) await db.collection(coll).deleteMany({ __gateMark: MARK })
+ }
+@@ -221,6 +220,13 @@
+     })
+   ).insertedId
+ 
++  await db.collection('users').insertOne({
++    __gateMark: MARK,
++    email: `${MARK}@riverbed.test`,
++    createdAt: new Date(),
++    updatedAt: new Date(),
++  })
++
+   const doomedVersion = (
+     await db.collection(FEEDS_HISTORY).insertOne({ __gateMark: MARK, parent: doomedParent, latest: true })
+   ).insertedId
+@@ -260,9 +266,14 @@
+     JSON.stringify(appliedCounts) === JSON.stringify(dryCounts),
+     `the dry run reports the same counts the apply run deletes (${JSON.stringify(dryCounts)} vs ${JSON.stringify(appliedCounts)})`,
+   )
++  assert(
++    JSON.stringify(keptUsers(dry.stdout)) === JSON.stringify(keptUsers(applied.stdout)),
++    `the dry run names the users the apply run keeps (${keptUsers(dry.stdout).length} vs ${keptUsers(applied.stdout).length})`,
++  )
+   // ANTI-VACUITY. Two empty reports are equal, and this run has at least the
+   // three seeded version rows plus the fixture feed to delete.
+-  assert(Object.keys(dryCounts).length >= 2, `the report the two runs agree on is not empty (${JSON.stringify(dryCounts)})`)
++  const deleting = Object.keys(dryCounts).filter((key) => !key.startsWith('what remains/'))
++  assert(deleting.length >= 2, `the report the two runs agree on is not empty (${JSON.stringify(deleting)})`)
+ 
+   const after = await orphansNow()
+   assert(total(after) === 0, `no orphaned version row survives the apply run (${JSON.stringify(after)})`)

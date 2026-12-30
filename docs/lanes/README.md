@@ -120,8 +120,9 @@ meant to act on.
 
 **Five gates fail during a measurement run with nothing wrong, and all five pass on an idle machine.**
 
-- `gate-dot` waits 140 seconds for a dot raised by a 120-second client poll, so it holds 20 seconds
-  of slack. The failing run burned 23.5 seconds more wall clock than a passing one.
+- `gate-dot` waited 140 real seconds for a dot raised by a 120-second client poll, so it held 20
+  seconds of slack. The failing run burned 23.5 seconds more wall clock than a passing one. Since
+  riverbed#68 that wait is on the page's own clock, so wall clock no longer counts against it.
 - `gate-retirement` failed twice when another Playwright gate had just finished, and passed twice
   when none had.
 - `gate-fetch-status` failed in the 2026-09-16 run on a Playwright click that retried and timed out

@@ -39,7 +39,7 @@ export function RetirementTracePanel() {
   // changes the answer and the panel has to re-render when it does.
   const [on, setOn] = useState(isRetirementTraceEnabled)
   const [text, setText] = useState('')
-  const [copied, setCopied] = useState(false)
+  const [copyLabel, setCopyLabel] = useState('Copy')
 
   useEffect(() => {
     if (!on) return
@@ -64,7 +64,7 @@ export function RetirementTracePanel() {
           onClick={() => {
             clearRetirementTrace()
             setText(formatRetirementTrace(readRetirementTrace()))
-            setCopied(false)
+            setCopyLabel('Copy')
           }}
         >
           Clear
@@ -78,13 +78,12 @@ export function RetirementTracePanel() {
             // rather than swallowed: a Copy button that silently does nothing is
             // worse than no Copy button, because the reader believes they sent
             // the trace.
-            navigator.clipboard?.writeText(text).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
+            const failed = () => setCopyLabel('Copy failed')
+            if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => setCopyLabel('Copied'), failed)
+            else failed()
           }}
         >
-          {copied ? 'Copied' : 'Copy'}
+          {copyLabel}
         </button>
         {/* The flag latches for the tab, so leaving the page is no longer enough
             to turn the instrument off. This is the way back, and it is the only

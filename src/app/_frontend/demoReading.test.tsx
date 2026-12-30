@@ -118,25 +118,26 @@ describe('stories are text', () => {
     expect(story.querySelectorAll('img')).toHaveLength(0)
   })
 
-  it('marks every feed in the sidebar with the same neutral glyph', async () => {
+})
+
+describe('feeds have their own icon', () => {
+  it('in the sidebar, and never from another site', async () => {
     await renderDemo()
 
     for (const feed of ['The Verge', 'Ars Technica']) {
-      const row = screen.getByTitle(feed)
-      expect(within(row).getByTestId('feed-glyph')).toBeTruthy()
-      expect(row.querySelectorAll('img')).toHaveLength(0)
+      const icon = within(screen.getByTitle(feed)).getByTestId('feed-favicon')
+      expect(icon.getAttribute('src')).toMatch(/^data:/)
     }
   })
 
-  it('uses the glyph in a feed\'s menu too', async () => {
+  it("in a feed's menu", async () => {
     control.folderEditing = true
     await renderDemo()
     fireEvent.keyDown(screen.getByRole('button', { name: 'Manage The Verge' }), { key: 'Enter' })
 
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByText('The Verge')).toBeTruthy()
-    expect(menu.querySelectorAll('svg').length).toBeGreaterThan(0)
-    expect(menu.querySelectorAll('img')).toHaveLength(0)
+    expect(within(menu).getByTestId('feed-favicon')).toBeTruthy()
   })
 })
 
@@ -163,7 +164,7 @@ describe('saving from an open article', () => {
     const words = within(saved).getByText(WORDS, { selector: 'p' })
     const title = within(saved).getByText(STORY, { selector: 'p' })
     expect(words.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(saved.querySelectorAll('img')).toHaveLength(0)
+    expect(within(saved).getByTestId('feed-favicon')).toBeTruthy()
   })
 
   it('leaves the Enter that accepts an input-method word to the input method', async () => {
@@ -315,6 +316,26 @@ describe('saving from an open article', () => {
     await screen.findByTestId('outbox-pending-count')
 
     expect(reopenedWords(await reopen())).toBe(LATER)
+  })
+})
+
+// The unread list is not on screen in these two views (riverbed#65).
+describe.each(['nav-outbox', 'nav-recently-read'])('shortcuts, with %s open', (nav) => {
+  it.each([
+    ['m', 'marks no hidden article read'],
+    ['o', 'opens no hidden article'],
+    ['s', 'opens no note on a hidden article'],
+  ])('%s %s', async (key) => {
+    await renderDemo()
+    fireEvent.click(screen.getByTestId(nav))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: STORY })).toBeNull())
+    fireEvent.keyDown(document, { key: 'j' })
+    fireEvent.keyDown(document, { key })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('feed-row-all'))
+    expect(await screen.findByRole('heading', { name: STORY })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: 'Why keep this?' })).toBeNull()
   })
 })
 

@@ -1,4 +1,3 @@
-import { Rss } from 'lucide-react'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Feed, Folder, Subscription } from '../../payload-types'
@@ -9,6 +8,7 @@ import { REFRESH_REDDIT_NOTICE, throttledNoticeFor } from '../../lib/feedSchedul
 import { isRedditUrl } from '../../lib/redditHostClass'
 import { FailingMark } from './FailingMark'
 import { EmptyState } from './reader/EmptyState'
+import { FeedIcon } from './reader/FeedIcon'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -31,6 +31,11 @@ function displayTitle(sub: Sub): string {
   return sub.title || sub.feed?.title || sub.feed?.url || 'Untitled feed'
 }
 
+function faviconUrlOf(sub: Sub): string | null {
+  const domain = sub.feed?.domain
+  return domain && typeof domain === 'object' ? (domain.url ?? null) : null
+}
+
 export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
   const [subs, setSubs] = useState<Sub[]>([])
   const [folders, setFolders] = useState<Folder[]>([])
@@ -45,7 +50,8 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   const [refreshingFeedId, setRefreshingFeedId] = useState<string | null>(null)
   // AC 16a. Separate from `error`: a Reddit feed's Refresh did not fail, it
   // deliberately did not fetch, and rendering that through the destructive
-  // error paragraph would say the opposite of what it means.
+  // error paragraph would say the opposite of what it means. A refresh refused for
+  // coming too soon (429) is told here for the same reason.
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
 
   const latestRead = useRef(0)
@@ -54,8 +60,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     setLoadFailed(false)
     try {
       const [subsRes, foldersRes, unreadJson] = await Promise.all([
-        fetch('/api/subscriptions?limit=200&depth=2&sort=-createdAt', { credentials: 'include' }),
-        fetch('/api/folders?limit=200&sort=name', { credentials: 'include' }),
+        // `limit=0` is every row. This list has no paging, so a cap would hide feeds.
+        fetch('/api/subscriptions?limit=0&depth=2&sort=-createdAt', { credentials: 'include' }),
+        fetch('/api/folders?limit=0&sort=name', { credentials: 'include' }),
         fetch('/app-reader/unread', { credentials: 'include' })
           .then((res) => (res.ok ? res.json() : null))
           .catch(() => null),
@@ -93,25 +100,43 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     onChanged?.()
   }
 
-  const rename = async (subId: string, title: string) => {
-    const ok = await renameSubscription(subId, title)
-    if (!ok) setError('Rename did not save. Try again.')
-    setRenamingId(null)
-    if (ok) await reload()
+  // Each action starts by clearing what the last one said.
+  const clearMessages = () => {
+    setError(null)
+    setRefreshNotice(null)
   }
 
+  // A dropped request rejects, and to the person that is the same failure as a
+  // refused one. It is caught here and not in `feedManageActions`: the reader's
+  // folder Undo needs the rejection to tell the two apart.
+  const rename = async (subId: string, title: string) => {
+    clearMessages()
+    const ok = await renameSubscription(subId, title).catch(() => false)
+    if (!ok) {
+      setError('Rename did not save. Try again.')
+      return
+    }
+    setRenamingId((open) => (open === subId ? null : open))
+    await reload()
+  }
+
+  const latestMove = useRef(new Map<string, number>())
   const move = async (subId: string, folderId: string | null) => {
-    const ok = await moveSubscriptionFolder(subId, folderId)
-    if (!ok) setError('Move did not save. Try again.')
+    clearMessages()
+    const nth = (latestMove.current.get(subId) ?? 0) + 1
+    latestMove.current.set(subId, nth)
+    const ok = await moveSubscriptionFolder(subId, folderId).catch(() => false)
+    if (!ok && latestMove.current.get(subId) === nth) setError('Move did not save. Try again.')
     if (ok) await reload()
   }
 
   const doRefresh = async (feedId: string) => {
+    clearMessages()
     setRefreshingFeedId(feedId)
-    setRefreshNotice(null)
-    const result = await refreshFeedNow(feedId)
+    const result = await refreshFeedNow(feedId).catch(() => ({ ok: false, refreshDenied: false }))
     setRefreshingFeedId(null)
-    if (!result.ok && !result.refreshDenied) setError('Refresh did not complete.')
+    if (result.refreshDenied) setRefreshNotice('This feed was checked a moment ago. Try again in a few minutes.')
+    else if (!result.ok) setError('Refresh did not complete.')
     // AC 16a, the second of the two surfaces Phase 2 excluded. A message on only
     // one of them leaves the other silently dead, which is the whole defect this
     // step closes.
@@ -125,14 +150,21 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     // Read from the CURRENT `subs`, before `reload()` replaces them, so the
     // lookup cannot miss on a feed the reload happens to reorder or drop.
     const url = subs.find((s) => String(s.feed?.id) === feedId)?.feed?.url
-    if (url && isRedditUrl(url)) setRefreshNotice(REFRESH_REDDIT_NOTICE)
+    if (result.ok && url && isRedditUrl(url)) setRefreshNotice(REFRESH_REDDIT_NOTICE)
     await reload()
   }
 
+  const leaving = useRef(new Set<string>())
   const unsubscribe = async (id: string) => {
-    const res = await unsubscribeFeed(id)
-    if (res) await reload()
-    else setError('Unsubscribe did not complete. Try again.')
+    if (leaving.current.has(id)) return
+    leaving.current.add(id)
+    clearMessages()
+    const ok = await unsubscribeFeed(id).catch(() => false)
+    if (ok) await reload()
+    else {
+      leaving.current.delete(id)
+      setError('Unsubscribe did not complete. Try again.')
+    }
   }
 
   const q = query.trim().toLowerCase()
@@ -149,8 +181,15 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
 
   const folderName = (folderId: string | null) => folders.find((f) => f.id === folderId)?.name ?? 'Top level'
 
+  const folderIds = new Set(folders.map((f) => f.id))
+  /** The folder a feed is listed in. A feed whose folder is unknown is at the top level. */
+  const listedFolderOf = (s: Sub) => {
+    const id = folderIdOf(s)
+    return id !== null && folderIds.has(id) ? id : null
+  }
+
   const subRow = (s: Sub) => {
-    const folderId = folderIdOf(s)
+    const folderId = listedFolderOf(s)
     const feedId = String(s.feed?.id)
     const throttledNotice = throttledNoticeFor(s.feed)
     return (
@@ -163,6 +202,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               onKeyDown={(e) => {
+                // An input method uses these keys to accept or drop a candidate. Some
+                // browsers end composition before the key arrives, and 229 marks that key.
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
                 if (e.key === 'Enter') void rename(s.id, renameDraft)
                 if (e.key === 'Escape') setRenamingId(null)
               }}
@@ -177,7 +219,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <Rss className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+            <FeedIcon src={faviconUrlOf(s)} />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-semibold text-foreground">{displayTitle(s)}</span>
@@ -274,7 +316,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     body = (
       <>
         {groupIds.map((gid) => {
-          const rows = visible.filter((s) => folderIdOf(s) === gid)
+          const rows = visible.filter((s) => listedFolderOf(s) === gid)
           if (rows.length === 0) return null
           return (
             <div key={gid ?? '__top_level__'} data-testid="manage-folder-group">
@@ -341,7 +383,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       )}
       {/* `role="status"`, not `role="alert"`, and muted rather than destructive.
           Nothing went wrong: the feed is on a once-daily contract and Refresh
-          honoured it. */}
+          honoured it, or it was checked a moment ago. */}
       {refreshNotice && (
         <p role="status" data-testid="manage-refresh-notice" className="text-sm text-muted-foreground">
           {refreshNotice}
