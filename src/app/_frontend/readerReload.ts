@@ -80,8 +80,7 @@ export type ReloadPlace = { id: string; where: string | null }
  * @param restored   the row an Undo asked for. When it comes back directly above
  *                   the held row, it takes that row's place, or the reader would
  *                   press Undo and see nothing.
- * @returns null when there is no such row: the list starts at the top after a
- *          refresh, and stays where it is after any other reload.
+ * @returns null when there is no such row: the list starts at the top.
  */
 export function placeAfterReload({
   before,
@@ -111,7 +110,7 @@ export function placeAfterReload({
   const listed = new Set(next)
   const fromOnward = onward.find((id) => listed.has(id))
   const held = fromOnward ?? above.reverse().find((id) => listed.has(id))
-  if (held === undefined) return null
+  if (held === undefined) return next.length > 0 ? { id: next[0], where: null } : null
   const where = fromOnward === undefined ? null : held
   if (restored !== undefined && !before.includes(restored) && next[next.indexOf(held) - 1] === restored) {
     return { id: restored, where }

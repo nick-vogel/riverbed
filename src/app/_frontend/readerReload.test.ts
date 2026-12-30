@@ -79,8 +79,9 @@ describe('placeAfterReload', () => {
       expect(place('a back b', 2, 'back')).toEqual({ id: 'back', where: null })
     })
 
-    it('has nothing to hold when no row is left', () => {
-      expect(place('x y', 2)).toBeNull()
+    it('starts at the first row when none of the rows before are left', () => {
+      expect(place('x y', 2)).toEqual({ id: 'x', where: null })
+      expect(place('', 2)).toBeNull()
     })
 
     // A swipe took the top row away and the next one moved up into its place.

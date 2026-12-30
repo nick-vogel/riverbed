@@ -436,18 +436,21 @@ describe.each(['list', 'grid'] as const)('in the %s', (kind) => {
     expect({ screen: onScreen(), at: onScreenAt(top) }).toEqual(before)
   })
 
-  it('shows the articles that arrive when every article from the screen down has gone', async () => {
+  it.each([
+    ['every article from the screen down', ['a0'], ['a0', 'new0', 'new1']],
+    ['the whole list', [], ['new0', 'new1', 'new2']],
+  ])('shows the articles that arrive when %s has gone', async (_name, left, expected) => {
     layout = kind
     mode = 'triage'
     await mount()
     await scrollTo(DEPTH)
     await startAdd()
-    for (const { id } of stored) if (id !== 'a0') readOnServer.add(id)
+    for (const { id } of stored) if (!left.includes(id)) readOnServer.add(id)
     stored.push(...Array.from({ length: 40 }, (_, i) => article(`new${i}`, 590 - i)))
     await nextPoll()
-    expect(onScreen().slice(0, 3)).toEqual(['a0', 'new0', 'new1'])
+    expect(onScreen().slice(0, 3)).toEqual(expected)
     await refresh()
-    expect(onScreen().slice(0, 3)).toEqual(['a0', 'new0', 'new1'])
+    expect(onScreen().slice(0, 3)).toEqual(expected)
   })
 
   it('keeps the place through a refresh and a reload that land while another view is open', async () => {
