@@ -1695,6 +1695,7 @@ function ReaderPage() {
     const inScope = new Set(feedIds)
     // Optimistic clear: remove the scope's loaded items and zero its counts now.
     listGenRef.current += 1
+    for (const [id, row] of heldBackRef.current) if (inScope.has(row.feedId)) heldBackRef.current.delete(id)
     // ⚠ THIS IS THE ONE REMOVAL ROUTE THAT CAN LEAVE NO SURVIVOR. The rendered list IS
     // the current scope, so the sweep empties it and there is no reading
     // position left to hold. `removeItems` needs no special case for that: the
@@ -2397,6 +2398,7 @@ function ReaderPage() {
 
   /** A feed the user left takes its rows with it, the read ones too. */
   const removeFeedRows = (feedId: string) => {
+    for (const [id, row] of heldBackRef.current) if (row.feedId === feedId) heldBackRef.current.delete(id)
     const next = itemsRef.current.filter((i) => i.feedId !== feedId)
     if (next.length === itemsRef.current.length) return
     replaceItems(next, { refresh: false })

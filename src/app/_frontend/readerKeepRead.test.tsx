@@ -670,6 +670,42 @@ describe('the articles read by scrolling', () => {
     expect(expected.filter(isDimmed)).toEqual([])
   })
 
+  it.each([
+    [
+      'Mark all read took them',
+      [],
+      async () => {
+        routes['/app-items/mark-all'] = () => {
+          stored.forEach((a) => readOnServer.add(a.id))
+          return Response.json({ ok: true, markedIds: stored.map((a) => a.id) })
+        }
+        await click(screen.getByText('Mark all read'))
+      },
+    ],
+    [
+      'their feed was unsubscribed from',
+      ['a1', 'a3', 'a5'],
+      async () => {
+        serveUnsubscribe()
+        await click(screen.getByTestId('manage-feeds-link'))
+        await click(screen.getByTestId('unsubscribe'))
+        await click(screen.getByTestId('feed-row-all'))
+      },
+    ],
+  ])('stay away when such a mark fails after %s', async (_name, expected, takeAway) => {
+    await mount()
+    const waiting: (() => void)[] = []
+    answerMark = () => new Promise((resolve) => waiting.push(() => resolve(Response.json({ ok: false }, { status: 500 }))))
+    await scrollTo(5 * ROW + 20)
+    await refresh()
+    await takeAway()
+    expect(waiting).toHaveLength(5)
+    waiting.forEach((answer) => answer())
+    await advance(50)
+    expect(mounted().slice(0, 3)).toEqual(expected)
+    expect(expected.filter(isDimmed)).toEqual([])
+  })
+
   it('can still be marked unread, which keeps the article on the next refresh', async () => {
     await readFive()
     await scrollTo(0)
