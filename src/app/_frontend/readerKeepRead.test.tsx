@@ -70,7 +70,7 @@ let marks: { itemId: string; action: string }[]
 /** Answers a mark. Replaced to hold or refuse one. */
 let answerMark: (itemId: string, action: string) => Response | Promise<Response>
 let answerList: ((url: URL) => Response | Promise<Response> | null) | null
-let routes: Record<string, () => Response>
+let routes: Record<string, () => Response | Promise<Response>>
 
 /** Newest first, and the ones with no date last. */
 const sortKey = (a: Article) => `${a.publishedAt ?? ''} ${a.createdAt}`
@@ -671,6 +671,41 @@ describe('the articles read by scrolling', () => {
     if (!list()) await click(screen.getByTestId('feed-row-all'))
     expect(mounted().slice(0, expected.length)).toEqual(expected)
     expect(expected.filter(isDimmed)).toEqual([])
+  })
+
+  describe.each([
+    ['the list is at the top', 0, 5 * ROW + 20],
+    ['the list is scrolled down', ROW + 20, 5 * ROW + 20],
+  ])('come back with an article handled by hand when the requests fail together while %s', (_name, below, depth) => {
+    it.each([
+      ['marked read', async () => click(within(card('a7')!).getByTestId('mark-read'))],
+      [
+        'saved',
+        async () => {
+          await click(within(card('a7')!).getByTestId('save'))
+          fireEvent.change(screen.getByTestId('why-input'), { target: { value: 'Worth keeping' } })
+          await click(screen.getByTestId('confirm-save'))
+        },
+      ],
+    ])('that was %s', async (_how, handle) => {
+      await mount()
+      const waiting: (() => void)[] = []
+      const refuse = () => new Promise<Response>((resolve) => waiting.push(() => resolve(Response.json({ ok: false }, { status: 500 }))))
+      answerMark = refuse
+      routes['/app-save'] = refuse
+      await scrollTo(depth)
+      stored.push(article('new1', 1_000))
+      await refresh()
+      if (below) await scrollTo(below)
+      const autoMarks = waiting.length
+      await handle()
+      expect(mounted()).not.toContain('a7')
+      expect(waiting).toHaveLength(autoMarks + 1)
+      // The one by hand answers first, as it does on a connection that comes back.
+      waiting.reverse().forEach((answer) => answer())
+      await advance(50)
+      expect(mounted().filter((id) => /^(new1|a[0-8])$/.test(id))).toEqual(['new1', 'a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8'])
+    })
   })
 
   it.each([

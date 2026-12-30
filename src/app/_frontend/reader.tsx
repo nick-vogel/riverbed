@@ -3119,6 +3119,20 @@ function ReaderPage() {
     await mutatePref('defaultMode', next, defaultMode, setDefaultMode, 'Mode did not save. Try again.')
   }
 
+  /**
+   * Put a row back after its own request failed. `snapshot` is the list it was taken
+   * from, and `genAtApply` the list's generation at that moment.
+   *
+   * `itemsRef` moves too, not only the state: another request that fails in the same
+   * batch reaches `replaceItems`, which writes a whole list built from that ref.
+   */
+  const putRowBack = (snapshot: UnreadItem[], itemId: string, genAtApply: number) => {
+    const listReplaced = listGenRef.current !== genAtApply
+    const restore = (rows: UnreadItem[]) => restoreRemovedRow(rows, snapshot, itemId, listReplaced)
+    itemsRef.current = restore(itemsRef.current)
+    setItems(restore)
+  }
+
   // `source` splits the per-mode unread behavior (AC 7). A MANUAL read (the
   // toggle or keyboard `m`) removes the item from the unread view immediately.
   // An AUTO read (River scroll-past) leaves it in place, dimmed, until the next
@@ -3287,11 +3301,7 @@ function ReaderPage() {
         // inlined here originally lost rows when two marks on one list failed,
         // and no test could see it because the logic was inside a setState
         // updater.
-        const snapshot = removedFrom
-        if (snapshot) {
-          const listReplaced = listGenRef.current !== genAtApply
-          setItems((prev) => restoreRemovedRow(prev, snapshot, itemId, listReplaced))
-        }
+        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply)
         // The ROW comes back; the SELECTION deliberately stays where the advance
         // put it. Same rule the spec sets for Undo, which also restores the row
         // and does not jump the selection back. A reversal here would have to
@@ -3598,11 +3608,7 @@ function ReaderPage() {
         // AC 9: reconciled against the CURRENT list, never a blind reinsert.
         // The rule lives in `restoreRemovedRow` and the order comes from
         // `compareUnreadOrder`, so neither is re-derived here.
-        const snapshot = removedFrom
-        if (snapshot) {
-          const listReplaced = listGenRef.current !== genAtApply
-          setItems((prev) => restoreRemovedRow(prev, snapshot, itemId, listReplaced))
-        }
+        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply)
 
         // AC 15: nothing is pending any more, and no refetch could ever account
         // for a save the server never took.
