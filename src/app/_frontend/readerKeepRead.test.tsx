@@ -218,6 +218,14 @@ const click = async (el: HTMLElement) => {
   await advance(50)
 }
 const refresh = () => click(screen.getByTestId('refresh-scope'))
+const press = (id: string, control: string) => click(within(card(id)!).getByTestId(control))
+const swipeLeft = async (id: string) => {
+  const touch = (x: number) => [{ clientX: x, clientY: 300, identifier: 0 }]
+  fireEvent.touchStart(card(id)!, { touches: touch(400) })
+  fireEvent.touchMove(card(id)!, { touches: touch(250) })
+  fireEvent.touchEnd(card(id)!, { touches: [], changedTouches: touch(250) })
+  await advance(1_000)
+}
 /** Add a feed whose job never ends, so the page reads the list again on every poll. */
 const startAdd = async () => {
   routes['/app-feeds/add'] = () => Response.json({ ok: true, addId: 'pending' })
@@ -678,11 +686,11 @@ describe('the articles read by scrolling', () => {
     ['the list is scrolled down', ROW + 20, 5 * ROW + 20],
   ])('come back with an article handled by hand when the requests fail together while %s', (_name, below, depth) => {
     it.each([
-      ['marked read', async () => click(within(card('a7')!).getByTestId('mark-read'))],
+      ['marked read', () => press('a7', 'mark-read')],
       [
         'saved',
         async () => {
-          await click(within(card('a7')!).getByTestId('save'))
+          await press('a7', 'save')
           fireEvent.change(screen.getByTestId('why-input'), { target: { value: 'Worth keeping' } })
           await click(screen.getByTestId('confirm-save'))
         },
@@ -753,6 +761,33 @@ describe('the articles read by scrolling', () => {
     expect(onScreen().slice(0, 2)).toEqual(['a1', 'a5'])
   })
 
+  it.each([
+    ['its button in the list', 'list', () => press('a1', 'mark-unread')],
+    ['its button in the grid', 'grid', () => press('a1', 'mark-unread')],
+    ['a left swipe', 'list', () => swipeLeft('a1')],
+  ] as const)('offer no Undo once they are marked unread with %s', async (_how, kind, markUnread) => {
+    layout = kind
+    await mount()
+    await scrollTo(5 * ROW + 20)
+    await scrollTo(0)
+    expect(within(card('a1')!).queryByTestId('undo')).not.toBeNull()
+    await markUnread()
+    expect(isDimmed('a1')).toBe(false)
+    expect(within(card('a1')!).queryByTestId('undo')).toBeNull()
+  })
+
+  it.each(['mark-unread', 'undo'])('keep their Undo, and their place through a reload, when %s fails', async (control) => {
+    await readFive()
+    await startAdd()
+    await scrollTo(0)
+    answerMark = () => Response.json({ ok: false }, { status: 500 })
+    await press('a1', control)
+    expect(isDimmed('a1')).toBe(true)
+    expect(within(card('a1')!).queryByTestId('undo')).not.toBeNull()
+    await nextPoll()
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+  })
+
   it('stay on a refresh when they are marked unread before the server has the read', async () => {
     await mount()
     const waiting: (() => void)[] = []
@@ -811,12 +846,7 @@ describe('the articles read by scrolling', () => {
   it('do not come back with a swipe that is undone, which shows its article again', async () => {
     await readFive()
     await scrollTo(5 * ROW)
-    const at = { x: 400, y: 300 }
-    const touch = (x: number) => [{ clientX: x, clientY: at.y, identifier: 0 }]
-    fireEvent.touchStart(card('a5')!, { touches: touch(at.x) })
-    fireEvent.touchMove(card('a5')!, { touches: touch(at.x - 150) })
-    fireEvent.touchEnd(card('a5')!, { touches: [], changedTouches: touch(at.x - 150) })
-    await advance(1_000)
+    await swipeLeft('a5')
     expect(onScreen()[0]).toBe('a6')
 
     await click(document.querySelector<HTMLElement>('[data-sonner-toast] [data-action]')!)

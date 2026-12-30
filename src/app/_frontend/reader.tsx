@@ -3169,6 +3169,7 @@ function ReaderPage() {
     let deferredRemoval = false
     let genAtApply = 0
     let badgedJustMarked = false
+    let unbadgedJustMarked = false
 
     return await mutatorRef.current!.mutate({
       key,
@@ -3267,8 +3268,8 @@ function ReaderPage() {
           // Nor may a refresh leave it out over a read that is still on its way.
           autoMarksInFlightRef.current.delete(itemId)
           marksReadMayMissRef.current.delete(itemId)
-        }
-        if (action === 'undo') {
+          // Its Undo goes with the read, however the read was taken back.
+          unbadgedJustMarked = justMarkedRef.current.has(itemId)
           setJustMarked((prev) => {
             const next = new Set(prev)
             next.delete(itemId)
@@ -3295,6 +3296,9 @@ function ReaderPage() {
             return next
           })
         }
+
+        // Still read, so it keeps its Undo and its place in the list.
+        if (unbadgedJustMarked) setJustMarked((prev) => new Set(prev).add(itemId))
 
         // AC 9's shape A, and the reconciliation rule lives in
         // `restoreRemovedRow` so it can be unit-tested directly — the version
