@@ -209,3 +209,16 @@ None.
 
 - **Gate (must fix before PR / merge):** Finding 1 (`scripts/gate-public-css.mjs` must inspect stylesheets linked by public route `head()` from the built SSR router alongside `tsrStartManifest().routes[id].css`, with a positive control).
 - **Follow-up or fix alongside:** Finding 2 (LOW, `src/lib/frontendBase.test.ts` `layerRules()` checking `node.params.trim() === 'payload-default'` across all matching `@layer` blocks).
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `a922153` riverbed#98 pre-PR review 1 finding 1 | red→green: `node docs/reviews/riverbed-98/repro/gate-public-css-head-links.mjs` and `pnpm exec vitest run scripts/lib/gate-public-css.test.mjs` | 7 lines: the gate header (3, replacing 2), what the test's stand-in build cannot observe (3), its helper (1) | proved by execution, no verify agent (MEDIUM) |
+| 2 (LOW) | not worked | | | deferred: outside this pass |
+
+One line differs from the recommended diff. The gate reads `routesById[id].options.head?.(...)` without the optional chaining on the route, so a public route that the manifest names and the router lacks stops the gate instead of being skipped.
+
+## Approach decisions
+
+- **Unit test for a gate that reads a build:** run a copy of the gate in a throwaway checkout with a small stand-in build, as `scripts/lib/run-gates.test.mjs` does. CI's run of the gate on its own production build proves the real file names and shapes.
