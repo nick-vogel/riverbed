@@ -39,7 +39,7 @@
 // NOT a reader-suite member: `gate-reader-suite.mjs` enrols a `gate-*.mjs` only
 // where it navigates to `/reader` or names the reader source, and this does
 // neither. It runs from CI directly.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 
 import { requireLane } from './lib/lane.mjs'
@@ -73,6 +73,18 @@ const refuse = (...lines) => {
   for (const line of lines) console.error(`  ${line}`)
   process.exit(1)
 }
+
+// Not `spawnSync`. That stops this process, so it does not see the server close its idle
+// connection after about six seconds, and the next read then fails with "other side closed".
+const runToExit = (args) =>
+  new Promise((resolve, reject) => {
+    const child = spawn('node', args, { cwd: REPO_ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let output = ''
+    child.stdout.on('data', (d) => (output += d))
+    child.stderr.on('data', (d) => (output += d))
+    child.on('error', reject)
+    child.on('close', (status) => resolve({ status, output }))
+  })
 
 const api = async (method, path, { token, body } = {}) => {
   const res = await fetch(`${BASE}/api${path}`, {
@@ -170,9 +182,9 @@ console.log(`before: ${describe(before)}`)
 const missing = MARKETING_SLUGS.filter((s) => !before.get(s))
 if (missing.length) {
   console.log(`bootstrapping the approved copy, absent: ${missing.join(', ')}`)
-  const seed = spawnSync('node', [SEED, ...MARKETING_SLUGS], { encoding: 'utf8', cwd: REPO_ROOT, env: process.env })
+  const seed = await runToExit([SEED, ...MARKETING_SLUGS])
   if (seed.status !== 0) {
-    refuse(`seeding the approved copy failed (exit ${seed.status})`, `${seed.stdout ?? ''}${seed.stderr ?? ''}`)
+    refuse(`seeding the approved copy failed (exit ${seed.status})`, seed.output)
   }
   before = await snapshot()
   console.log(`before (seeded): ${describe(before)}`)
@@ -217,11 +229,11 @@ const compareAgainstBefore = async (leg) => {
 }
 
 console.log('\nleg 1: gate-content.mjs, normal run')
-const normal = spawnSync('node', [TARGET], { encoding: 'utf8', cwd: REPO_ROOT, env: process.env })
+const normal = await runToExit([TARGET])
 assert(normal.status === 0, `leg 1: the child exits 0 (got ${normal.status})`)
 await compareAgainstBefore('leg 1')
 
-// Spawned asynchronously rather than with `spawnSync`, because the whole point of
+// Spawned here rather than through `runToExit`, because the whole point of
 // this leg is to READ THE DATABASE WHILE THE CHILD IS STILL ALIVE.
 console.log(`\nleg 2: gate-content.mjs, thrown once the rewrite is observed, or after ${PAUSE_MS}ms`)
 let sawPlaceholder = false
