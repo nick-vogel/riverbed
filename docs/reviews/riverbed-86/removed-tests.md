@@ -94,9 +94,9 @@ Three tests in `readerRetirement.test.ts` and one in `retirementTrace.test.ts` r
 
 ## Proof
 
-**Code under `src`.** Two mutation runs (Stryker 10.3.0, on the old suite, every test run against each break) covered the modules whose tests were cut: 451 breaks in `redditCanonical`, `feedHealth` and `unreadSummary`, and 2,822 in 17 others. Of the breaks a test caught, none was caught only by a removed test. Limits: the run skips values set once at load, and two deep-nesting tests in `articleToMarkdown` were skipped because they do not run under the tool.
+**Code under `src`.** Two mutation runs (Stryker 10.3.0, on the old suite, every test run against each break) covered the modules whose tests were cut: 451 breaks in `redditCanonical`, `feedHealth` and `unreadSummary`, and 2,822 in 18 others (83 of those 2,822 were skipped by the tool). Of the breaks a test caught, none was caught only by a removed test. Limits: the run skips values set once at load, and two deep-nesting tests in `articleToMarkdown` were skipped because they do not run under the tool.
 
-**Code under `scripts`.** I broke 11 rules by hand in a copy, one at a time: a plural `media`, a fifth lint rule, a gate name with a path, a lane rule with one variable missing, a residue baseline that never moves, a script that starts a child with no `runFromRepoRoot()`, per-lane names left in the list, and a written-in default for `BASE_URL`, `MAILPIT_URL` and `SMTP_PORT`, and a second copy of the folder name. A test that stays went red each time.
+**Code under `scripts`, and tests that scan files.** I broke 11 rules by hand in a copy, one at a time: a plural `media`, a fifth lint rule, a gate name with a path, a lane rule with one variable missing, a residue baseline that never moves, a script that starts a child with no `runFromRepoRoot()`, per-lane names left in the list, a written-in default for `BASE_URL`, `MAILPIT_URL` and `SMTP_PORT`, and a second copy of the folder name. A test that stays went red each time.
 
 ## Numbers
 
