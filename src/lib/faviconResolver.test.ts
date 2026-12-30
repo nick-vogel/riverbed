@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Feed } from '@/payload-types'
 
 import { evaluateWhere } from '../test/evaluateWhere'
-import { hasSharedHostIcon, resolveFeedFavicon, resolveMissingFavicons } from './faviconResolver'
+import { hasSharedHostIcon, holdsABlogsIcon, resolveFeedFavicon, resolveMissingFavicons } from './faviconResolver'
 import { faviconPath } from './faviconServing'
 
 // riverbed#56: every feed without an icon gets its turn, so sites that have no
@@ -235,10 +235,11 @@ describe('which feeds share an icon', () => {
   })
 })
 
-// What `scripts/repair-favicon-links.ts` unlinks. The script's own reads and writes
-// need a real Mongo, and no gate runs it. By hand, on a lane database: link a
-// github.io feed to a `github.io` record, run the script, and see it listed and still
-// linked. Run it with `--apply`, see `domain` gone, and see a second run find nothing.
+// What `scripts/repair-favicon-links.ts` removes, here and in the next block. The
+// script's own reads and writes need a real Mongo, and no gate runs it. By hand, on a
+// lane database: link a github.io feed to a `github.io` record, run the script, and see
+// both listed and nothing changed. Run it with `--apply`, see the link and the record
+// gone, and see a second run find nothing.
 describe('hasSharedHostIcon', () => {
   it.each([
     ['a blog on its host\'s icon', 'https://foo.github.io/feed', 'github.io', true],
@@ -251,6 +252,28 @@ describe('hasSharedHostIcon', () => {
     ['an ordinary site that has since moved', 'https://new.example/rss', 'example.com', false],
   ])('%s', (_name, url, recordKey, wrong) => {
     expect(hasSharedHostIcon({ url }, recordKey)).toBe(wrong)
+  })
+})
+
+describe('holdsABlogsIcon', () => {
+  const host = 'wordpress.com'
+  const blog = { url: 'https://alice.wordpress.com/feed' }
+  const hostFeed = { url: 'https://wordpress.com/blog/feed/' }
+  const cdn = 'https://s0.wp.com/i/favicon.ico'
+
+  it.each([
+    ['one that came from a blog, with only the host linked', host, 'https://alice.wordpress.com/favicon.ico', [hostFeed], true],
+    ['one from elsewhere that a blog is linked to', host, cdn, [hostFeed, blog], true],
+    ['one from elsewhere that no feed is linked to', host, cdn, [], true],
+    ['the host\'s own icon', host, 'https://wordpress.com/favicon.ico', [hostFeed], false],
+    ['the host\'s own icon from elsewhere', host, cdn, [hostFeed], false],
+    ['the host\'s own icon with no source stored', host, null, [hostFeed], false],
+    ['a blog\'s own icon', 'alice.wordpress.com', 'https://alice.wordpress.com/favicon.ico', [blog], false],
+    ['a blog\'s own icon that no feed is linked to', 'alice.wordpress.com', cdn, [], false],
+    ['an ordinary site with its icon on a subdomain', 'example.com', 'https://static.example.com/i.png', [{ url: 'https://example.com/rss' }], false],
+    ['an ordinary site that no feed is linked to', 'example.com', 'https://example.com/favicon.ico', [], false],
+  ])('%s', (_name, domain, sourceUrl, linked, wrong) => {
+    expect(holdsABlogsIcon({ domain, sourceUrl }, linked)).toBe(wrong)
   })
 })
 

@@ -72,14 +72,31 @@ export const siteKey = (url: string): string | null => {
 
 /**
  * Whether a feed is linked to an icon that belongs to its shared host rather than to
- * its own blog, given the key of the record it is linked to. Used by
- * `scripts/repair-favicon-links.ts`.
+ * its own blog, given the key of the record it is linked to.
  */
 export const hasSharedHostIcon = (feed: Pick<Feed, 'siteUrl' | 'url'>, recordKey: string): boolean => {
   const key = siteKey(feed.siteUrl || feed.url)
   if (!key || key === recordKey) return false
   // The second half finds a feed whose site has moved off the shared host since.
-  return key.endsWith(`.${recordKey}`) || siteKey(`https://blog.${recordKey}`) !== recordKey
+  return key.endsWith(`.${recordKey}`) || isSharedHost(recordKey)
+}
+
+const isSharedHost = (key: string): boolean => siteKey(`https://blog.${key}`) !== key
+
+/**
+ * Whether the record of a shared host may hold the icon of one of its blogs, given the
+ * feeds linked to it. Used by `scripts/repair-favicon-links.ts`, which removes such a
+ * record: a feed of the host itself would show that icon, and revalidating the record
+ * asks the same address again.
+ */
+export const holdsABlogsIcon = (
+  { domain, sourceUrl }: Pick<Domain, 'domain' | 'sourceUrl'>,
+  linked: Pick<Feed, 'siteUrl' | 'url'>[],
+): boolean => {
+  if (sourceUrl && siteKey(sourceUrl)?.endsWith(`.${domain}`)) return true
+  // Many hosts serve every blog's icon from one CDN, and then the source does not say
+  // whose it is. With no feed left to tell, a new fetch costs less than a wrong icon.
+  return linked.length === 0 ? isSharedHost(domain) : linked.some((feed) => hasSharedHostIcon(feed, domain))
 }
 
 const ICON_HREF_MAX = 1_024
