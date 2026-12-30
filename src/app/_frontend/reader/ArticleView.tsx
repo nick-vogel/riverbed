@@ -49,6 +49,8 @@ interface ArticleViewProps {
   /** Rendered article HTML; when absent, the fallback (summary + source) shows. */
   bodyHtml?: string | null
   summary?: string | null
+  /** `summary` is only the start of it, so the fallback says so. */
+  summaryCut?: boolean
 
   // --- slots, all optional; omitting every one gives the demo's shape ---
   above?: ReactNode
@@ -71,6 +73,7 @@ export function ArticleView({
   sourceUrl,
   bodyHtml,
   summary,
+  summaryCut,
   above,
   titleWrapper,
   metaExtra,
@@ -151,6 +154,11 @@ export function ArticleView({
       {status === 'failed' && (
         <div data-testid="article-fallback">
           {summary && <p className="wrap-anywhere leading-relaxed text-foreground">{decodeEntities(summary)}</p>}
+          {summaryCut && (
+            <p className="my-3 font-sans text-[0.82rem] text-muted-foreground">
+              This is only the start of the summary. The rest did not load.
+            </p>
+          )}
           {sourceUrl && (
             <a href={sourceUrl} target="_blank" rel="noreferrer" className="font-sans font-semibold text-ember-text">
               Read on the original site →
