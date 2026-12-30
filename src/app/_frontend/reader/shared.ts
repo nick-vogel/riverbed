@@ -3,7 +3,7 @@
 // Extracted from reader.tsx (Phase 5, 2026-07-24) so the public /demo renders
 // the SAME system as the reader instead of re-implementing it: the token-class
 // helpers, the relative-time stamp, and the article-body prose typography all
-// live here once and are imported by both reader.tsx and demo.tsx. Nothing in
+// live here once and are imported by both reader.tsx and DemoPage.tsx. Nothing in
 // this module touches server actions, Payload, or fetch — it is pure UI, safe
 // for the client-only demo. Colors come from the Phase 1 Confluence tokens in
 // globals.css (river-blue = --primary, ember = --ember/--ember-strong).

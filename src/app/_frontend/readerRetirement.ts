@@ -7,7 +7,7 @@
 //
 // ⚠ IT LIVES HERE, OUTSIDE `reader/`, DELIBERATELY. DO NOT TIDY IT IN BESIDE
 // `swipeExit.ts`. That directory's contract is that everything in it is SHARED
-// BY BOTH ROUTES, which `demo.tsx` states in its own header and which
+// BY BOTH ROUTES, which `DemoPage.tsx` states in its own header and which
 // `reader-modules.json` enforces through two clauses that cannot both hold for
 // a reader-only module: AC 1(b) requires a manifest entry for every non-test
 // file under `reader/`, and AC 26(a) requires every manifest module to be

@@ -184,7 +184,7 @@ export function ReaderArticleSheet({
       // repo keeps finding. An absent consumer is not permission to
       // remove it.
       // The `sheetSource` STATE is separate and load-bearing: reader.tsx
-      // and demo.tsx both route on it. Only this DOM attribute lost its
+      // and DemoPage.tsx both route on it. Only this DOM attribute lost its
       // consumer.
       data-sheet-source={sheetSource}
       aria-modal="true"
