@@ -43,6 +43,8 @@ Live gates ran one at a time on this lane's own server, Mailpit and database, wi
 
 ### 1. The OPML export gate leaves its test accounts behind when a later sign-in mail is late — LOW
 
+**Status:** fixed in `6aea589`.
+
 - **Location:** `scripts/gate-opml-export.mjs:42`
 - **Attribution:** introduced. At `b77962f` the local `login` posted an empty code and went on, so the gate failed later, where its cleanup runs.
 - **Real-world trigger:** the first reader signs in, and the mail for the second reader or the admin takes more than 10 seconds, on a busy machine for example. LOW because the gate still exits 1, and what stays is test accounts in a lane or CI database, which `scripts/purge-gate-residue.mjs` can remove.
@@ -95,6 +97,8 @@ The `uncaughtException` handler that calls `cleanup()` is registered about 100 l
 
 ### 2. The check that a gate declares its mail and server use does not see a use through the shared module — LOW
 
+**Status:** fixed in `3987052`.
+
 - **Location:** `scripts/lib/lane.test.mjs:581` and `:630`
 - **Attribution:** introduced. The patterns are older, but the mail read and the server calls lived in each gate until this branch moved them out of the scan's reach.
 - **Real-world trigger:** the next PR converts the reader gates. A gate written as `gateSetup(lane)`, or with a lower-case `mailpit`, and without `mail: true`, passes this test. No gate on this branch does that. LOW, capped: upgrade to MEDIUM if a converted gate reads mail without `mail: true`. To check, compare `git grep -lE "cookieLogin|signInToReader" -- 'scripts/gate-*.mjs'` with `git grep -lE "mail: true" -- 'scripts/gate-*.mjs'`.
@@ -129,6 +133,8 @@ const USES_BASE = /\bBASE(_URL)?\b|\bbaseUrl\(|\.base\b|\{[^}]*\bbase\b[^}]*\}\s
 - **Proof:** `node docs/reviews/riverbed-48/repro/lane-scan-gaps.mjs` exits 1 now and 0 after the fix. `pnpm exec vitest run scripts/lib/lane.test.mjs` passes before and after.
 
 ### 3. The module's tests still pass when it reads another person's mail or sends the wrong method — LOW
+
+**Status:** fixed in `7ced2cf`.
 
 - **Location:** `scripts/lib/gate-setup.test.mjs:33`, `:34`, `:55` and `:202`
 - **Attribution:** introduced, the file is new.
@@ -182,6 +188,8 @@ const writes = /\bfailures\s*(\+\+|[-+]=|=[^=])/
 
 ### 4. Comment hygiene — LOW
 
+**Status:** fixed in `0a9b64d`.
+
 - `scripts/lib/gate-setup.mjs:24` — "The exit code no longer depends on a summary." → "It sets the exit code too, so a gate with no summary still fails."
 - `scripts/lib/gate-suites.mjs:76` — "A comment does not count, so naming it in prose is safe." → "A comment on its own line does not count. One after code on the same line does." (`readerReasons('const x = 1 // signInToReader')` answers `navigates: true`.)
 - `scripts/lib/gate-setup.test.mjs:16` — "`clearLoginLimits` needs a real Mongo, so those two gates are its only cover." → "`clearLoginLimits` needs a real Mongo, so only the gates that call it cover it." (Nine gates call it.)
@@ -190,6 +198,8 @@ const writes = /\bfailures\s*(\+\+|[-+]=|=[^=])/
 ## Needs Further Investigation
 
 ### A. Why `gate-poll` failed in CI on this branch
+
+**Status:** answered on 2026-12-28. The cause is in the dev server that CI starts, not in this branch. Nitro's internal proxy reuses a connection that the app worker closes after 5 idle seconds, so the read right after the gate's 6 second cron run can get a 500 page (`read ECONNRESET`). It showed on 2 of 3 runs of `18c7327`.
 
 The `request (1)` job for `18c7327` ended with `Cannot read properties of null (reading 'lastStatus')`, after "shared feed: run 2 fetched the feed again in full". One of three feed reads sent together, the one for the discovered feed, came back with a body that is not JSON.
 

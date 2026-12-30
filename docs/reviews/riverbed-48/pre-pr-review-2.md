@@ -29,6 +29,8 @@
 
 ### 1. A lost sign-in mail in `gate-opml-export` now leaves accounts behind — LOW
 
+**Status:** fixed in `6aea589`, as finding 1 of review 1.
+
 - **Location:** `scripts/gate-opml-export.mjs:42`
 - **Attribution:** introduced. `mailedCode` throws when no code arrives (`scripts/lib/gate-setup.mjs:80`, added by `02d992d` "Share the gate setup, and keep a gate that uses it in the reader suite"). At the merge-base the same loss sent an empty code, the gate went on, and it failed inside its `try`, where cleanup runs.
 - **Real-world trigger:** a developer runs the gate while mail takes more than ten seconds to arrive, for example with Mailpit or the dev server starved by another job. LOW because the gate is red either way and only fixture rows in a dev database are left.
@@ -86,6 +88,8 @@ This exact diff was run on a scratch copy: with the mail lost it exits 1 and lea
 - **Proof:** with this worktree's Mailpit up (`pnpm mail:up`) and its dev server running with `PAYLOAD_SECRET=lane-only` and `CRON_SECRET=lane`, run `PAYLOAD_SECRET=lane-only CRON_SECRET=lane node docs/reviews/riverbed-48/repro/lost-mail-leaves-accounts.mjs`. It exits 1 and prints `accounts left behind: 2` now, and must exit 0 with `accounts left behind: 0` after. It removes the rows it finds.
 
 ### 2. The lane tests do not see a mail read that goes through the shared sign-in — LOW
+
+**Status:** fixed in `3987052`, as finding 2 of review 1.
 
 - **Location:** `scripts/lib/lane.test.mjs:581` and `scripts/lib/lane.test.mjs:630`
 - **Attribution:** pre-existing, exposed. The branch does not change `lane.test.mjs`, and a lower-case `mailpit` already escaped its mail scan. The branch widens the gap: the mail read and the server calls now sit in `scripts/lib/gate-setup.mjs`, a folder the scans leave out, so a gate can read mail and call the server while naming neither address.
