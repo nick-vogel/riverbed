@@ -1290,8 +1290,8 @@ function ReaderPage() {
         return fresh
       })
       .catch((err: unknown) => {
-        // A refresh that failed says so, and clears nothing later on.
-        if (dropRead && seq === loadSeqRef.current) dropReadRef.current = false
+        // No later read clears the read articles for a refresh this one overtook.
+        if (seq === loadSeqRef.current) dropReadRef.current = false
         throw err
       })
     newestReadRef.current = read

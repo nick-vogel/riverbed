@@ -562,6 +562,21 @@ describe('the articles read by scrolling', () => {
     expect(mounted()).not.toContain('a4')
   })
 
+  it('stay after a refresh that another reload overtakes, when that reload fails', async () => {
+    await readFive()
+    await startAdd()
+    let answerRefresh = () => {}
+    answerList = () => new Promise((resolve) => (answerRefresh = () => resolve(Response.json(page(null)))))
+    await refresh()
+    answerList = () => new Response('no', { status: 502 })
+    await nextPoll()
+    answerRefresh()
+    answerList = null
+    await nextPoll()
+    expect(above()).toEqual(['a0', 'a1', 'a2', 'a3', 'a4'])
+    expect(list()!.scrollTop).toBe(5 * ROW + 20)
+  })
+
   it.each([
     ['a refresh', refresh],
     ['picking another feed', () => click(screen.getByTitle('Outlet 1'))],
