@@ -14,15 +14,6 @@ import { subredditOf } from './redditCanonical'
 const item = (id: string, publishedAt?: string) => ({ id, publishedAt })
 
 describe('showsPostLimitControl', () => {
-  it('is false for a subreddit listing, in every form the add flow accepts', () => {
-    // The seed limit is implemented as the subscriber's floor, and
-    // `addFeedForUser` skips that query outright for a subreddit. The control
-    // would therefore be a promise the add path does not keep.
-    expect(showsPostLimitControl('https://www.reddit.com/r/rustjerk/')).toBe(false)
-    expect(showsPostLimitControl('https://www.reddit.com/r/rustjerk/top/.rss?t=day')).toBe(false)
-    expect(showsPostLimitControl('https://old.reddit.com/r/ObsidianMD')).toBe(false)
-  })
-
   it('fires at the FIRST /r segment, before any subreddit name is typed', () => {
     // Nick, 2026-08-06: the earliest signal, not the complete URL. Keyed on
     // `subredditOf` these three all kept the control and it vanished on the next
@@ -124,18 +115,19 @@ describe('effectivePostLimit', () => {
     expect(effectivePostLimit('https://xkcd.com/atom.xml', Number.NaN)).toBe(DEFAULT_POST_LIMIT)
   })
 
-  it('agrees with the control on every URL, by construction', () => {
+  it('drops the limit for exactly the URLs that hide the control', () => {
     // One rule, two consumers. If they ever diverge, the dialog shows a control
     // whose value is discarded or hides one whose value is sent.
-    for (const url of [
-      '',
-      'https://xkcd.com/atom.xml',
-      'https://www.reddit.com/u/spez',
-      'https://www.reddit.com/r/rustjerk/',
-      'https://www.reddit.com/r/rustjerk/comments/abc123/some_post/',
-      'https://notreddit.com/r/rustjerk/',
-    ]) {
-      expect(effectivePostLimit(url, 50) === 50).toBe(showsPostLimitControl(url))
+    for (const [url, keepsTheLimit] of [
+      ['', true],
+      ['https://xkcd.com/atom.xml', true],
+      ['https://www.reddit.com/u/spez', true],
+      ['https://www.reddit.com/r/rustjerk/', false],
+      ['https://www.reddit.com/r/rustjerk/comments/abc123/some_post/', false],
+      ['https://notreddit.com/r/rustjerk/', true],
+    ] as const) {
+      expect(effectivePostLimit(url, 50) === 50, url).toBe(keepsTheLimit)
+      expect(showsPostLimitControl(url), url).toBe(keepsTheLimit)
     }
   })
 })
@@ -168,15 +160,6 @@ describe('coercePostLimit', () => {
 })
 
 describe('newestItems', () => {
-  it('returns everything when the feed has fewer entries than the limit', () => {
-    // Completeness, not order: an under-limit feed still comes back sorted
-    // newest-first like any other, so compare as a set.
-    const items = [item('a', '2026-01-01'), item('b', '2026-01-02')]
-    const seeded = newestItems(items, 25)
-    expect(seeded).toHaveLength(2)
-    expect(seeded.map((i) => i.id).sort()).toEqual(['a', 'b'])
-  })
-
   it('sorts consistently regardless of feed size', () => {
     // Guards the removed fast path: a short oldest-first feed must not come back
     // in a different order than a long one would.

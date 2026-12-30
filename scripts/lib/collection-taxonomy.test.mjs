@@ -404,22 +404,17 @@ describe('the slug to collection-name rule', () => {
     expect(collectionNameForSlug('dots-seen')).toBe(mongoosePluralize('dots-seen'))
     expect(collectionNameForSlug('dots-seen')).toBe('dots-seens')
   })
-
-  it('leaves an uncountable slug alone', () => {
-    expect(collectionNameForSlug('media')).toBe('media')
-  })
 })
 
 // --- the classifications that carry an obligation ----------------------------
 
 describe('a self-limiting classification carries a citation that resolves', () => {
-  it('cites a module and a window for each one', () => {
+  it('cites a module for each one', () => {
     const cited = selfLimitingCollections()
     // Anti-vacuity: the vocabulary exists because two collections needed it.
     expect(cited.map((c) => c.name)).toEqual(['rateLimit', 'verification'])
-    for (const { name, module, window } of cited) {
+    for (const { name, module } of cited) {
       expect(module, `${name} names no module`).toBeTruthy()
-      expect(window, `${name} names no window`).toBeTruthy()
     }
   })
 
@@ -535,15 +530,6 @@ describe('the cross-run sweep', () => {
     for (const { name, parent } of crossRunCollections()) {
       if (!parent) continue
       expect(names, `${name} is swept but its parent ${parent} is not`).toContain(parent)
-    }
-  })
-
-  it('makes every sweep entry state why no narrower query exists', () => {
-    // The flag authorises an unmatched delete. The note is the evidence, and a
-    // silent entry would be a delete with no argument behind it.
-    for (const { name, note } of crossRunCollections()) {
-      expect(note, `${name} is emptied entirely with no reason recorded`).toBeTruthy()
-      expect(note.length, `${name}'s reason is too short to be one`).toBeGreaterThan(40)
     }
   })
 

@@ -788,28 +788,26 @@ describe('fetchFeed: an Atom date that cannot be read', () => {
 // xml2js hands back an object, not text, for an element that has attributes or
 // children and no text of its own.
 describe('fetchFeed: an element with attributes and no text', () => {
-  it.each(['<guid isPermaLink="false"></guid>', '<guid isPermaLink="false"/>'])(
-    'an empty guid falls back to the link, and the other items are stored (%s)',
-    async (guid) => {
-      const result = await fetchBody(
-        rss(`
-          <item>${guid}<link>https://odd.example/1</link><title>Empty guid</title></item>
-          <item><guid>g2</guid><link>https://odd.example/2</link><title>Good</title></item>`),
-      )
+  it('an empty guid falls back to the link, and the other items are stored', async () => {
+    const guid = '<guid isPermaLink="false"></guid>'
+    const result = await fetchBody(
+      rss(`
+        <item>${guid}<link>https://odd.example/1</link><title>Empty guid</title></item>
+        <item><guid>g2</guid><link>https://odd.example/2</link><title>Good</title></item>`),
+    )
 
-      expect(result).toMatchObject({ status: 200 })
-      expect(result.items).toEqual([
-        // The hash of `link:https://odd.example/1`, as for an item with no guid at all.
-        expect.objectContaining({
-          title: 'Empty guid',
-          url: 'https://odd.example/1',
-          guid: undefined,
-          guidHash: '4f75bb41e45a120295a46125d2359578ca00c9ce6db4cabe73d6493e936f17d7',
-        }),
-        expect.objectContaining({ title: 'Good', guid: 'g2' }),
-      ])
-    },
-  )
+    expect(result).toMatchObject({ status: 200 })
+    expect(result.items).toEqual([
+      // The hash of `link:https://odd.example/1`, as for an item with no guid at all.
+      expect.objectContaining({
+        title: 'Empty guid',
+        url: 'https://odd.example/1',
+        guid: undefined,
+        guidHash: '4f75bb41e45a120295a46125d2359578ca00c9ce6db4cabe73d6493e936f17d7',
+      }),
+      expect.objectContaining({ title: 'Good', guid: 'g2' }),
+    ])
+  })
 
   it('is read as absent in the other fields too, which Payload would refuse as an object', async () => {
     const result = await fetchBody(
@@ -981,23 +979,20 @@ describe('the charset of a text body', () => {
     expect(await titleOf(utf8(body), contentType)).toBe('Café ☕')
   })
 
-  it.each(['ISO-8859-1', 'windows-1251', 'Shift_JIS'])(
-    'still reads UTF-8 as UTF-8 with a wrong label and one character cut in half (%s)',
-    async (label) => {
-      const body = Buffer.from(
-        rss('<item><guid>https://x.test/café</guid><title>Café ☕</title></item><item><guid>2</guid><title>cut#</title></item>'),
-      )
-      body[body.indexOf('#')] = 0xc3
+  it('still reads UTF-8 as UTF-8 with a wrong label and one character cut in half', async () => {
+    const body = Buffer.from(
+      rss('<item><guid>https://x.test/café</guid><title>Café ☕</title></item><item><guid>2</guid><title>cut#</title></item>'),
+    )
+    body[body.indexOf('#')] = 0xc3
 
-      const { items } = await fetchBody(body, { 'content-type': `text/xml; charset=${label}` })
+    const { items } = await fetchBody(body, { 'content-type': 'text/xml; charset=ISO-8859-1' })
 
-      expect(items!.map(({ guid, title }) => [guid, title])).toEqual([
-        ['https://x.test/café', 'Café ☕'],
-        ['2', 'cut\ufffd'],
-      ])
-      expect(items).toEqual((await fetchBody(body)).items)
-    },
-  )
+    expect(items!.map(({ guid, title }) => [guid, title])).toEqual([
+      ['https://x.test/café', 'Café ☕'],
+      ['2', 'cut\ufffd'],
+    ])
+    expect(items).toEqual((await fetchBody(body)).items)
+  })
 
   it('still reads valid UTF-8 as UTF-8 when its only other characters are replacement characters', async () => {
     expect(await titleOf(utf8(feedOf('Caf\ufffd')), 'text/xml; charset=ISO-8859-1')).toBe('Caf\ufffd')

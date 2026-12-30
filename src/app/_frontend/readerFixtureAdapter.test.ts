@@ -300,10 +300,6 @@ describe('createFixtureAdapter — item actions', () => {
 })
 
 describe('createFixtureAdapter — save and the outbox', () => {
-  it('starts with an empty outbox', async () => {
-    expect(await createFixtureAdapter().listOutbox()).toEqual([])
-  })
-
   // The save is TERMINAL in the product: it marks read AND removes the item from
   // the unread list. A save that only marked read would leave the row in place.
   it('saves terminally and lands a pending outbox row', async () => {

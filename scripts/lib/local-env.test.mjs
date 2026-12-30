@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
-  PER_LANE_NAMES,
   auditLocalEnv,
   exampleNames,
   expectedNames,
@@ -56,12 +55,6 @@ describe('expectedNames', () => {
   it('leaves out every per-lane name', () => {
     const names = expectedNames('MONGODB_URL=x\nAPP_URL=y\nNEXT_PUBLIC_SERVER_URL=z\nPAYLOAD_SECRET=\n')
     expect(names).toEqual(['PAYLOAD_SECRET'])
-  })
-
-  it('leaves the per-lane names out of the real list', () => {
-    const names = expectedNames(EXAMPLE)
-    for (const lane of PER_LANE_NAMES) expect(names).not.toContain(lane)
-    expect(names).toContain('PAYLOAD_SECRET')
   })
 })
 

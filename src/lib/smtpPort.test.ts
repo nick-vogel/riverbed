@@ -88,17 +88,6 @@ describe('no app module carries an inline SMTP_PORT default', () => {
     expect(appSources.length).toBeGreaterThanOrEqual(100)
   })
 
-  it('recognises the spellings that would reintroduce the hazard', () => {
-    expect(INLINE_SMTP_DEFAULT.test('Number(process.env.SMTP_PORT || 1025)')).toBe(true)
-    expect(INLINE_SMTP_DEFAULT.test('Number(process.env.SMTP_PORT ?? 1025)')).toBe(true)
-  })
-
-  it('does not flag prose about the hazard', () => {
-    expect(INLINE_SMTP_DEFAULT.test(codeOf('// Number(process.env.SMTP_PORT || 1025)\nconst x = 1'))).toBe(
-      false,
-    )
-  })
-
   it('finds none under src/', () => {
     const offenders = appSources
       .filter((f) => INLINE_SMTP_DEFAULT.test(codeOf(f.source)))

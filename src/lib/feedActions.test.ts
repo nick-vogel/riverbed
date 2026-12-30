@@ -161,17 +161,12 @@ describe('addFeedForUser discovery path', () => {
 describe('addFeedForUser subreddit canonicalization', () => {
   const CANONICAL = 'https://www.reddit.com/r/rust/top/.rss?t=day'
 
-  it.each([
-    ['bare', 'https://www.reddit.com/r/rust'],
-    ['slash dot rss', 'https://www.reddit.com/r/rust/.rss'],
-    ['dot rss on the name', 'https://www.reddit.com/r/rust.rss'],
-    ['new listing', 'https://old.reddit.com/r/rust/new/.rss'],
-    ['mixed case', 'https://www.reddit.com/r/Rust/.rss'],
-  ])('persists BOTH url and canonicalUrl as the canonical endpoint (%s)', async (_label, input) => {
+  // One spelling: `redditCanonical.test.ts` holds the rest of them to the same endpoint.
+  it('persists BOTH url and canonicalUrl as the canonical endpoint', async () => {
     const { payload, created } = recordingPayload()
     vi.mocked(fetchFeed).mockResolvedValue(okFeed())
 
-    await addFeedForUser(payload, req, user, input, 25)
+    await addFeedForUser(payload, req, user, 'https://old.reddit.com/r/Rust/new/.rss', 25)
 
     expect(created.feeds).toHaveLength(1)
     expect(created.feeds[0].url).toBe(CANONICAL)
