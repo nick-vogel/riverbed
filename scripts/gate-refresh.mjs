@@ -19,26 +19,17 @@ import { createServer } from 'node:http'
 
 import { MongoClient, ObjectId } from 'mongodb'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
+import { assert, clearLoginLimits, failures, gateSetup } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
+const { cookieLogin } = gateSetup({ base: BASE, mailpit: MAILPIT })
 const MONGO = mongoUrl()
 
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
+await clearLoginLimits(MONGO)
 {
   const pre = new MongoClient(MONGO)
   await pre.connect()
-  await pre.db().collection('rateLimit').deleteMany({})
-  await pre.db().collection('authOtpCounters').deleteMany({})
   await pre.db().collection('manualRefreshLimits').deleteMany({})
   // Phase 3 added an atomic per-FEED claim inside `fetchAndPersistFeed`, and
   // this gate reuses one real feed (xkcd) across runs. Two runs inside the 60s
@@ -47,26 +38,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   // already are: adjust the fixture window, never the product rule.
   await pre.db().collection('feedFetchClaims').deleteMany({})
   await pre.close()
-}
-
-const login = async (email) => {
-  await fetch(`${BASE}/auth/email-otp/send-verification-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, type: 'sign-in' }),
-  })
-  let otp = null
-  for (let i = 0; i < 10 && !otp; i++) {
-    const j = await fetch(`${MAILPIT}/api/v1/search?query=to:${encodeURIComponent(email)}&limit=5`).then((r) => r.json())
-    otp = (j.messages || []).find((x) => /sign-in code/i.test(x.Subject))?.Subject.match(/code: (\d+)/)?.[1]
-    if (!otp) await sleep(400)
-  }
-  const res = await fetch(`${BASE}/auth/sign-in/email-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, otp }),
-  })
-  return res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
 }
 
 // --- the local fixture feed (AC 28) -----------------------------------------
@@ -126,8 +97,8 @@ try {
 const FIXTURE_URL = `http://127.0.0.1:${FIXTURE_PORT}/atom.xml`
 
 const stamp = Date.now()
-const cookieA = await login(`gate-refresh-a-${stamp}@riverbed.test`)
-const cookieB = await login(`gate-refresh-b-${stamp}@riverbed.test`)
+const cookieA = await cookieLogin(`gate-refresh-a-${stamp}@riverbed.test`)
+const cookieB = await cookieLogin(`gate-refresh-b-${stamp}@riverbed.test`)
 
 // The add runs as a background job now, so this waits for it. The fixture-hit
 // assertion below depends on that wait: the outbound fetch happens inside the

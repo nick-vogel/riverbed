@@ -55,10 +55,10 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const DESKTOP = { width: 1280, height: 900 }
 const PHONE = { width: 375, height: 812 }
@@ -67,15 +67,6 @@ const PHONE = { width: 375, height: 812 }
 // Nothing here is trying to catch a 1px layout nudge; the failures this gate
 // exists for are hundreds of pixels wide.
 const EDGE_TOLERANCE_PX = 2
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 /**
  * Measures one selector against the frame, in page context.
@@ -226,7 +217,7 @@ try {
   // this, dropping `container` from the mobile `SheetContent` makes
   // `waitForSelector` reject, and the operator gets a raw Playwright stack with
   // no `gate-demo-frame: FAIL (n)` line to read.
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
 } finally {
   await browser.close()

@@ -13,19 +13,10 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 const browser = await chromium.launch({ headless: true })
 const mobile = await browser.newContext({
@@ -36,7 +27,7 @@ const mobile = await browser.newContext({
 })
 const page = await mobile.newPage()
 page.on('pageerror', (e) => {
-  failures += 1
+  countFailure()
   console.error(`FAIL: uncaught page error: ${e}`)
 })
 
@@ -236,7 +227,7 @@ try {
     `row: ${undoId}`,
   )
 } catch (error) {
-  failures += 1
+  countFailure()
   console.error('gate threw:', error?.message || error)
 } finally {
   await browser.close()

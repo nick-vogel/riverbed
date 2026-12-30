@@ -38,10 +38,10 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // The token this gate is pinned to. Changing this line is a decision about the
 // frame's geometry, not a maintenance edit. See the header.
@@ -53,15 +53,6 @@ const HEIGHT_AT_MD = 520
 
 const DESKTOP = { width: 1280, height: 900 }
 const PHONE = { width: 375, height: 812 }
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: DESKTOP })
@@ -279,7 +270,7 @@ try {
   // A throw is a FAILURE, not a crash. Without this the summary line and the
   // exit path are skipped entirely, and a mutation run loses the diagnostic the
   // other gates in this phase deliberately keep.
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
 } finally {
   await browser.close()

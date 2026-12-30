@@ -10,40 +10,18 @@
 // This is a request/response gate and needs no browser. The polling behaviour
 // (cadence, hidden tab, acceleration) is `gate-probe-poll.mjs`, which does.
 import { MongoClient, ObjectId } from 'mongodb'
+import { assert, clearLoginLimits, countFailure, failures, gateSetup } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 import { precondition } from './lib/precondition.mjs'
 
 const BASE = (await requireLane({ server: true })).base
+const { adminLogin, api } = gateSetup({ base: BASE })
 const MONGO = mongoUrl()
 const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
 }
 const OTHER = { email: 'probe-other@riverbed.test', password: 'probe-other-pw-1' }
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-
-const api = async (method, path, { token, body } = {}) => {
-  const res = await fetch(`${BASE}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `JWT ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  let json = null
-  try {
-    json = await res.json()
-  } catch {
-    /* non-JSON */
-  }
-  return { status: res.status, json }
-}
 
 const app = async (path, token) => {
   const res = await fetch(`${BASE}${path}`, {
@@ -58,18 +36,15 @@ const app = async (path, token) => {
   return { status: res.status, json }
 }
 
-const login = async (creds) => (await api('POST', '/users/login', { body: creds })).json?.token ?? null
-
 const mongo = new MongoClient(MONGO)
 await mongo.connect()
 const db = mongo.db()
-await db.collection('rateLimit').deleteMany({})
-await db.collection('authOtpCounters').deleteMany({})
+await clearLoginLimits(MONGO)
 
-let adminToken = await login(ADMIN)
+let adminToken = await adminLogin(ADMIN)
 if (!adminToken) {
   const first = await api('POST', '/users/first-register', { body: { ...ADMIN, name: 'Matrix Admin' } })
-  adminToken = first.json?.token ?? (await login(ADMIN))
+  adminToken = first.json?.token ?? (await adminLogin(ADMIN))
 }
 if (!adminToken) {
   console.error('gate-probe: cannot bootstrap admin')
@@ -79,10 +54,10 @@ if (!adminToken) {
 // A second, non-admin user who subscribes to NOTHING — the negative control for
 // scoping. Created through the API so it is a real user with real access rules,
 // not a Mongo insert that might skip a hook.
-let otherToken = await login(OTHER)
+let otherToken = await adminLogin(OTHER)
 if (!otherToken) {
   await api('POST', '/users', { token: adminToken, body: { ...OTHER, name: 'Probe Other' } })
-  otherToken = await login(OTHER)
+  otherToken = await adminLogin(OTHER)
 }
 if (!otherToken) {
   console.error('gate-probe: cannot bootstrap the second user')
@@ -206,7 +181,7 @@ const cleanup = async () => {
     // reporting the 2026-07-28 residue condition as a pass. The `leftover`
     // assertion above is the last statement in the `try`, so an earlier throw
     // skips the one check that would have caught it.
-    failures += 1
+    countFailure()
     console.error(`FAIL: cleanup threw, fixtures may remain for stamp ${stamp}: ${e.message}`)
   }
 }
@@ -495,7 +470,7 @@ assert(aboveProbe.json?.hasNew === true, 'positive control: an item ABOVE the fl
   const COST = { feeds: 30, items: 1500, read: 500 }
   const costUser = { email: `probe-cost-${stamp}@riverbed.test`, password: 'probe-cost-pw-1' }
   await api('POST', '/users', { token: adminToken, body: { ...costUser, name: 'Probe Cost' } })
-  const costToken = await login(costUser)
+  const costToken = await adminLogin(costUser)
   const costMe = await api('GET', '/users/me', { token: costToken })
   const costId = costMe.json?.user?.id ? String(costMe.json.user.id) : null
   assert(Boolean(costToken) && Boolean(costId), 'fixture: a NON-admin reader for the cost measurement')

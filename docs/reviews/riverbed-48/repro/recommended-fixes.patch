@@ -1,0 +1,97 @@
+diff --git a/scripts/gate-opml-export.mjs b/scripts/gate-opml-export.mjs
+index b30165c..7f607ef 100644
+--- a/scripts/gate-opml-export.mjs
++++ b/scripts/gate-opml-export.mjs
+@@ -39,12 +39,6 @@ const emails = {
+ // Local runs accumulate IP rate-limit state from earlier gates; start clean.
+ await clearLoginLimits(MONGO)
+ 
+-const cookies = {
+-  reader1: await cookieLogin(emails.reader1),
+-  reader2: await cookieLogin(emails.reader2),
+-  admin: await cookieLogin(emails.admin),
+-}
+-
+ const mongo = new MongoClient(MONGO)
+ await mongo.connect()
+ const db = mongo.db()
+@@ -151,6 +145,12 @@ process.on('uncaughtException', async (e) => {
+   process.exit(1)
+ })
+ 
++const cookies = {
++  reader1: await cookieLogin(emails.reader1),
++  reader2: await cookieLogin(emails.reader2),
++  admin: await cookieLogin(emails.admin),
++}
++
+ try {
+   const r1 = await userIdOf(emails.reader1)
+   const r2 = await userIdOf(emails.reader2)
+diff --git a/scripts/lib/gate-setup.test.mjs b/scripts/lib/gate-setup.test.mjs
+index be29446..2511eb5 100644
+--- a/scripts/lib/gate-setup.test.mjs
++++ b/scripts/lib/gate-setup.test.mjs
+@@ -30,8 +30,11 @@ beforeEach(async () => {
+   server = createServer(async (req, res) => {
+     let body = ''
+     for await (const chunk of req) body += chunk
+-    seen.push({ path: req.url, auth: req.headers.authorization, body: body && JSON.parse(body) })
+-    if (req.url.startsWith('/api/v1/search')) return res.end(JSON.stringify({ messages: mail }))
++    seen.push({ method: req.method, path: req.url, auth: req.headers.authorization, body: body && JSON.parse(body) })
++    if (req.url.startsWith('/mailbox/api/v1/search')) {
++      const query = new URL(req.url, base).searchParams.get('query')
++      return res.end(JSON.stringify({ messages: query === `to:${EMAIL}` ? mail : [] }))
++    }
+     if (req.url === '/auth/sign-in/email-otp') {
+       res.setHeader('Set-Cookie', ['session=abc; Path=/; HttpOnly', 'cache=xyz; Path=/'])
+       return res.end('{}')
+@@ -52,7 +55,7 @@ afterEach(async () => {
+   await new Promise((resolve) => server.close(resolve))
+ })
+ 
+-const setup = () => gateSetup({ base, mailpit: base })
++const setup = () => gateSetup({ base, mailpit: `${base}/mailbox` })
+ 
+ /**
+  * Make each wait for the mail instant, and return the list of them. Every other timer keeps
+@@ -86,6 +89,8 @@ describe('api and adminLogin', () => {
+     expect(seen[0]).toMatchObject({ path: '/api/feeds', auth: 'JWT jwt-1' })
+     expect(await api('GET', '/html')).toEqual({ status: 200, json: null })
+     expect(seen[1].auth).toBeUndefined()
++    await api('PATCH', '/feeds/1', { body: { title: 'x' } })
++    expect(seen[2]).toMatchObject({ method: 'PATCH', path: '/api/feeds/1', body: { title: 'x' } })
+   })
+ 
+   it('returns the token of a password sign-in, and null when it is refused', async () => {
+@@ -199,7 +204,7 @@ describe('the shared count', () => {
+       .map((file) => ({ file, code: codeOf(readFileSync(join(REPO_ROOT, 'scripts', file), 'utf8')) }))
+       .filter(({ code }) => code.includes("from './lib/gate-setup.mjs'"))
+     expect(importers.length).toBeGreaterThan(0)
+-    const writes = /\bfailures\s*(\+\+|[-+]=|=[^=])/
++    const writes = /(\+\+|--)\s*failures\b|\bfailures\s*(\+\+|--|[-+*/]=|=[^=>])/
+     expect(importers.filter(({ code }) => writes.test(code)).map(({ file }) => file)).toEqual([])
+   })
+ })
+diff --git a/scripts/lib/lane.test.mjs b/scripts/lib/lane.test.mjs
+index 761a6f9..5f2144c 100644
+--- a/scripts/lib/lane.test.mjs
++++ b/scripts/lib/lane.test.mjs
+@@ -578,7 +578,7 @@ describe('a script that reads mail declares it', () => {
+   // name the container and its ports without ever opening the mailbox, and
+   // `lane-mailpit.mjs` is the script that STARTS it, so requiring it to prove the
+   // container already exists would be circular.
+-  const USES_MAILPIT = /\bMAILPIT(_URL)?\b|\.mailpit\b/
++  const USES_MAILPIT = /\bMAILPIT(_URL)?\b|\.mailpit\b|\b(cookieLogin|signInToReader)\b/
+   const DECLARES_MAIL = /requireLane\(\{[^)]*mail:\s*true/
+ 
+   const users = scriptFiles.filter((f) => USES_MAILPIT.test(codeOf(f.source)))
+@@ -627,7 +627,7 @@ describe('a script that needs the server declares it', () => {
+   //
+   // Selected on the USE alone. Also asking for a `requireLane` call would drop the
+   // script that forgot it, which is the one this looks for.
+-  const USES_BASE = /\bBASE(_URL)?\b|\bbaseUrl\(|\.base\b|\{[^}]*\bbase\b[^}]*\}\s*=\s*await requireLane/
++  const USES_BASE = /\bBASE(_URL)?\b|\bgateSetup\(|\bbaseUrl\(|\.base\b|\{[^}]*\bbase\b[^}]*\}\s*=\s*await requireLane/
+   const DECLARES = /requireLane\(\{\s*server:\s*true/
+ 
+   const users = scriptFiles.filter((f) => USES_BASE.test(codeOf(f.source)))

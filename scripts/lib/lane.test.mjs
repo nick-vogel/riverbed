@@ -570,15 +570,16 @@ describe('a script that reads mail declares it', () => {
   // should not need Docker running to start. Declared rather than inferred, for
   // the same reason `server` is: inference cannot see a `MAILPIT` read inside a
   // helper, and a declaration is greppable.
-  // THREE spellings: the swept gates bind a `MAILPIT` const,
-  // `gate-lane-mismatch.mjs` reads `lane.mailpit`, and `gate-reader-suite.mjs`
-  // prints `MAILPIT_URL` in the pair it asks the operator to type.
+  // FOUR spellings: the swept gates bind a `MAILPIT` const,
+  // `gate-lane-mismatch.mjs` reads `lane.mailpit`, `gate-reader-suite.mjs`
+  // prints `MAILPIT_URL` in the pair it asks the operator to type, and a gate on
+  // the shared setup calls one of its two sign-ins, which read the mailbox for it.
   //
   // Deliberately NOT a bare `/mailpit/i`: `lane-mailpit.mjs` and `lane-info.mjs`
   // name the container and its ports without ever opening the mailbox, and
   // `lane-mailpit.mjs` is the script that STARTS it, so requiring it to prove the
   // container already exists would be circular.
-  const USES_MAILPIT = /\bMAILPIT(_URL)?\b|\.mailpit\b/
+  const USES_MAILPIT = /\bMAILPIT(_URL)?\b|\.mailpit\b|\b(cookieLogin|signInToReader)\b/
   const DECLARES_MAIL = /requireLane\(\{[^)]*mail:\s*true/
 
   const users = scriptFiles.filter((f) => USES_MAILPIT.test(codeOf(f.source)))
@@ -627,7 +628,7 @@ describe('a script that needs the server declares it', () => {
   //
   // Selected on the USE alone. Also asking for a `requireLane` call would drop the
   // script that forgot it, which is the one this looks for.
-  const USES_BASE = /\bBASE(_URL)?\b|\bbaseUrl\(|\.base\b|\{[^}]*\bbase\b[^}]*\}\s*=\s*await requireLane/
+  const USES_BASE = /\bBASE(_URL)?\b|\bgateSetup\(|\bbaseUrl\(|\.base\b|\{[^}]*\bbase\b[^}]*\}\s*=\s*await requireLane/
   const DECLARES = /requireLane\(\{\s*server:\s*true/
 
   const users = scriptFiles.filter((f) => USES_BASE.test(codeOf(f.source)))

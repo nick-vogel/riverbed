@@ -22,40 +22,12 @@
 // prove the route's own clause is load-bearing. Nothing here is a substitute for
 // that clause being a deliberate second layer; see `buildExportQuery`.
 import { MongoClient, ObjectId } from 'mongodb'
+import { assert, clearLoginLimits, failures, gateSetup, sleep } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
+const { cookieLogin } = gateSetup({ base: BASE, mailpit: MAILPIT })
 const MONGO = mongoUrl()
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-const login = async (email) => {
-  await fetch(`${BASE}/auth/email-otp/send-verification-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, type: 'sign-in' }),
-  })
-  let otp = null
-  for (let i = 0; i < 10 && !otp; i++) {
-    const j = await fetch(`${MAILPIT}/api/v1/search?query=to:${encodeURIComponent(email)}&limit=5`).then((r) => r.json())
-    otp = (j.messages || []).find((x) => /sign-in code/i.test(x.Subject))?.Subject.match(/code: (\d+)/)?.[1]
-    if (!otp) await sleep(400)
-  }
-  const res = await fetch(`${BASE}/auth/sign-in/email-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, otp }),
-  })
-  return res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
-}
 
 const stamp = Date.now()
 const emails = {
@@ -65,19 +37,7 @@ const emails = {
 }
 
 // Local runs accumulate IP rate-limit state from earlier gates; start clean.
-{
-  const pre = new MongoClient(MONGO)
-  await pre.connect()
-  await pre.db().collection('rateLimit').deleteMany({})
-  await pre.db().collection('authOtpCounters').deleteMany({})
-  await pre.close()
-}
-
-const cookies = {
-  reader1: await login(emails.reader1),
-  reader2: await login(emails.reader2),
-  admin: await login(emails.admin),
-}
+await clearLoginLimits(MONGO)
 
 const mongo = new MongoClient(MONGO)
 await mongo.connect()
@@ -184,6 +144,12 @@ process.on('uncaughtException', async (e) => {
   await mongo.close().catch(() => {})
   process.exit(1)
 })
+
+const cookies = {
+  reader1: await cookieLogin(emails.reader1),
+  reader2: await cookieLogin(emails.reader2),
+  admin: await cookieLogin(emails.admin),
+}
 
 try {
   const r1 = await userIdOf(emails.reader1)

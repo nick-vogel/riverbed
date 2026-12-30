@@ -15,9 +15,11 @@ import { MongoClient } from 'mongodb'
 import { onExitCleanupFixtures } from './_fixture-cleanup.mjs'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
 import { atomFeed, pageNaming, serveFeedFixtures } from './lib/feed-fixture.mjs'
+import { assert, clearLoginLimits, failures, gateSetup } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
+const { adminLogin, api, cookieLogin } = gateSetup({ base: BASE, mailpit: MAILPIT })
 const MONGO = mongoUrl()
 const CRON_SECRET = process.env.CRON_SECRET
 const ADMIN = {
@@ -27,46 +29,14 @@ const ADMIN = {
 
 // Local runs accumulate IP rate-limit state from earlier gates; start clean
 // (CI is always fresh).
-{
-  const pre = new MongoClient(MONGO)
-  await pre.connect()
-  await pre.db().collection('rateLimit').deleteMany({})
-  await pre.db().collection('authOtpCounters').deleteMany({})
-  await pre.close()
-}
+await clearLoginLimits(MONGO)
 
 if (!CRON_SECRET) {
   console.error('gate-poll: CRON_SECRET is not set in the environment')
   process.exit(1)
 }
 
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
 // --- admin (local JWT strategy, same bootstrap convention as access-matrix.mjs) ---
-const api = async (method, path, { token, body } = {}) => {
-  const res = await fetch(`${BASE}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `JWT ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  let json = null
-  try {
-    json = await res.json()
-  } catch {
-    /* non-JSON */
-  }
-  return { status: res.status, json }
-}
-const adminLogin = async (creds) => (await api('POST', '/users/login', { body: creds })).json?.token ?? null
-
 let adminToken = await adminLogin(ADMIN)
 if (!adminToken) {
   const first = await api('POST', '/users/first-register', { body: { ...ADMIN, name: 'Matrix Admin' } })
@@ -80,27 +50,6 @@ const me = await api('GET', '/users/me', { token: adminToken })
 if (me.json?.user?.role !== 'admin') {
   console.error('gate-poll: bootstrap account is not an admin; aborting')
   process.exit(1)
-}
-
-// --- readers (passwordless OTP session cookies) ---
-const otpLogin = async (email) => {
-  await fetch(`${BASE}/auth/email-otp/send-verification-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, type: 'sign-in' }),
-  })
-  let otp = null
-  for (let i = 0; i < 10 && !otp; i++) {
-    const j = await fetch(`${MAILPIT}/api/v1/search?query=to:${encodeURIComponent(email)}&limit=5`).then((r) => r.json())
-    otp = (j.messages || []).find((x) => /sign-in code/i.test(x.Subject))?.Subject.match(/code: (\d+)/)?.[1]
-    if (!otp) await sleep(400)
-  }
-  const res = await fetch(`${BASE}/auth/sign-in/email-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, otp }),
-  })
-  return res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
 }
 
 const stamp = Date.now()
@@ -124,8 +73,8 @@ const cleanupRun = onExitCleanupFixtures({
   users: new RegExp(`^gate-poll-[ab]-${stamp}@`),
 })
 
-const cookieA = await otpLogin(`gate-poll-a-${stamp}@riverbed.test`)
-const cookieB = await otpLogin(`gate-poll-b-${stamp}@riverbed.test`)
+const cookieA = await cookieLogin(`gate-poll-a-${stamp}@riverbed.test`)
+const cookieB = await cookieLogin(`gate-poll-b-${stamp}@riverbed.test`)
 const asA = (path, opts = {}) => fetch(`${BASE}${path}`, { ...opts, headers: { ...opts.headers, Cookie: cookieA } })
 const asB = (path, opts = {}) => fetch(`${BASE}${path}`, { ...opts, headers: { ...opts.headers, Cookie: cookieB } })
 
