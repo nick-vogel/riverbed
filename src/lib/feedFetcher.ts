@@ -71,6 +71,8 @@ export type FetchResult = {
    * back to their own interval rather than treating that as "retry now".
    */
   retryAfter?: Date
+  /** What the body says about a feed link. Only with `discover`, and only for a whole page. */
+  discovered?: DiscoverResult
 }
 
 type DiscoverResult = {
@@ -880,8 +882,12 @@ export const parseRetryAfter = (raw: string | null | undefined, now: Date): Date
 
 // `scope` rides on the feed object rather than as a positional argument, which
 // keeps the optional `deps` parameter last for every existing caller.
+//
+// `discover` is for the add path: a body that is no feed is read as a page for the feed
+// link, so the same page is not asked for again. Only the link leaves this function. The
+// body must never be on the result, which callers log and store parts of.
 export const fetchFeed = async (
-  feed: { url: string; etag?: string | null; lastModified?: string | null; scope: FetchScope },
+  feed: { url: string; etag?: string | null; lastModified?: string | null; scope: FetchScope; discover?: boolean },
   deps: FetchDeps = defaultDeps,
 ): Promise<FetchResult> => {
   try {
@@ -889,10 +895,14 @@ export const fetchFeed = async (
     if (feed.etag) conditional['If-None-Match'] = feed.etag
     if (feed.lastModified) conditional['If-Modified-Since'] = feed.lastModified
 
-    const { res, finalUrl, body } = await guardedFetch(feed.url, conditional, FEED_BODY_CAP, deps, feed.scope)
+    const { res, finalUrl, body: bytes } = await guardedFetch(feed.url, conditional, FEED_BODY_CAP, deps, feed.scope, {
+      bodyMode: 'binary',
+    })
+    const contentType = res.headers.get('content-type')
+    const body = bytes && decodeText(bytes, contentType, false)
 
     if (res.status === 304) return { status: 304, notModified: true, resolvedUrl: finalUrl }
-    if (!res.ok || !body) {
+    if (!res.ok || !bytes || !body) {
       // Extracted here, next to the response, for the same reason `etag` and
       // `lastModified` are: `res` exists nowhere else. Resolved to an absolute
       // instant now rather than passed on raw, so no caller has to re-derive
@@ -937,6 +947,10 @@ export const fetchFeed = async (
         notModified: false,
         resolvedUrl: finalUrl,
         error: err instanceof Error ? err.message : String(err),
+        // Decoded again as a page, because a meta tag may name the charset.
+        ...(feed.discover && bytes.length <= HTML_BODY_CAP
+          ? { discovered: findFeedLink(decodeText(bytes, contentType, true), finalUrl) }
+          : {}),
       }
     }
     const siteUrl = textOf(parsed.link)
@@ -996,6 +1010,22 @@ const hrefOf = (tag: string): string => {
   return decodeEntities(href?.[2] ?? href?.[3] ?? href?.[4]).trim()
 }
 
+// The first feed link a page names, resolved against the address the page came from.
+const findFeedLink = (html: string, pageUrl: string): DiscoverResult => {
+  // Only up to the last `>`: past it, each `<link` would search the rest of the page for one.
+  const linkTags = html.slice(0, html.lastIndexOf('>') + 1).match(/<link\b[^>]*>/gi) ?? []
+  for (const tag of linkTags) {
+    if (!/rel=["']?alternate["']?/i.test(tag)) continue
+    if (!/application\/(rss|atom)\+xml/i.test(decodeEntities(tag))) continue
+    const href = hrefOf(tag)
+    if (!href || href.length > LINK_MAX) continue
+    const feedUrl = URL.parse(href, pageUrl)
+    if (!feedUrl) break
+    return { feedUrl: feedUrl.toString() }
+  }
+  return { error: 'no feed link found' }
+}
+
 // Autodiscovery: fetch an HTML page (capped) and find the first feed link.
 export const fetchAndDiscover = async (
   pageUrl: string,
@@ -1005,18 +1035,7 @@ export const fetchAndDiscover = async (
   try {
     const { res, finalUrl, body } = await guardedFetch(pageUrl, {}, HTML_BODY_CAP, deps, scope, { bodyMode: 'html' })
     if (!res.ok || !body) return { error: `HTTP ${res.status}` }
-    // Only up to the last `>`: past it, each `<link` would search the rest of the page for one.
-    const linkTags = body.slice(0, body.lastIndexOf('>') + 1).match(/<link\b[^>]*>/gi) ?? []
-    for (const tag of linkTags) {
-      if (!/rel=["']?alternate["']?/i.test(tag)) continue
-      if (!/application\/(rss|atom)\+xml/i.test(decodeEntities(tag))) continue
-      const href = hrefOf(tag)
-      if (!href || href.length > LINK_MAX) continue
-      const feedUrl = URL.parse(href, finalUrl)
-      if (!feedUrl) break
-      return { feedUrl: feedUrl.toString() }
-    }
-    return { error: 'no feed link found' }
+    return findFeedLink(body, finalUrl)
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) }
   }
