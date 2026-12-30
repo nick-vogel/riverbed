@@ -2394,11 +2394,9 @@ function ReaderPage() {
 
   /** A feed the user left takes its rows with it, the read ones too. */
   const removeFeedRows = (feedId: string) => {
-    const gone = itemsRef.current.filter((i) => i.feedId === feedId)
-    if (gone.length === 0) return
-    removeItems(gone.map((i) => i.id))
-    // Not left to the next render: the list read that follows builds on this ref.
-    itemsRef.current = itemsRef.current.filter((i) => i.feedId !== feedId)
+    const next = itemsRef.current.filter((i) => i.feedId !== feedId)
+    if (next.length === itemsRef.current.length) return
+    replaceItems(next, { refresh: false })
   }
 
   const unsubscribe = async (subscriptionId: string, feedId: string) => {

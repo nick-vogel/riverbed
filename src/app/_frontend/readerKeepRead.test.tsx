@@ -16,7 +16,7 @@
 // section 8 holds what was measured there.
 
 import type React from 'react'
-import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderDom } from '../../test/renderDom'
@@ -227,6 +227,15 @@ const nextPoll = async () => {
   await advance(2_500)
   await look()
 }
+/** Leaves feed 1, whose articles go with it on the server. */
+const serveUnsubscribe = () => {
+  const feed = { id: 'feed-1', url: 'https://outlet-1.invalid/f', title: 'Outlet 1' }
+  routes['/api/subscriptions'] = () => Response.json({ docs: [{ id: 'sub-1', feed }] })
+  routes['/api/subscriptions/sub-1'] = () => {
+    stored = stored.filter((a) => a.feedId !== 'feed-1')
+    return Response.json({ ok: true })
+  }
+}
 const markedRead = () => marks.filter((m) => m.action === 'read').map((m) => m.itemId)
 
 // Loading the page's modules takes over a second, and is no part of the first test.
@@ -427,6 +436,41 @@ describe.each(['list', 'grid'] as const)('in the %s', (kind) => {
     expect(markedRead()).toHaveLength(passed)
   })
 
+  it.each([
+    [
+      'Manage feeds',
+      async () => {
+        await click(screen.getByTestId('manage-feeds-link'))
+        expect(list()).toBeNull()
+        await click(screen.getByTestId('unsubscribe'))
+      },
+    ],
+    [
+      'the sidebar',
+      async () => {
+        const row = screen.getByTitle('Outlet 1').closest('li')!
+        fireEvent.keyDown(within(row).getByTestId('feed-row-menu-trigger'), { key: 'Enter' })
+        await advance(50)
+        await click(screen.getByTestId('unsubscribe-feed'))
+      },
+    ],
+  ])('keeps the place among the other feeds when one is unsubscribed from in %s', async (_name, unsubscribe) => {
+    // Enough articles left that the shorter list can still scroll to the place.
+    stored.push(...Array.from({ length: 40 }, (_, i) => article(`b${i}`, 400 - i * 5, 2)))
+    await readDown()
+    const held = onScreen().find((id) => stored.some((a) => a.id === id && a.feedId === 'feed-2'))!
+    const at = onScreenAt(held)
+    serveUnsubscribe()
+    answerList = (url) => new Promise((resolve) => setTimeout(() => resolve(Response.json(page(url.searchParams.get('feed')))), 50))
+    await unsubscribe()
+    await advance(150)
+    if (!list()) await click(screen.getByTestId('feed-row-all'))
+    await look()
+    expect(mounted().filter((id) => id.startsWith('a') && Number(id.slice(1)) % 2 === 0)).toEqual([])
+    expect(onScreenAt(held)).toBe(at)
+    expect(markedRead()).toHaveLength(passed)
+  })
+
   it('starts at the top when Undo brings back everything that Mark all read took', async () => {
     await readDown()
     routes['/app-items/mark-all'] = () => Response.json({ ok: true, markedIds: ['a35'], restored: 1 })
@@ -604,12 +648,7 @@ describe('the articles read by scrolling', () => {
 
   it('go with their feed when it is unsubscribed from in Manage feeds, and the others stay', async () => {
     await readFive()
-    const feed = { id: 'feed-1', url: 'https://outlet-1.invalid/f', title: 'Outlet 1' }
-    routes['/api/subscriptions'] = () => Response.json({ docs: [{ id: 'sub-1', feed }] })
-    routes['/api/subscriptions/sub-1'] = () => {
-      stored = stored.filter((a) => a.feedId !== 'feed-1')
-      return Response.json({ ok: true })
-    }
+    serveUnsubscribe()
     await click(screen.getByTestId('manage-feeds-link'))
     await click(screen.getByTestId('unsubscribe'))
     await advance(100)
