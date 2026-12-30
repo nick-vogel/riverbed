@@ -238,3 +238,21 @@ None.
 ## Verdict
 
 **Not ready to open a PR as-is.** Gate: fix **Finding 1 (MEDIUM)** (`src/app/app-save.reads.test.ts` pinning `depth: 0` on `capture-templates` and save race recovery) before opening the PR. Findings 2 and 3 (LOW) are optional to fix in the same pass or ship as follow-ups.
+
+## Remediation — 2026-12-30
+
+Scope: finding 1 only. Findings 2 and 3 are LOW and stay open, as the fix brief asked.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `2ec735b` two depth options in app-save.ts had no test | `pnpm exec vitest run src/app/app-save.reads.test.ts`: green as is (5 tests), red with `depth: 0` removed from `src/app/app-save.ts` line 58 (custom template test) and from line 240 (lost race test). Lines 151, 210 and 227 also go red when removed. | 0 | proved by execution, no agent |
+| 2 (LOW) | not worked | | | deferred: below MEDIUM |
+| 3 (LOW) | not worked | | | deferred: below MEDIUM |
+
+After the fix, `pnpm typecheck`, `pnpm lint` and `node scripts/gate-emdash-oracle.mjs` exit 0, and `pnpm test` passes (170 files, 2,365 tests).
+
+The committed tests differ from the recommended diff in two assertions, both stricter. The lost race test also checks that the winner's row holds the second why-line and keeps its own filename. The template test checks the start of the rendered note, not only that it names the feed.
+
+## Approach decisions
+
+- Pinning a read option on a route: seed the row that makes the option matter, then count the reads through `src/test/countingPayload.ts`. A lost race is a `db.create` that inserts the winner and throws, as in `src/app/app-items.mark.test.ts`.
