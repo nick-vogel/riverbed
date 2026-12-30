@@ -86,6 +86,46 @@ describe('POST /app-save', () => {
     })
   })
 
+  it('loads no user when the reader has a custom capture template', async () => {
+    db.rows['capture-templates'].push({
+      id: 't1',
+      user: 'follower',
+      body: 'source: {{source}}\nwhy: {{why}}\n\n{{content}}',
+      filenamePattern: 'YYYY-MM-DD-capture.md',
+    })
+
+    const res = await save('worth keeping')
+
+    expect(db.rows.saves).toEqual([
+      expect.objectContaining({ renderedMarkdown: expect.stringMatching(/^source: Example Feed\nwhy: worth keeping\n/) }),
+    ])
+    expect(await res.json()).toMatchObject({ ok: true, save: { usedFallbackTemplate: false } })
+    expect(tally()).toEqual({
+      'find subscriptions': 1,
+      'find items': 3,
+      'find feeds': 1,
+      'find item-states': 1,
+      'find capture-templates': 1,
+      'find saves': 1,
+    })
+  })
+
+  it('loads no related record when it loses the race for a first save', async () => {
+    const create = db.payload.db.create
+    db.payload.db.create = async (args) => {
+      if (args.collection !== 'saves') return create(args)
+      db.rows.saves.push({ id: 'winner', user: 'follower', item: 'i1', why: 'first', suggestedFilename: 'winner.md' })
+      throw new Error('E11000 duplicate key')
+    }
+
+    const res = await save('second')
+
+    expect(db.rows.saves).toEqual([expect.objectContaining({ id: 'winner', why: 'second', suggestedFilename: 'winner.md' })])
+    expect(await res.json()).toMatchObject({ ok: true, save: { id: 'winner', suggestedFilename: 'winner.md' } })
+    expect(tally()).toMatchObject({ 'find items': 3, 'find feeds': 1 })
+    expect(db.reads()).not.toContain('find users')
+  })
+
   it('refuses a reader who does not follow the feed, and writes nothing', async () => {
     caller = STRANGER
     expect((await save('worth keeping')).status).toBe(404)
