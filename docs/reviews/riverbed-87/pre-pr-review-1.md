@@ -392,3 +392,35 @@ None.
 ## Verdict
 
 **Not ready to open a PR yet.** Fix Confirmed MEDIUM findings **1** (batched pre-refresh auto-mark failures dropping unread articles when at top or off-screen) and **2** (Manage Feeds unsubscribe losing reading place and skipping unread articles in list and grid) before opening the PR. Findings **3**, **4**, **5**, and **6** are LOW and may either be fixed in the same pass or tracked as follow-ups.
+
+## Remediation: 2026-12-30
+
+Scope: Findings 1 and 2 only. Findings 3 to 6 are LOW and were left out of this pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `efd0130` failed marks overwrote each other and dropped unread articles | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx -t "fail together"` | 0 new, 1 existing comment corrected | fixed |
+| 2 (MEDIUM) | `a796585` leaving a feed in Manage feeds skipped unread articles of the others | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx -t "unsubscribed from in Manage feeds"` | 2, both in the test file | fixed; a LOW remainder in the off-screen grid is under Open items |
+| 3 to 6 (LOW) | not worked | | | deferred, outside this pass |
+
+After both fixes: 166 test files and 2,339 tests pass, and typecheck and lint pass. In `repro/`, the 3 cases for Findings 1 and 2 pass, and the 2 for Findings 3 and 4 still fail, as expected. No live Mongo or browser gate was run, `gate-retirement.mjs` included.
+
+### Known regressions, deferred
+
+None. The verify pass found no defect introduced by either commit.
+
+### Open items from the verify pass
+
+The verify agent measured these, except where it says otherwise. None was fixed, because each is outside the two briefs.
+
+- **MEDIUM, already there before these two commits:** a manual mark that fails in the same batch as automatic ones still loses its article when the list is at the top. `mark`'s rollback (`reader.tsx:3287`) queues a functional `setItems` and leaves `itemsRef` old, then `replaceItems` writes a whole list built from that ref. The save rollback (`reader.tsx:3598`) has the same shape, from reading only. Suggested fix: write `itemsRef.current` beside the queued update in both rollbacks.
+- **LOW, remainder of Finding 2:** in the grid, when the first card on screen belongs to the feed that is left in Manage feeds, the right article comes back at offset 0 instead of its old offset (-58 to 0, and 182 to 0 when the whole top row left). Nothing unread is skipped. The saved place holds the offset of one card only (`reader.tsx:4437`).
+- **LOW, already there:** a mark that fails after its feed was left brings that feed's articles back. `removeFeedRows` does not clear `heldBackRef`. Same family as Finding 3.
+- **LOW, already there:** on screen in the grid, 6 failed marks moved the held card from -24 to 368. Every article came back.
+- **LOW, tests:** the new unsubscribe test covers a late answer and not a failed one, and "fail together" runs in the list only. The verify agent ran a failed answer in both layouts, and the grid off screen, and they passed. The grid at the top was not run.
+- **LOW, comments:** `reader.tsx:324`, `4218`, `4384` and `4455` say `replaceItems` only puts in a new server answer. It also restores failed marks and removes a left feed's rows.
+
+### Approach decisions, added in this round
+
+- Both fixes use the approaches recorded above. `replaceItems` moves the item, visible item and selection refs itself on its two branches that do not flush, as `loadUnread` does for `foldersRef`.
+- Leaving a feed now moves the keyboard selection to the next article when the selected one goes with it, which is the rule `replaceItems` already had.
