@@ -97,6 +97,7 @@ const runPipeline = (docs: Doc[], pipeline: Record<string, unknown>[]): unknown[
 
 const project = (doc: Doc, projection: Record<string, 0 | 1>): Record<string, unknown> => {
   const { _id, ...fields } = projection
+  if (_id === 1 && Object.keys(fields).length === 0) return { _id: doc._id }
   if (_id !== 0 || Object.values(fields).some((v) => v !== 1)) {
     throw new Error(`unmodelled projection: ${JSON.stringify(projection)}`)
   }
@@ -176,6 +177,12 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
           collections: {
             items: {
               base: { Types: { ObjectId } },
+              find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => ({
+                lean: () =>
+                  timed('scope-ids', () =>
+                    (store.items ?? []).filter((d) => matchesMongo(d, filter)).map((d) => project(d, projection)),
+                  ),
+              }),
               aggregate: (pipeline: Record<string, unknown>[]) =>
                 timed('aggregate', () => runPipeline(store.items ?? [], pipeline)),
             },
