@@ -330,6 +330,20 @@ describe('a caller that gives up', () => {
     expect(t.sentAt('/next')).toBe(2_000)
   })
 
+  it('while it waits, gets its answer at once and not when its turn comes', async () => {
+    const t = timeline(50_000_000)
+    const gaveUp = new AbortController()
+    const first = fetchPageHtml('https://wakes.example/first', 'interactive', t.deps())
+    await t.runTo(100)
+    const waiting = fetchPageHtml('https://wakes.example/gave-up', 'interactive', t.deps({ signal: gaveUp.signal }))
+    await t.runTo(200)
+    gaveUp.abort()
+    const stillWaiting = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 50))
+
+    expect(await Promise.race([waiting, stillWaiting])).toMatchObject({ error: expect.stringContaining('aborted by caller') })
+    await first
+  })
+
   it('before its wait begins, reserves nothing and still reports the abort', async () => {
     const t = timeline(40_000_000)
     const url = (path: string) => `https://early.example${path}`

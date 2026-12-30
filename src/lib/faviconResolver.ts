@@ -47,14 +47,16 @@ const registrableDomain = (url: string): string | null => {
   }
 }
 
+const ICON_HREF_MAX = 1_024
+
 // First <link rel="...icon...">-style href in the page HTML, resolved absolute.
 const parseIconHref = (html: string, baseUrl: string): string | null => {
-  const linkTags = html.match(/<link\b[^>]*>/gi) ?? []
+  const linkTags = html.slice(0, html.lastIndexOf('>') + 1).match(/<link\b[^>]*>/gi) ?? []
   for (const tag of linkTags) {
     const rel = tag.match(/rel=["']([^"']+)["']/i)?.[1]?.toLowerCase()
     if (!rel || !rel.includes('icon')) continue
     const href = tag.match(/href=["']([^"']+)["']/i)?.[1]
-    if (href) {
+    if (href && href.length <= ICON_HREF_MAX) {
       try {
         return new URL(href, baseUrl).toString()
       } catch {

@@ -3,9 +3,13 @@ import { fileURLToPath } from 'node:url'
 
 import { defineConfig } from 'vitest/config'
 
+import { workerSource } from './scripts/lib/worker-source-plugin'
+
 const here = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
+  // Restated from `vite.config.ts` for the same reason as the alias below.
+  plugins: [workerSource()],
   // ⚠ NOT INHERITED FROM `vite.config.ts`. When a `vitest.config.*` exists,
   // vitest loads it INSTEAD of the vite config rather than merging the two, so
   // the project's `@/` → `src/` alias is absent here unless it is restated. Any

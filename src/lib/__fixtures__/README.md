@@ -27,7 +27,7 @@ this file to match a template change by itself.
 ## Conversion fixtures
 
 `article-full.html` and `article-quotes.html` are **real article HTML produced by this repo's own `extractFromHtml`**
-(`src/lib/extraction.ts`), not hand-written markup, so the converter is tested against the
+(`src/lib/extractFromHtml.ts`), not hand-written markup, so the converter is tested against the
 shape Readability actually emits, including its attribute noise, wrapper divs and
 highlighter `<span>`s. Every retained node is byte-identical to Readability's output; the
 only editorial act was *selecting* which of its subtrees to keep, to get the files down to a

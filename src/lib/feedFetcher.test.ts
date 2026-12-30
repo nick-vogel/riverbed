@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import type { FetchDeps } from './feedFetcher'
 import { _internals, fetchAndDiscover, fetchBinary, fetchFeed, fetchPageHtml, itemGuidHash, parseRetryAfter } from './feedFetcher'
+import { FEED_URL_MAX } from './feedUrlLimit'
 
 const RSS_FIXTURE = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
@@ -472,6 +473,18 @@ describe('the loopback fetch escape hatch', () => {
     await expect(assertSafeUrl('http://127.0.0.1:9999/feed.xml', deps)).rejects.toThrow(/forbidden target/)
   })
 
+  it('refuses an address over the limit before it reads or resolves it', async () => {
+    const lookup = vi.fn(async () => ({ address: '93.184.216.34' }))
+    const ofLength = (length: number) => 'https://example.com/'.padEnd(length, 'a')
+    await expect(assertSafeUrl(ofLength(FEED_URL_MAX), mkDeps({ lookup }))).resolves.toMatchObject({ address: '93.184.216.34' })
+    lookup.mockClear()
+
+    await expect(assertSafeUrl(ofLength(FEED_URL_MAX + 1), mkDeps({ lookup }))).rejects.toThrow('address too long')
+    expect(lookup).not.toHaveBeenCalled()
+    // Not an address at all, so a parse would give another error.
+    await expect(assertSafeUrl('['.padEnd(FEED_URL_MAX + 1, 'a'), mkDeps({ lookup }))).rejects.toThrow('address too long')
+  })
+
   it('returns the address it validated, and its family, for the connection to pin to', async () => {
     // The three shapes that reach the socket. An IP literal must report ITS OWN
     // address rather than whatever a resolver would say, or a pinned literal
@@ -882,7 +895,8 @@ describe('fetchFeed: a relative item link', () => {
 
   it('is stored as published when the site and feed addresses are both very long', async () => {
     const site = `<link>https://site.example/${LONG_PATH}/</link>`
-    const { items } = await fetchBody(rss('<item><link>a</link></item>', site), {}, `https://odd.example/${LONG_PATH}/feed`)
+    const feedUrl = `https://odd.example/${'a'.repeat(1_024)}/feed`
+    const { items } = await fetchBody(rss('<item><link>a</link></item>', site), {}, feedUrl)
     expect(items!.map((item) => item.url)).toEqual(['a'])
   })
 

@@ -1,58 +1,36 @@
-import { Readability } from '@mozilla/readability'
-import { createRequire } from 'node:module'
-
-import { fetchPageHtml } from './feedFetcher'
-
-// jsdom is CJS and pulls in whatwg-url, which breaks the Vite server-route
-// module runner's CJS interop (__cjs_module_runner_transform TypeError) —
-// the same class of problem rss-parser hit in feedFetcher.ts. Loaded
-// natively via createRequire so jsdom's own internal requires go through
-// Node's real module resolution, not Vite's dev-time transform.
-const nativeRequire = createRequire(import.meta.url)
-const { JSDOM } = nativeRequire('jsdom') as typeof import('jsdom')
-
-type ExtractResult = { status: 'ok'; html: string } | { status: 'failed' }
-
-// Parse already-fetched HTML into clean article HTML. Split out from
-// extractArticle so it is unit-testable without a network fetch.
-export const extractFromHtml = (html: string, url: string): ExtractResult => {
-  try {
-    // jsdom disables script execution and remote resource fetching by
-    // default (Readability's own docs: keep it that way) — we already have
-    // the HTML in hand, this is pure parsing, no second network surface.
-    const dom = new JSDOM(html, { url })
-
-    // Neutralize heading CLASS before Readability scores the DOM. Some sites
-    // carry classes on their section headings (e.g. a blog whose <h2>s
-    // have class="scroll-mt-40") that Readability's class-weight heuristic
-    // penalizes — it then drops the section headings from the extracted article
-    // while keeping every paragraph, so the reader loses the article's structure
-    // (AC 9). We render headings with our own CSS, so the source class is pure
-    // noise here; stripping it makes Readability keep the headings without
-    // changing any prose. The `id` is deliberately KEPT so in-article anchor
-    // links / tables of contents (href="#section") still resolve.
-    dom.window.document.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((h) => {
-      h.removeAttribute('class')
-    })
-
-    const article = new Readability(dom.window.document).parse()
-    if (!article?.content || article.content.trim().length === 0) return { status: 'failed' }
-    return { status: 'ok', html: article.content }
-  } catch {
-    return { status: 'failed' }
-  }
-}
+import { runArticleJob } from './articleWorker'
+import type { ArticleExtraction } from './boundedExtraction'
+import { EXTRACTION_BUDGET_MS, pageFailure } from './boundedExtraction'
+import { defaultFetchDeps, fetchPageHtml } from './feedFetcher'
 
 // Server-side extraction on first open, cached by the caller on the item.
 // Honest anonymous fetch (no cookie pass-through, no archive-service
-// laundering) via the SAME guarded fetch feeds use — a paywalled/hostile
+// laundering) via the SAME guarded fetch feeds use. A paywalled/hostile
 // source simply fails to extract, which the caller falls back from; this
 // never tries harder than a plain GET.
-export const extractArticle = async (url: string): Promise<ExtractResult> => {
+//
+// `fetchSignal` ends the fetch only. The parse always gets its whole budget, so a page
+// that needs more ends as not `retryable` and an outbox entry cannot wait for it for ever.
+// A fetch that the signal ended is `retryable` only when it waited for its turn at the
+// site, because then the page had less than its full time.
+export const extractArticle = async (
+  url: string,
+  owner: string,
+  fetchSignal?: AbortSignal,
+): Promise<ArticleExtraction> => {
+  let queued = false
+  const onQueued = () => {
+    queued = true
+  }
   // `interactive`: this is reached from POST /app-items/:id/open, which carries
   // no bound of its own, so a background budget here would be the whole wait a
   // reader sees on opening a Reddit self-text post.
-  const fetched = await fetchPageHtml(url, 'interactive')
-  if ('error' in fetched) return { status: 'failed' }
-  return extractFromHtml(fetched.html, fetched.finalUrl)
+  const fetched = await fetchPageHtml(url, 'interactive', { ...defaultFetchDeps, signal: fetchSignal, onQueued })
+  if ('error' in fetched) return pageFailure(fetched, queued && fetchSignal?.aborted === true)
+  // The budget covers the parse, not the fetch above, which has its own timeouts.
+  const parsed = await runArticleJob(
+    { kind: 'extract', html: fetched.html, url: fetched.finalUrl },
+    { owner, budgetMs: EXTRACTION_BUDGET_MS },
+  )
+  return parsed.status === 'ok' ? { status: 'ok', html: parsed.output } : parsed
 }

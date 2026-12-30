@@ -1,5 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
+import { FEED_URL_MAX, FEED_URL_TOO_LONG } from '../lib/feedUrlLimit'
+
 // POST /app-feeds/add { url } — authenticated (any Payload auth strategy:
 // Better Auth session cookie or local JWT).
 //
@@ -27,6 +29,9 @@ export const Route = createFileRoute('/app-feeds/add')({
         }
         if (!url || typeof url !== 'string') {
           return Response.json({ ok: false, error: 'url required' }, { status: 400 })
+        }
+        if (url.length > FEED_URL_MAX) {
+          return Response.json({ ok: false, error: FEED_URL_TOO_LONG }, { status: 400 })
         }
 
         // An absent or unrecognized limit falls back to the default rather than

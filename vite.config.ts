@@ -14,6 +14,7 @@ import { defineConfig, } from 'vite'
 // was rejected for the same reason: two copies of a guard can drift, and a guard
 // that disagrees with itself is the failure being removed.
 import { assertPortFree, laneName, lanePort, portFlagFrom } from './scripts/lib/lane.mjs'
+import { workerSource } from './scripts/lib/worker-source-plugin'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -22,6 +23,7 @@ export default defineConfig(
     ({ pluginOptions }) =>
       ({
         plugins: [
+          workerSource(),
           rsc(pluginOptions.rsc),
           tanstackStart(pluginOptions.tanstackStart),
           viteReact(pluginOptions.react),

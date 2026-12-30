@@ -16,6 +16,7 @@ import { Agent, fetch as undiciFetch } from 'undici'
 // it natively. This module is server-only.
 import type ParserType from 'rss-parser'
 
+import { FEED_URL_MAX } from './feedUrlLimit'
 import { isRedditHostname } from './redditHostClass'
 import { decodeEntities } from './textDecode'
 
@@ -105,6 +106,7 @@ type FetchDeps = {
   // AC 10's outbound budget; nothing persisted on the feed doc can measure it.
   // Optional for the same reason `signal` is.
   onWireFetch?: (group: string, hostname: string, at: number) => void
+  onQueued?: () => void
 }
 
 const defaultDeps: FetchDeps = {
@@ -316,6 +318,7 @@ const assertSafeUrl = async (
   rawUrl: string,
   deps: FetchDeps,
 ): Promise<{ url: URL; address: string; family: number }> => {
+  if (rawUrl.length > FEED_URL_MAX) throw new Error('address too long')
   const url = new URL(rawUrl)
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`forbidden scheme: ${url.protocol}`)
@@ -466,10 +469,17 @@ const politeWait = async (group: string, scope: FetchScope, deps: FetchDeps): Pr
   const at = spacing === PER_HOST_SPACING_MS ? firstGap(slots, now) : Math.max(now, Math.max(...slots) + spacing)
   slots.push(at)
   if (at === now) return
-  const release = () => releaseSlot(group, at)
+  deps.onQueued?.()
+  let release = () => {}
+  const aborted = new Promise<void>((resolve) => {
+    release = () => {
+      releaseSlot(group, at)
+      resolve()
+    }
+  })
   deps.signal?.addEventListener('abort', release, { once: true })
   try {
-    await deps.sleep(at - now)
+    await Promise.race([deps.sleep(at - now), aborted])
   } finally {
     deps.signal?.removeEventListener('abort', release)
   }
@@ -1023,10 +1033,10 @@ export const fetchPageHtml = async (
   scope: FetchScope,
   deps: FetchDeps = defaultDeps,
   timeoutMs?: number,
-): Promise<{ html: string; finalUrl: string } | { error: string }> => {
+): Promise<{ html: string; finalUrl: string } | { error: string; status?: number; finalUrl?: string }> => {
   try {
     const { res, finalUrl, body } = await guardedFetch(url, {}, HTML_BODY_CAP, deps, scope, { bodyMode: 'html', timeoutMs })
-    if (!res.ok || !body) return { error: `HTTP ${res.status}` }
+    if (!res.ok || !body) return { error: `HTTP ${res.status}`, status: res.status, finalUrl }
     return { html: body, finalUrl }
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) }

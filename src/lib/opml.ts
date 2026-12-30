@@ -2,8 +2,10 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import type { User } from '../payload-types'
 
+import { cutTo } from './cutText'
 import { addFeedForUser } from './feedActions'
 import { coercePostLimit } from './feedSeedLimit'
+import { FEED_URL_MAX, FEED_URL_TOO_LONG } from './feedUrlLimit'
 import { hostKeysOf, runPerHost } from './hostPool'
 import { relId } from './relId'
 import { decodeEntities } from './textDecode'
@@ -172,6 +174,10 @@ export const runOpmlImport = async (
   const postLimit = coercePostLimit(doc.postLimit)
 
   const importEntry = async (entry: OpmlEntry): Promise<OpmlRowReport> => {
+    // A skipped row and not a refused file: one bad line does not cost the others.
+    if (entry.url.length > FEED_URL_MAX) {
+      return { url: cutTo(entry.url, FEED_URL_MAX), status: 'skipped', reason: FEED_URL_TOO_LONG }
+    }
     try {
       // One req PER ENTRY, never one for the import. Payload keeps the open
       // transaction on `req.transactionID`, so on a replica set two entries
@@ -204,7 +210,9 @@ export const runOpmlImport = async (
   await runPerHost(
     entries,
     OPML_IMPORT_CONCURRENCY,
-    (entry) => hostKeysOf(entry.url),
+    // An address over the limit is never fetched, so it holds no host. Its host is not
+    // even read: that parses the address, which is the work the limit is there to stop.
+    (entry) => (entry.url.length > FEED_URL_MAX ? [] : hostKeysOf(entry.url)),
     async (entry, index) => {
       report[index] = await importEntry(entry)
     },

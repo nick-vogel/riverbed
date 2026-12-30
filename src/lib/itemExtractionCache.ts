@@ -3,6 +3,7 @@ import type { Payload, PayloadRequest } from 'payload'
 import { ITEMS_EXTRACTED_HTML_MAX } from './captureLimits'
 import { collapseLineBreaks } from './captureTemplate'
 import { cutTo } from './cutText'
+import type { Item } from '../payload-types'
 
 // A pathological source URL cannot be allowed to eat the whole budget.
 const MAX_MARKER_URL = 200
@@ -90,6 +91,8 @@ export const clampExtractedHtml = (
   return marker + cutTo(html, budget)
 }
 
+type StoredExtraction = Pick<Item, 'extractionStatus' | 'extractedHtml' | 'extractedAt'>
+
 // Best-effort write of an extraction result onto the shared item.
 //
 // TOTAL BY CONTRACT: this never throws, for any input or any database state.
@@ -111,6 +114,14 @@ export const clampExtractedHtml = (
 // has already confirmed its own read access to this item, and because nothing
 // user-supplied reaches the write except the fetched article itself.
 //
+// A FAILURE NEVER REPLACES AN ARTICLE THAT IS ALREADY STORED. The item is shared, and
+// another request can store the article while this one fails. The condition has to be in
+// the write: `payload.update` with a `where` finds first and writes afterwards, so only
+// the adapter's own `updateOne` leaves no gap. It skips hooks and validation, which is
+// safe while `Items` has no hooks and both values are fixed here.
+//
+// `stored` is the row as it is after the write.
+//
 // `app-items.$id.open.ts` used to perform the IDENTICAL write inline with no
 // guard, so opening any article over the field cap threw out of that route. It
 // now calls this helper, which is what the helper was split out for. Enumerated
@@ -125,25 +136,36 @@ export const cacheExtractionResult = async (
   itemId: string,
   result: { status: 'ok'; html: string } | { status: 'failed' },
   sourceUrl: string,
-): Promise<{ cached: boolean; error?: string }> => {
+): Promise<{ cached: boolean; stored?: StoredExtraction; error?: string }> => {
   try {
-    await payload.update({
+    if (result.status === 'failed') {
+      await payload.db.updateOne({
+        collection: 'items',
+        where: { and: [{ id: { equals: itemId } }, { extractionStatus: { not_equals: 'ok' } }] },
+        data: { extractionStatus: 'failed', extractedAt: new Date().toISOString() },
+        req,
+        returning: false,
+      })
+      return { cached: true, stored: await payload.findByID({ collection: 'items', id: itemId, depth: 0, overrideAccess: true, req }) }
+    }
+    const stored = await payload.update({
       collection: 'items',
       id: itemId,
       data: {
-        extractionStatus: result.status === 'ok' ? 'ok' : 'failed',
+        extractionStatus: 'ok',
         // Clamped here as well as at the call site. Idempotent (a second clamp
         // of an already-clamped string is a no-op), so any caller OF THIS
         // HELPER is safe without having to remember to clamp first — which is
         // what lets `app-items.$id.open.ts` hand its result straight over
         // without clamping first.
-        extractedHtml: result.status === 'ok' ? clampExtractedHtml(result.html, sourceUrl) : undefined,
+        extractedHtml: clampExtractedHtml(result.html, sourceUrl),
         extractedAt: new Date().toISOString(),
       },
+      depth: 0,
       overrideAccess: true,
       req,
     })
-    return { cached: true }
+    return { cached: true, stored }
   } catch (err) {
     // Swallowed deliberately. The caller already holds the extracted HTML in
     // memory and renders from THAT, so a failed cache write costs a re-fetch

@@ -3,9 +3,13 @@
 // items and feeds it needs through the access exception without widening
 // canReadItem/canReadFeed, bounds both the page and the fan-out, and falls
 // back to the stored snapshot when an item cannot be loaded.
+//
+// ⚠ REQUIRES `ALLOW_LOOPBACK_FETCH=1` ON THE DEV SERVER, for the site this gate serves
+// itself. Without it that site's page is refused before the request leaves.
 import { chromium } from 'playwright'
 import { MongoClient, ObjectId } from 'mongodb'
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 
@@ -578,6 +582,110 @@ assert(
   `AC 10 self-heal: the body now carries the article (${healBefore.renderedMarkdown.length} -> ${healAfter.renderedMarkdown.length} chars)`,
 )
 
+// A save made while the server was too busy to extract: the poll itself extracts.
+const lateItem = await mkItem(healFeed, 'late')
+await db.collection('items').updateOne(
+  { _id: new ObjectId(lateItem) },
+  { $set: { url: 'https://en.wikipedia.org/wiki/RSS', extractionStatus: 'none' }, $unset: { extractedHtml: '', extractedAt: '' } },
+)
+const lateSave = new ObjectId()
+await db.collection('saves').insertOne({
+  ...saveTemplate,
+  _id: lateSave,
+  item: new ObjectId(lateItem),
+  why: 'late why',
+  renderedMarkdown: 'title: Fixture gate-save-late\nwhy: late why\n\n',
+  articlePending: true,
+  ackedAt: null,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+})
+const latePoll = await poll()
+const late = latePoll.json.items.find((i) => i.id === String(lateSave))
+assert(late?.renderedMarkdown.includes('extraction: ok'), 'an entry marked articlePending is delivered with its article, with no open in between')
+assert(
+  (await db.collection('items').findOne({ _id: new ObjectId(lateItem) }))?.extractionStatus === 'ok',
+  'the poll stored the article on the item',
+)
+assert(
+  (await db.collection('saves').findOne({ _id: lateSave }))?.articlePending === false,
+  'the mark is cleared through the outbox token\'s own access',
+)
+
+// A site of this gate's own. Each path answers with what its route returns.
+const siteRoutes = {}
+const site = createServer(async (req, res) => {
+  const { status, body = '' } = await siteRoutes[req.url]()
+  res.writeHead(status, { 'Content-Type': 'text/html' }).end(body)
+})
+await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve))
+const markedSave = async (name) => {
+  const itemId = new ObjectId(await mkItem(healFeed, name, { url: `http://127.0.0.1:${site.address().port}/${name}` }))
+  const _id = new ObjectId()
+  await db.collection('saves').insertOne({
+    ...saveTemplate,
+    _id,
+    item: itemId,
+    why: `${name} why`,
+    renderedMarkdown: `title: ${name}\nwhy: ${name} why\n\n`,
+    articlePending: true,
+    ackedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  })
+  const entry = async () => (await poll()).json.items.find((i) => i.id === String(_id))
+  return { itemId, saveId: _id, entry }
+}
+
+// Another reader stores the article while this poll's own request fails.
+const raced = await markedSave('raced')
+let racedRequests = 0
+siteRoutes['/raced'] = async () => {
+  racedRequests += 1
+  await db.collection('items').updateOne(
+    { _id: raced.itemId },
+    { $set: { extractionStatus: 'ok', extractedHtml: ARTICLE_HTML, extractedAt: new Date() } },
+  )
+  return { status: 404 }
+}
+const racedEntry = await raced.entry()
+const racedItem = await db.collection('items').findOne({ _id: raced.itemId })
+assert(racedRequests === 1, `the poll asked the site for the page (${racedRequests})`)
+assert(
+  racedItem?.extractionStatus === 'ok' && racedItem.extractedHtml === ARTICLE_HTML,
+  `a failed try does not replace an article stored while it ran (${racedItem?.extractionStatus})`,
+)
+assert(racedEntry?.renderedMarkdown.includes('The extracted article body'), 'the entry is delivered with that article')
+
+// The site refuses for now, and then answers.
+const later = await markedSave('later')
+siteRoutes['/later'] = async () => ({ status: 503 })
+assert((await later.entry()) === undefined, 'an entry whose site answers 503 is left out of the response')
+const laterRow = await db.collection('saves').findOne({ _id: later.saveId })
+assert(
+  laterRow?.articlePending === true && laterRow.refusedPolls === 1,
+  `it stays pending, and the refusal is counted through the outbox token's own access (${laterRow?.refusedPolls})`,
+)
+const prose = '<p>The site has answered at last, and this paragraph is long enough to be read as part of an article.</p>'.repeat(8)
+siteRoutes['/later'] = async () => ({ status: 200, body: `<html><body><article><h1>Later</h1>${prose}</article></body></html>` })
+assert((await later.entry())?.renderedMarkdown.includes('The site has answered at last'), 'the next poll delivers it with its article')
+
+// The site refuses for good.
+const refused = await markedSave('refused')
+siteRoutes['/refused'] = async () => ({ status: 429 })
+let refusedEntry
+let refusedPolls = 0
+while (!refusedEntry && refusedPolls < 10) {
+  refusedPolls += 1
+  refusedEntry = await refused.entry()
+}
+assert(refusedPolls === 5, `an entry whose site always answers 429 is delivered on the 5th poll (${refusedPolls})`)
+assert(refusedEntry?.renderedMarkdown.includes('extraction: failed'), 'and it says that the article is missing')
+assert(
+  (await db.collection('saves').findOne({ _id: refused.saveId }))?.articlePending === false,
+  'and it is not tried again',
+)
+
 
 // ----------------------------------------------------------------- AC 19 ---
 // Header-line forgery. A feed controls item.title, feed.title and item.url,
@@ -705,6 +813,8 @@ if (tw) {
 
 console.log(`\n  [info] finds=${atFull.finds} · entries ${at5.json.items.length} -> ${atFull.json.items.length} (limit ${PAGE_LIMIT})`)
 
+site.close()
+site.closeAllConnections()
 await mongo.close()
 await browser.close()
 if (failures > 0) {

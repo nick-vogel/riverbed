@@ -48,6 +48,26 @@ export const Saves: CollectionConfig = {
       // src/lib/captureLimits.ts.
       maxLength: SAVES_RENDERED_MARKDOWN_MAX,
     },
+    {
+      name: 'articlePending',
+      type: 'checkbox',
+      defaultValue: false,
+      // On the save and not on the item: the item is shared by every reader, and its
+      // `none` already means "deliver this without an article".
+      admin: { description: 'The article could not be extracted or stored when this was saved, for a reason that can pass (a busy server, a site that answered 429 or 503, a database error). The outbox extracts it before it delivers the entry.' },
+    },
+    {
+      name: 'refusedPolls',
+      type: 'number',
+      defaultValue: 0,
+      admin: { description: 'How many outbox polls the site answered with 429 or 503 since the last save. At the limit, the entry is delivered without its article.' },
+    },
+    {
+      name: 'articleMarkdown',
+      type: 'textarea',
+      maxLength: SAVES_RENDERED_MARKDOWN_MAX,
+      admin: { description: 'The article, when the save had it and could not store it on the item. The outbox delivers it while the item has none.' },
+    },
     { name: 'suggestedFilename', type: 'text' },
     {
       name: 'ackedAt',

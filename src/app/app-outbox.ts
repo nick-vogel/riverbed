@@ -1,7 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
+import type { Where } from 'payload'
 
-import type { Feed, Item } from '../payload-types'
+import type { Feed, Item, Save } from '../payload-types'
 import { SAVES_RENDERED_MARKDOWN_MAX } from '../lib/captureLimits'
+import { FEED_URL_MAX } from '../lib/feedUrlLimit'
 
 // GET /app-outbox — Token-authenticated (see src/lib/outboxAuth.ts). Lists this
 // token's user's pending (ackedAt not set) saves as the shape docs/outbox-api.md
@@ -21,22 +23,25 @@ import { SAVES_RENDERED_MARKDOWN_MAX } from '../lib/captureLimits'
 // Page size. Was `pagination: false` (unbounded) — a user with thousands of
 // pending saves would have had the lot rendered into one response.
 //
-// EVERY entry in a response is rendered live, so this number is also the
-// per-request conversion bound. Conversion is superlinear in article size and
-// synchronous, and Node is single-threaded, so an unbounded cold page blocks
-// every other request too: measured 2026-07-25 at ~9ms for a typical 120k
-// article and ~127ms for a 1.34MB one, i.e. ~25s for a cold page of 200 versus
-// ~6s at 50.
+// Every entry in a response is rendered live, apart from the snapshot cases in
+// `renderEntry`, so this number is also the per-request conversion bound. Conversion
+// runs on a worker thread (`articleWorker.ts`), but the response waits for all of it,
+// which is why the page is small.
 //
 // An earlier revision kept a 200-entry page and live-rendered only the first
 // 50, serving stored snapshots for the tail. That was wrong in a way worth
 // recording: acked entries are never re-delivered, so a user who fixed their
 // template and then drained 120 pending entries in one poll would have received
 // entries 51-120 in the OLD format permanently. Making the page limit and the
-// render limit the same number means an entry is never served stale — the tail
-// is reached by acking and polling again, which is the drain model the API
-// documents anyway.
+// render limit the same number means an entry is never served stale for its place
+// in the list — the tail is reached by acking and polling again, which is the drain
+// model the API documents anyway. The exceptions are in `renderEntry`: an article
+// that is gone or cannot be converted in time comes from its snapshot.
 const PAGE_LIMIT = 50
+
+// A site that answers 429 or 503 may answer with the page later, so the entry waits. A
+// site that is gone for good can answer the same way, so it does not wait for ever.
+const REFUSED_POLLS_MAX = 5
 
 export const Route = createFileRoute('/app-outbox')({
   server: {
@@ -53,25 +58,29 @@ export const Route = createFileRoute('/app-outbox')({
         let finds = 0
 
         // 1 — the caller's own pending saves, through their own access.
-        finds += 1
-        const pending = await payload.find({
-          collection: 'saves',
-          where: { and: [{ user: { equals: user.id } }, { ackedAt: { exists: false } }] },
-          depth: 0,
-          limit: PAGE_LIMIT,
-          // Oldest first: drain order. The sibling reader route sorts
-          // '-createdAt' for display; copying that here would silently reverse
-          // the order a bridge client writes captures in.
-          //
-          // `id` is a tiebreaker, not decoration: MongoDB's sort is not stable
-          // on equal keys, so two saves created in the same millisecond would
-          // otherwise have unspecified relative order between polls — making
-          // "two unchanged polls are byte-identical" true by observation rather
-          // than by construction, and only at the page boundary would it bite.
-          sort: ['createdAt', 'id'],
-          overrideAccess: false,
-          req,
-        })
+        const readPending = async (...only: Where[]) => {
+          finds += 1
+          const { docs } = await payload.find({
+            collection: 'saves',
+            where: { and: [{ user: { equals: user.id } }, { ackedAt: { exists: false } }, ...only] },
+            depth: 0,
+            limit: PAGE_LIMIT,
+            // Oldest first: drain order. The sibling reader route sorts
+            // '-createdAt' for display; copying that here would silently reverse
+            // the order a bridge client writes captures in.
+            //
+            // `id` is a tiebreaker, not decoration: MongoDB's sort is not stable
+            // on equal keys, so two saves created in the same millisecond would
+            // otherwise have unspecified relative order between polls — making
+            // "two unchanged polls are byte-identical" true by observation rather
+            // than by construction, and only at the page boundary would it bite.
+            sort: ['createdAt', 'id'],
+            overrideAccess: false,
+            req,
+          })
+          return docs
+        }
+        let pending = await readPending()
 
         // 2 — the caller's template, once for the whole page.
         finds += 1
@@ -95,7 +104,7 @@ export const Route = createFileRoute('/app-outbox')({
         }
 
         const itemIds = [
-          ...new Set(pending.docs.map((s) => idOf(s.item)).filter((id): id is string => id !== null)),
+          ...new Set(pending.map((s) => idOf(s.item)).filter((id): id is string => id !== null)),
         ]
 
         // 3 — the items, BY ID ONLY, with ids sourced from the caller's own
@@ -114,7 +123,8 @@ export const Route = createFileRoute('/app-outbox')({
         // the gate asserts an unsubscribed item DISAPPEARS from /api/items
         // while still rendering here.
         const itemsById = new Map<string, Item>()
-        if (itemIds.length > 0) {
+        const readItems = async () => {
+          if (itemIds.length === 0) return
           finds += 1
           const items = await payload.find({
             collection: 'items',
@@ -126,6 +136,7 @@ export const Route = createFileRoute('/app-outbox')({
           })
           for (const item of items.docs as Item[]) itemsById.set(String(item.id), item)
         }
+        await readItems()
 
         // 4 — the feeds those items belong to, same exception, same reasoning.
         // This half matters as much as the item half: `{{source}}` is the feed
@@ -153,8 +164,83 @@ export const Route = createFileRoute('/app-outbox')({
         const { truncateRendered } = await import('../lib/articleToMarkdown')
         const { getConvertedMarkdown } = await import('../lib/conversionCache')
         const { deriveExtractionState, renderCaptureBody } = await import('../lib/captureTemplate')
+        const { EXTRACTION_BUDGET_MS } = await import('../lib/boundedExtraction')
+        const { extractArticle } = await import('../lib/extraction')
+        const { hostGroupOf } = await import('../lib/feedFetcher')
+        const { cacheExtractionResult, clampExtractedHtml } = await import('../lib/itemExtractionCache')
+        const { getDomain } = await import('tldts')
 
-        const items = pending.docs.map((save) => {
+        let busy = false
+        const refusedSites = new Set<string>()
+        const crowdedSites = new Set<string>()
+        const siteOf = (url: string) => (url.length <= FEED_URL_MAX && URL.canParse(url) ? hostGroupOf(new URL(url).hostname) : url)
+        const markRefused = (site: string, refusedBy: string | undefined) => {
+          const refuser = refusedBy ? siteOf(refusedBy) : site
+          refusedSites.add(refuser)
+          const domain = getDomain(refuser)
+          if (domain && domain === getDomain(site)) refusedSites.add(site)
+        }
+
+        const itemOf = (save: Save) => itemsById.get(idOf(save.item) ?? '')
+
+        // `articlePending` means that the server was too busy to extract the article, the
+        // site refused for now, or the article could not be stored. That article is
+        // extracted here, before the entry is delivered.
+        const waitsForArticle = (save: Save, item: Item) =>
+          Boolean(save.articlePending && !save.articleMarkdown && item.extractionStatus !== 'ok' && item.url)
+
+        const tried = new Set<string>()
+        const notStored = new Map<string, Pick<Item, 'extractionStatus' | 'extractedHtml' | 'extractedAt'>>()
+        let asked = false
+
+        const getArticle = async (save: Save) => {
+          const item = itemOf(save)
+          // One busy answer is enough: each further try could wait a whole budget.
+          if (busy || !item?.url || !waitsForArticle(save, item)) return
+          const site = siteOf(item.url)
+          const refusedPolls = (save.refusedPolls ?? 0) + 1
+          const lastTry = refusedPolls >= REFUSED_POLLS_MAX
+          const countRefusal = () =>
+            payload
+              .update({ collection: 'saves', id: save.id, data: { refusedPolls }, overrideAccess: false, req })
+              .catch(() => null)
+          if (refusedSites.has(site) && !lastTry) {
+            await countRefusal()
+            return
+          }
+          if (crowdedSites.has(site)) return
+          asked = true
+          const result = await extractArticle(item.url, String(user.id), AbortSignal.timeout(EXTRACTION_BUDGET_MS))
+          if (result.status === 'failed' && result.refused) {
+            markRefused(site, result.refusedBy)
+            if (!lastTry) {
+              await countRefusal()
+              return
+            }
+          } else if (result.status === 'failed' && result.retryable) {
+            if (result.queued) crowdedSites.add(site)
+            else busy = true
+            return
+          }
+
+          tried.add(String(save.id))
+          const { cached, stored: written } = await cacheExtractionResult(payload, req, String(item.id), result, item.url)
+          if (written) itemsById.set(String(item.id), { ...item, ...written })
+          if (cached) {
+            // A mark that could not be cleared costs one more try on the next poll.
+            await payload
+              .update({ collection: 'saves', id: save.id, data: { articlePending: false }, overrideAccess: false, req })
+              .catch(() => null)
+          } else {
+            notStored.set(String(item.id), {
+              extractionStatus: result.status,
+              extractedHtml: result.status === 'ok' ? clampExtractedHtml(result.html, item.url) : null,
+              extractedAt: new Date().toISOString(),
+            })
+          }
+        }
+
+        const renderEntry = async (save: Save) => {
           const stored = {
             id: save.id,
             renderedMarkdown: save.renderedMarkdown,
@@ -162,8 +248,7 @@ export const Route = createFileRoute('/app-outbox')({
             createdAt: save.createdAt,
           }
 
-          const itemId = idOf(save.item)
-          const item = itemId ? itemsById.get(itemId) : undefined
+          const item = itemOf(save)
 
           // The item genuinely could not be loaded — deleted, most likely
           // (items.delete is isAdmin). Serve the snapshot rather than erroring
@@ -173,26 +258,39 @@ export const Route = createFileRoute('/app-outbox')({
 
           // RECORDED DECISION, not an oversight. When the item loads but
           // carries no extracted HTML while the stored snapshot does contain
-          // the article, the live render (header only) still wins. That is
-          // reachable only if the save-time cache write failed for a reason
-          // OTHER than length — a transient database error — since the length
-          // case is now clamped rather than swallowed.
+          // the article, the live render (header only) still wins.
           //
           // Preferring the snapshot whenever live content is empty was
           // considered and rejected: it would pin every legitimately
           // unextractable capture (a paywalled or dead URL, where an empty body
           // is the honest answer) to its save-time snapshot forever, so a
           // template change could never reach exactly the entries most likely
-          // to need re-rendering. The transient case self-heals on any later
-          // save or open of the item.
+          // to need re-rendering.
+          //
+          // A save whose article could still be had is another case. It waits.
+          if (waitsForArticle(save, item) && !tried.has(String(save.id))) return null
 
           const feedId = idOf(item.feed)
           const feed = feedId ? feedsById.get(feedId) : undefined
 
           const html = item.extractionStatus === 'ok' ? item.extractedHtml ?? '' : ''
-          const content = html
-            ? getConvertedMarkdown(String(item.id), item.extractedAt, html)
+          const converted = html
+            ? await getConvertedMarkdown(String(item.id), item.extractedAt, html, String(user.id))
             : ''
+
+          // The conversion never got a fair try, because the server was busy. A client
+          // acks what it is given and an acked entry never comes back, so a body
+          // without its article would be permanent. The entry is left out of this
+          // response instead, and stays pending for the next poll.
+          if (converted === undefined) return null
+
+          const heldArticle = converted ? null : save.articleMarkdown
+          const content = heldArticle || converted
+
+          // The article is there and its conversion was stopped, so a live render
+          // would drop a body the snapshot may well hold. This is not the case the
+          // decision above is about: there, an empty body is the honest answer.
+          if (content === null) return stored
 
           const { markdown } = renderCaptureBody(templateDoc?.body, {
             title: item.title ?? '',
@@ -206,7 +304,7 @@ export const Route = createFileRoute('/app-outbox')({
             savedAt: save.createdAt,
             content,
             extraction: deriveExtractionState({
-              extractionStatus: item.extractionStatus,
+              extractionStatus: heldArticle ? 'ok' : item.extractionStatus,
               hasUrl: Boolean(item.url),
               content,
             }),
@@ -222,7 +320,28 @@ export const Route = createFileRoute('/app-outbox')({
             ...stored,
             renderedMarkdown: truncateRendered(markdown, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? ''),
           }
-        })
+        }
+
+        // One at a time. All at once, they would wait for each other, because an owner
+        // has one job running at a time, and the last ones would run out of time.
+        for (const save of pending) await getArticle(save)
+
+        // The pages can take minutes, and the client acks what it gets. Read once, an
+        // article or a why that was stored in that time would never arrive.
+        if (asked) {
+          pending = await readPending({ id: { in: pending.map((save) => save.id) } })
+          await readItems()
+          for (const [id, extraction] of notStored) {
+            const item = itemsById.get(id)
+            if (item && item.extractionStatus !== 'ok') itemsById.set(id, { ...item, ...extraction })
+          }
+        }
+
+        const items = []
+        for (const save of pending) {
+          const entry = await renderEntry(save)
+          if (entry) items.push(entry)
+        }
 
         return Response.json(
           { ok: true, items },
