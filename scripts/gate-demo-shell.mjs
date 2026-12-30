@@ -167,18 +167,19 @@ try {
 
   // --- the sidebar tree comes from the fixture ------------------------------
   //
-  // Both fixture feeds carry a favicon in their data, so "no image" is a claim
-  // about what the sidebar draws and not about a feed that had nothing to draw.
+  // The demo asks no other site for anything, so its icons are data: URIs.
   const feedRows = await page.locator('[data-testid="feed-row"]').evaluateAll((els) =>
     els.map((el) => ({
       visible: el.checkVisibility(),
-      glyphs: [...el.querySelectorAll('[data-testid="feed-glyph"]')].filter((glyph) => glyph.getBoundingClientRect().width > 0).length,
-      images: el.querySelectorAll('img').length,
+      icons: [...el.querySelectorAll('img')].map((icon) => ({
+        inline: icon.src.startsWith('data:'),
+        drawn: icon.complete && icon.getBoundingClientRect().width > 0,
+      })),
     })),
   )
   assert(
-    feedRows.length === 2 && feedRows.every((row) => row.visible && row.glyphs === 1 && row.images === 0),
-    'both fixture feeds are visible with the neutral feed glyph, and no publisher image',
+    feedRows.length === 2 && feedRows.every((row) => row.visible && row.icons.length === 1 && row.icons[0].inline && row.icons[0].drawn),
+    'both fixture feeds are visible with their own icon, a data: URI',
     JSON.stringify(feedRows),
   )
 

@@ -68,7 +68,7 @@ describe('an Outbox entry', () => {
     expect(onRetry.mock.calls).toEqual([['failed']])
   })
 
-  it('reads note, then title, then source, in words alone', () => {
+  it("reads note, then title, then source with the feed's icon", () => {
     renderOutbox([save('a')])
     const entry = screen.getByTestId('outbox-item')
     const text = entry.textContent ?? ''
@@ -76,6 +76,6 @@ describe('an Outbox entry', () => {
 
     expect(order[0]).toBeGreaterThanOrEqual(0)
     expect(order).toEqual([...order].sort((x, y) => x - y))
-    expect(entry.querySelectorAll('img')).toHaveLength(0)
+    expect(within(entry).getByTestId('feed-favicon').parentElement?.textContent).toContain('The Verge')
   })
 })
