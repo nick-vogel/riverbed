@@ -53,6 +53,15 @@ const eligible = (id: string, over: Partial<RetirementCandidate> = {}): Retireme
 })
 
 describe('decideListRetirement', () => {
+  it('1. retires a row above the viewport once the dwell has passed', () => {
+    expect(decideListRetirement([eligible('a')], view())).toEqual(['a'])
+  })
+
+  // AC 21's second negative half, as arithmetic.
+  it('2. does not retire a row above the viewport inside the dwell', () => {
+    expect(decideListRetirement([eligible('a', { settledAt: NOW - (DWELL - 1) })], view())).toEqual([])
+  })
+
   // AC 21's first negative half, as arithmetic. This is the row the reader is
   // still looking at, dimmed, however long ago it was read.
   it('3. does not retire a row still in the viewport, however old its read', () => {
@@ -143,6 +152,10 @@ describe('decideGridRetirement', () => {
 // each, and they are the reason the implementation shares `isRetirable` rather
 // than restating the clauses.
 describe('nextRetirementDueAt', () => {
+  it('1. returns null when nothing is waiting on the clock', () => {
+    expect(nextRetirementDueAt([eligible('a')], view())).toBeNull()
+  })
+
   it('2. returns the earliest future due instant, not the first one it finds', () => {
     const rows = [
       eligible('late', { settledAt: NOW - DWELL + 80 }),

@@ -56,6 +56,11 @@ describe('retirementTrace', () => {
     expect(readRetirementTrace()).toEqual([])
   })
 
+  it('records once the instrument is on', () => {
+    recordRetirementTrace(entry())
+    expect(readRetirementTrace()).toHaveLength(1)
+  })
+
   it('keeps the NEWEST entries when it overflows, not the oldest', () => {
     for (let i = 0; i < TRACE_LIMIT + 5; i += 1) recordRetirementTrace(entry({ at: i }))
     const got = readRetirementTrace()
