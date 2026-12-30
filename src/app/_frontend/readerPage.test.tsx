@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { UNGROUPED_FOLDER } from '../../lib/ungroupedFolder'
 import { renderDom } from '../../test/renderDom'
+import { ROW_HEIGHTS } from './reader/shared'
 import { MARK_ROUTE } from './readerRoutePaths'
 
 const FEED = 'feed-1'
@@ -691,10 +692,9 @@ describe('Try again on a failed add', () => {
 // drives it in Chromium and WebKit, and `scripts/gate-mode.mjs` the plain scroll.
 // `repro/shape-live.mjs` there does the same for the page changing shape.
 describe('River and a list that moves by itself', () => {
-  const CARD = 100
-  const SCREEN = 300
+  const CARD = ROW_HEIGHTS.list.comfortable
+  const SCREEN = CARD * 3
   const TOTAL = 12
-  let scrolled: number
   let columns: number
   /** Pixels added above every card from this one on. */
   let grown: { from: number; by: number }
@@ -703,9 +703,10 @@ describe('River and a list that moves by itself', () => {
   let marked: string[]
   let observers: Set<ScrollingObserver>
 
+  const scrolled = () => screen.getByTestId('unread-list').scrollTop
   const topOf = (el: Element) => {
     const at = screen.queryAllByTestId('unread-item').indexOf(el as HTMLElement)
-    return Math.floor(at / columns) * CARD + (at >= grown.from ? grown.by : 0) - scrolled
+    return Math.floor(at / columns) * CARD + (at >= grown.from ? grown.by : 0) - scrolled()
   }
 
   /** Reports a change of visibility, and the first look at a card, as a browser does. */
@@ -750,13 +751,13 @@ describe('River and a list that moves by itself', () => {
     await advance(50)
   }
   const setScroll = (top: number) => {
-    scrolled = top
     screen.getByTestId('unread-list').scrollTop = top
   }
   const scrollTo = async (top: number) => {
     setScroll(top)
     await look()
   }
+  const scrollBy = (by: number) => scrollTo(scrolled() + by)
   /** One frame in which the page changes shape: a browser reports sizes first, then visibility. */
   const reshape = async (change: () => void) => {
     change()
@@ -775,10 +776,12 @@ describe('River and a list that moves by itself', () => {
     await mountReader(undefined, { layout, defaultMode, unread: page() })
     await look()
   }
-  const reloads: [string, () => Promise<void>][] = [
-    ['Refresh', () => click(screen.getByTestId('refresh-scope'))],
+  /** Each reload, and the first article on the list after it: only a refresh drops the read ones. */
+  const reloads: [string, string, () => Promise<void>][] = [
+    ['Refresh', 'item-2', () => click(screen.getByTestId('refresh-scope'))],
     [
       'an add that is still running',
+      'item-0',
       async () => {
         routes['/app-feeds/add'] = () => Response.json({ ok: true, addId: 'pending' })
         routes['/api/feed-adds/pending'] = () => Response.json({ status: 'running' })
@@ -791,7 +794,6 @@ describe('River and a list that moves by itself', () => {
   ]
 
   beforeEach(() => {
-    scrolled = 0
     columns = 1
     grown = { from: 0, by: 0 }
     marked = []
@@ -826,36 +828,36 @@ describe('River and a list that moves by itself', () => {
   })
 
   describe.each(['grid', 'list'] as const)('in the %s', (layout) => {
-    it.each(reloads)('leaves the articles on screen unread when %s moves them up', async (_name, reload) => {
+    it.each(reloads)('leaves the articles on screen unread when the list is replaced by %s', async (_name, first, reload) => {
       await mountRiver(layout, 'river')
       await scrollTo(CARD * 2 + 10)
       expect(marked).toEqual(['item-0', 'item-1'])
 
       await reload()
-      expect(rows()[0]).toBe('item-2')
+      expect(rows()[0]).toBe(first)
       await look()
       expect(marked).toEqual(['item-0', 'item-1'])
     })
 
-    it.each(reloads)('still marks what is scrolled past right after %s', async (_name, reload) => {
+    it.each(reloads)('still marks what is scrolled past right after %s', async (_name, _first, reload) => {
       await mountRiver(layout, 'river')
       await scrollTo(CARD + 10)
       expect(marked).toEqual(['item-0'])
 
       await reload()
-      // item-1 went above the screen with the reload. item-2 and item-3 stayed on it,
-      // and leave it before the observer has reported on the new list.
-      await scrollTo(CARD * 3 + 10)
-      expect(marked).toEqual(['item-0', 'item-2', 'item-3'])
+      // item-1 and item-2 are on the screen, and leave it before the observer has
+      // reported on the new list.
+      await scrollBy(CARD * 2)
+      expect(marked).toEqual(['item-0', 'item-1', 'item-2'])
     })
   })
 
-  it('leaves an article unread that a reload put just above the screen while the list was scrolling', async () => {
+  it('leaves an article unread that went above the screen just before a refresh', async () => {
     await mountRiver('list', 'river')
     await scrollTo(CARD * 2 + 10)
     setScroll(CARD * 3)
     await click(screen.getByTestId('refresh-scope'))
-    await scrollTo(CARD * 3 + 10)
+    await scrollBy(10)
     expect(marked).toEqual(['item-0', 'item-1'])
   })
 

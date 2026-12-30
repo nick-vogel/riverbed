@@ -3,7 +3,7 @@
 // A MEASUREMENT INSTRUMENT, NOT A SUITE RUNNER. It runs every gate back to back
 // against one database to find out what survives a purge. It is not `pnpm
 // gate:reader` and its exit status is not a verdict on the product:
-// `gate-retirement` is load-sensitive and a back-to-back run shows it failing with
+// some gates are load-sensitive and a back-to-back run shows them failing with
 // nothing wrong. `docs/lanes/README.md` says this again where an
 // operator will find it.
 //
