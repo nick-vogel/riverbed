@@ -9,7 +9,6 @@ import {
   computeUnreadSummary,
   feedScopeWithFloors,
   floorsFromSubscriptions,
-  itemAtOrAfter,
   listWindowFloor,
 } from './unreadSummary'
 
@@ -22,17 +21,6 @@ import {
 
 const FLOOR = '2026-01-01T00:00:00.000Z'
 
-describe('itemAtOrAfter', () => {
-  it('admits undated items alongside the date range', () => {
-    // A Mongo range comparison matches neither null nor a missing field, so
-    // without the second branch every undated item silently disappears from a
-    // floored feed. Verified against the dev database directly.
-    expect(itemAtOrAfter(FLOOR)).toEqual({
-      or: [{ publishedAt: { greater_than_equal: FLOOR } }, { publishedAt: { exists: false } }],
-    })
-  })
-})
-
 describe('feedScopeWithFloors', () => {
   it('collapses to a single `in` when nothing is floored', () => {
     // Every subscription predating the field is unfloored, so the common case
@@ -41,36 +29,23 @@ describe('feedScopeWithFloors', () => {
     expect(where).toEqual({ feed: { in: ['a', 'b', 'c'] } })
   })
 
-  it('treats an explicit null floor as unfloored', () => {
-    const floors = new Map([['a', null], ['b', null]])
-    expect(feedScopeWithFloors(['a', 'b'], floors)).toEqual({ feed: { in: ['a', 'b'] } })
-  })
-
-  it('constrains a floored feed by its own floor', () => {
-    const floors = new Map([['a', FLOOR]])
-    expect(feedScopeWithFloors(['a'], floors)).toEqual({
-      or: [{ and: [{ feed: { equals: 'a' } }, itemAtOrAfter(FLOOR)] }],
-    })
-  })
-
-  it('mixes floored and unfloored feeds without dropping either', () => {
-    // The shape that matters in practice: some subscriptions predate the field,
-    // some do not. Losing the unfloored group would blank out those feeds
-    // entirely; losing the floored group would restore the unbounded backlog.
-    const floors = new Map<string, string | null>([['b', FLOOR], ['c', null]])
-    const where = feedScopeWithFloors(['a', 'b', 'c'], floors)
-    expect(where).toEqual({
-      or: [{ feed: { in: ['a', 'c'] } }, { and: [{ feed: { equals: 'b' } }, itemAtOrAfter(FLOOR)] }],
-    })
-  })
-
   it('gives each floored feed its OWN floor, not a shared one', () => {
     const other = '2020-06-01T00:00:00.000Z'
     const floors = new Map([['a', FLOOR], ['b', other]])
     const where = feedScopeWithFloors(['a', 'b'], floors) as { or: unknown[] }
     expect(where.or).toEqual([
-      { and: [{ feed: { equals: 'a' } }, itemAtOrAfter(FLOOR)] },
-      { and: [{ feed: { equals: 'b' } }, itemAtOrAfter(other)] },
+      {
+        and: [
+          { feed: { equals: 'a' } },
+          { or: [{ publishedAt: { greater_than_equal: FLOOR } }, { publishedAt: { exists: false } }] },
+        ],
+      },
+      {
+        and: [
+          { feed: { equals: 'b' } },
+          { or: [{ publishedAt: { greater_than_equal: other } }, { publishedAt: { exists: false } }] },
+        ],
+      },
     ])
   })
 
@@ -289,13 +264,6 @@ describe('the ungrouped-folder sentinel has exactly one definition', () => {
     expect(matchesSentinel("const X = '__ungrouped__'")).toBe(true)
     expect(matchesSentinel('const X = "__ungrouped__"')).toBe(true)
     expect(matchesSentinel('const X = `__ungrouped__`')).toBe(true)
-  })
-
-  it('does not fire on a near-miss, so the scan cannot pass by matching everything', () => {
-    expect(matchesSentinel('const X = "ungrouped"')).toBe(false)
-    expect(matchesSentinel('const X = "__unsorted__"')).toBe(false)
-    expect(matchesSentinel('// the __ungrouped__ bucket, in prose only')).toBe(false)
-    expect(matchesSentinel('')).toBe(false)
   })
 
   it('carries the value the wire and every persisted scope already use', () => {

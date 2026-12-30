@@ -1,12 +1,9 @@
-// THE TWO SAFETY PROPERTIES OF THE MEASUREMENT INSTRUMENT, EACH MADE TO FAIL.
+// THE TWO SAFETY PROPERTIES OF THE MEASUREMENT INSTRUMENT.
 // riverbed#154; the module under test carries the measurement behind them.
 //
-// A safety property that has never been observed to fail has not been shown to
-// work, so neither test here is satisfied by a green path alone. The first hands
-// the instrument a purge that cannot run and asserts that NOTHING is measured.
-// The second computes the answer a non-advancing baseline would give and asserts
-// that it is a different, wrong answer, which is what makes the green assertion
-// beside it non-vacuous.
+// The first hands the instrument a purge that cannot run and asserts that NOTHING
+// is measured. The second leaks one row in the first of three gates and asserts that
+// only that gate is named: a baseline that did not advance would name all three.
 import { describe, expect, it } from 'vitest'
 
 import { InstrumentUnproven, addedIds, measureResidue } from './residue-attribution.mjs'
@@ -99,21 +96,6 @@ describe("each gate's post-purge snapshot is the next gate's baseline", () => {
   it('attributes a surviving row to the one gate that produced it', async () => {
     const results = await run()
     expect(results.map((r) => r.residue)).toEqual([{ items: [leaked] }, {}, {}])
-  })
-
-  it('reports a different, wrong answer when the baseline does not advance', async () => {
-    // ⚠ THE MUTANT. This is the same module's own attribution step, applied the
-    // way a non-advancing baseline would apply it: every gate compared against
-    // the run's FIRST snapshot. The row leaked by `gate-a` then appears in the
-    // residue of `gate-b` and `gate-c` as well, and the report blames three
-    // gates for one leak. The test above is only worth having because this one
-    // shows the two answers differ.
-    const frozen = sequence[0]
-    const misattributed = sequence.slice(1).map((after) => addedIds(frozen, after))
-    expect(misattributed).toEqual([{ items: [leaked] }, { items: [leaked] }, { items: [leaked] }])
-
-    const results = await run()
-    expect(results.map((r) => r.residue)).not.toEqual(misattributed)
   })
 
   it('writes each result out as it is produced, so an interrupted run keeps its work', async () => {

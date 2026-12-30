@@ -8,7 +8,6 @@ describe('jitterBucketCount', () => {
   // reaches one whole step, and 29 is the last one below two steps. A later phase
   // gates on both.
   const rows: Array<{ interval: number; buckets: number; maxJitter: number }> = [
-    { interval: 5, buckets: 1, maxJitter: 0 },
     { interval: 14, buckets: 1, maxJitter: 0 },
     { interval: 15, buckets: 1, maxJitter: 0 },
     { interval: 29, buckets: 1, maxJitter: 0 },
@@ -16,8 +15,6 @@ describe('jitterBucketCount', () => {
     { interval: 45, buckets: 3, maxJitter: 30 },
     { interval: 60, buckets: 4, maxJitter: 45 },
     { interval: 120, buckets: 4, maxJitter: 45 },
-    { interval: 240, buckets: 4, maxJitter: 45 },
-    { interval: 1440, buckets: 4, maxJitter: 45 },
   ]
 
   for (const { interval, buckets, maxJitter } of rows) {

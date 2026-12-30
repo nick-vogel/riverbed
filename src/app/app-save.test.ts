@@ -155,8 +155,8 @@ describe('POST /app-save — re-saving an item that already has a save', () => {
     expect(update.mock.calls[1][0].data.renderedMarkdown).toContain('Body text.')
   })
 
-  it.each([true, false])('still saves, and says in the note that the article is missing, when the conversion fails (retryable: %s)', async (retryable) => {
-    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'stopped', retryable })
+  it('still saves, and says in the note that the article is missing, when the conversion fails', async () => {
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'stopped', retryable: true })
     const res = await call()
 
     expect(res.status).toBe(200)

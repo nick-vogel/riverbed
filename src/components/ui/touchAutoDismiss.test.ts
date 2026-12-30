@@ -49,9 +49,10 @@ describe('toastStateKey', () => {
   it('changes when a loading toast is rewritten into its result', () => {
     // The refresh flow updates one toast id from loading to success. The timer
     // has to re-arm at that moment; a key that ignored `type` would leave the
-    // toast pinned to the loading state's "never dismiss" decision.
+    // toast pinned to the loading state's "never dismiss" decision. The title stays
+    // the same here, so only the type can tell the two apart.
     const loading = toastStateKey({ id: 7, type: 'loading', title: 'Refreshing…' })
-    const done = toastStateKey({ id: 7, type: 'success', duration: 3000, title: 'Up to date' })
+    const done = toastStateKey({ id: 7, type: 'success', title: 'Refreshing…' })
     expect(done).not.toBe(loading)
   })
 

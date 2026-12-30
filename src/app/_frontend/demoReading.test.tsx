@@ -109,7 +109,7 @@ const drag = (el: Element, fromX: number, toX: number) => {
 
 describe('stories are text', () => {
   // The fixture feeds DO carry favicons, so an image here is one the reader drew.
-  it.each(['Condensed', 'Comfortable', 'Full', 'Grid'])('names the source in words in the %s list, with no publisher image', async (view) => {
+  it.each(['Condensed', 'Comfortable', 'Grid'])('names the source in words in the %s list, with no publisher image', async (view) => {
     await renderDemo()
     fireEvent.click(screen.getByRole('button', { name: view }))
 

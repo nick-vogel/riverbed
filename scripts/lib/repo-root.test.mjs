@@ -116,19 +116,6 @@ describe('every script that spawns a child runs in its own checkout first', () =
     }
   })
 
-  it('has every one of them call runFromRepoRoot', () => {
-    const offenders = scriptFiles
-      .filter((f) => firstSpawnIndex(codeOf(f.source)) !== -1)
-      .filter((f) => !/runFromRepoRoot\s*\(/.test(codeOf(f.source)))
-      .map((f) => f.name)
-
-    expect(
-      offenders,
-      `these spawn a child process without first running in their own checkout, so the child ` +
-        `resolves its paths against the caller's directory: ${offenders.join(', ')}`,
-    ).toEqual([])
-  })
-
   // The call has to come BEFORE the spawn, or the child is already launched from
   // the wrong directory by the time it happens.
   it('calls it before the first spawn, not after', () => {

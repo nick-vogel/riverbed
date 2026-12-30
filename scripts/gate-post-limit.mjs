@@ -10,8 +10,7 @@
 // two assertions ("omitting postLimit falls back to the default of 25" and
 // "postLimit 10000 is clamped to the default, not honoured") were failing for
 // exactly that reason while the product was correct. It now serves two local
-// fixture feeds instead, using the loopback pattern from gate-kick-quiet.mjs: a
-// plain `http.createServer` on 127.0.0.1, closed in a `finally` so a thrown
+// fixture feeds instead, from a loopback server closed in a `finally` so a thrown
 // assertion still tears it down. Two things still make the assertions honest
 // rather than vacuous:
 //
@@ -30,11 +29,11 @@
 //
 // ⚠ REQUIRES `ALLOW_LOOPBACK_FETCH=1` ON THE DEV SERVER (like gate-kick-quiet
 // and gate-refresh). Without it the fixture fetch is rejected as an SSRF target
-// and every add fails with "forbidden target: 127.0.0.1".
-import { createServer } from 'node:http'
+// and every add fails with "forbidden target".
 
 import { MongoClient } from 'mongodb'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
+import { listenOnLoopback } from './lib/feed-fixture.mjs'
 import { assert, failures, gateSetup, sleep } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
@@ -55,7 +54,6 @@ const ADMIN = {
 // not a boundary value), and each item gets a distinct `<updated>` date so the
 // seed floor's ranking logic is exercised on real ordering rather than tied
 // timestamps.
-const FIXTURE_PORT = 39291
 const FIXTURE_ITEM_COUNT = 40
 
 const fixtureAtom = (feedId, title, count) => `<?xml version="1.0" encoding="utf-8"?>
@@ -79,7 +77,7 @@ const fixtureAtom = (feedId, title, count) => `<?xml version="1.0" encoding="utf
 const ARS_PATH = '/fixtures/large-a.xml'
 const DF_PATH = '/fixtures/large-b.xml'
 
-const fixture = createServer((req, res) => {
+const fixture = await listenOnLoopback((req, res) => {
   const path = (req.url || '').split('?')[0]
   if (path === ARS_PATH) {
     res.writeHead(200, { 'Content-Type': 'application/atom+xml; charset=utf-8' })
@@ -94,17 +92,11 @@ const fixture = createServer((req, res) => {
   res.writeHead(404)
   res.end()
 })
-try {
-  await new Promise((resolve, reject) => {
-    fixture.once('error', reject)
-    fixture.listen(FIXTURE_PORT, '127.0.0.1', resolve)
-  })
-} catch (err) {
-  console.error(`gate-post-limit: could not bind 127.0.0.1:${FIXTURE_PORT} (${err.code || err.message})`)
-  process.exit(1)
-}
-const ARS = `http://127.0.0.1:${FIXTURE_PORT}${ARS_PATH}`
-const DF = `http://127.0.0.1:${FIXTURE_PORT}${DF_PATH}`
+// Three host names for one server, so an add does not wait for the one before it. See
+// `feed-fixture.mjs`.
+const ARS = `${fixture.origins[0]}${ARS_PATH}`
+const DF = `${fixture.origins[1]}${DF_PATH}`
+const ARS_OPML = `${fixture.origins[2]}${ARS_PATH}`
 
 // ⚠ THIS WAITS FOR THE BACKGROUND JOB, and every assertion in this file depends
 // on that. The seeding IS the thing under test here, and seeding now happens
@@ -253,8 +245,13 @@ const forceFullRefetch = async (matcher) => {
     method: 'POST',
     headers: { Authorization: `JWT ${adminToken}` },
   })
-  await sleep(2500)
-  const ingested = await itemsForFeed(/large-a/)
+  // The refresh runs after its answer, so wait until the whole backlog is in. A backlog
+  // that never arrives fails the precondition below.
+  let ingested = 0
+  for (let i = 0; i < 100 && ingested < FIXTURE_ITEM_COUNT; i++) {
+    await sleep(100)
+    ingested = await itemsForFeed(/large-a/)
+  }
   const afterPoll = await feedUnreadCount(adminToken, /large-a/)
   assert(
     ingested > 10,
@@ -354,7 +351,7 @@ await purgeFeed(/large-b/)
 // --- OPML path, including that the choice survives the background job -------
 {
   await purgeFeed(/large-a/)
-  const opml = `<?xml version="1.0"?><opml version="1.0"><head><title>gate</title></head><body><outline text="News"><outline type="rss" text="Ars" xmlUrl="${ARS}"/></outline></body></opml>`
+  const opml = `<?xml version="1.0"?><opml version="1.0"><head><title>gate</title></head><body><outline text="News"><outline type="rss" text="Ars" xmlUrl="${ARS_OPML}"/></outline></body></opml>`
   const started = await appPost('/app-feeds/import-opml', adminToken, { opml, postLimit: 10 })
   assert(started.json?.ok === true, `OPML import accepted (${started.status})`)
   const importId = started.json?.importId
@@ -365,10 +362,10 @@ await purgeFeed(/large-b/)
   assert(doc.json?.postLimit === 10, `the import doc stores the chosen postLimit (got ${doc.json?.postLimit})`)
 
   let done = false
-  for (let i = 0; i < 60 && !done; i++) {
+  for (let i = 0; i < 240 && !done; i++) {
     const d = await api('GET', `/opml-imports/${importId}`, { token: adminToken })
     done = d.json?.status === 'done'
-    if (!done) await sleep(1000)
+    if (!done) await sleep(250)
   }
   assert(done, 'OPML import job completed')
   const n = await itemsForFeed(/large-a/)
@@ -376,7 +373,7 @@ await purgeFeed(/large-b/)
 }
 } finally {
   await mongo.close()
-  await new Promise((r) => fixture.close(r))
+  await fixture.close()
 }
 
 if (failures > 0) {

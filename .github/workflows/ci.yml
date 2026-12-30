@@ -126,10 +126,18 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+  # Two runners, each with half of the test FILES. The suite is limited by the
+  # processor, so one runner cannot make it much shorter. Vitest picks the halves by
+  # hashing each file's path, so they are not equal in time.
   unit:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      # A red half must not cancel the other: each one covers different files.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
@@ -137,7 +145,7 @@ jobs:
       # names in `.env.example` (eng-pipeline#53). CI holds no age key and no
       # `.env`, and the unit tests read no app value, so this job names none.
       - name: Unit tests
-        run: pnpm exec vitest run
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The production build, and the gates that read source or build output only.
   build:
@@ -297,6 +305,22 @@ jobs:
           # wrapper, and CI holds no age key (eng-pipeline#51, #53). The job env
           # above names every value the server needs.
           node scripts/dev.mjs > /tmp/dev.log 2>&1 &
+          # The first request to a route in the dev server compiles it, and every
+          # guarded script asks for these two before it does anything else. So ask for
+          # both in the background as soon as the server listens, while Mongo may still
+          # be starting. Payload waits up to 30 seconds for Mongo, and after a failed
+          # attempt the next request connects again. So a failure here is not a
+          # verdict: the scripts below ask for the same routes and do judge them.
+          (
+            set +e
+            for _ in $(seq 1 180); do
+              if nc -z localhost 3000; then break; fi
+              sleep 0.5
+            done
+            curl -s --max-time 60 -o /dev/null http://localhost:3000/api/health &
+            curl -s --max-time 60 -o /dev/null -X POST http://localhost:3000/app-feeds/import-opml &
+            wait
+          ) > /dev/null 2>&1 < /dev/null &
           for _ in $(seq 1 180); do
             code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/login || true)
             if [ "$code" = "200" ]; then exit 0; fi
@@ -334,15 +358,6 @@ jobs:
           echo "Mongo and Mailpit did not become ready (mailpit=$mail mongo=$db)" >&2
           docker compose -f docker-compose.dev.yml -p riverbed ps >&2
           exit 1
-      # The first request to a route in the dev server compiles it. Lane mismatch used
-      # to pay for these two one after the other, so ask for both at once here. The
-      # answers do not matter (the import is a 401 with no token) and a failure here
-      # is not a verdict: the gates below ask for the same routes and do judge them.
-      - name: Compile the API routes the gates use
-        run: |
-          curl -s --max-time 60 -o /dev/null -w "health %{http_code} %{time_total}s\n" http://localhost:3000/api/health &
-          curl -s --max-time 60 -o /dev/null -w "import %{http_code} %{time_total}s\n" -X POST http://localhost:3000/app-feeds/import-opml &
-          wait
       # The lane guard, proven by being MADE TO FAIL. It points BASE_URL and
       # MONGODB_URL at different lanes on purpose and asserts the refusal, which is
       # the only way a guard is ever shown to work: a guard that has never failed

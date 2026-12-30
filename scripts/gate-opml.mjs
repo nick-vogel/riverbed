@@ -34,15 +34,17 @@ const fixture = await serveFeedFixtures({
   [`${dir}/top-level.xml`]: atomFeed({ id: 'gate-opml-top', title: 'Gate Opml Top Level' }),
   [`${dir}/escaped-query.xml`]: atomFeed({ id: 'gate-opml-query', title: 'Gate Opml Escaped Query' }),
 })
-const ESCAPED_QUERY_URL = `${fixture.origin}${dir}/escaped-query.xml?tabid=6307&amp;moduleid=8441&amp;maxcount=25`
-const DECODED_QUERY_URL = `${fixture.origin}${dir}/escaped-query.xml?tabid=6307&moduleid=8441&maxcount=25`
+// One host name each, so the three feeds do not wait for each other. See `feed-fixture.mjs`.
+const [comicsOrigin, topLevelOrigin, queryOrigin] = fixture.origins
+const ESCAPED_QUERY_URL = `${queryOrigin}${dir}/escaped-query.xml?tabid=6307&amp;moduleid=8441&amp;maxcount=25`
+const DECODED_QUERY_URL = `${queryOrigin}${dir}/escaped-query.xml?tabid=6307&moduleid=8441&maxcount=25`
 
 const OPML = `<?xml version="1.0"?>
 <opml version="2.0"><head><title>Test</title></head><body>
   <outline text="Comics">
-    <outline type="rss" text="Strip" xmlUrl="${fixture.origin}${dir}/comics.xml"/>
+    <outline type="rss" text="Strip" xmlUrl="${comicsOrigin}${dir}/comics.xml"/>
   </outline>
-  <outline type="rss" text="Top Level" xmlUrl="${fixture.origin}${dir}/top-level.xml"/>
+  <outline type="rss" text="Top Level" xmlUrl="${topLevelOrigin}${dir}/top-level.xml"/>
   <outline type="rss" text="Escaped Query" xmlUrl="${ESCAPED_QUERY_URL}"/>
   <outline type="rss" text="Broken" xmlUrl="https://does-not-exist-${stamp}.invalid/feed"/>
 </body></opml>`
@@ -81,11 +83,11 @@ assert(jobsBefore === jobsAfterBad, 'no job enqueued for rejected upload')
 const first = await (await post('/app-feeds/import-opml', { opml: OPML })).json()
 assert(first.ok && first.importId, 'import accepted and queued')
 let report = null
-for (let i = 0; i < 60 && !report; i++) {
+for (let i = 0; i < 480 && !report; i++) {
   const res = await fetch(`${BASE}/api/opml-imports/${first.importId}`, { headers: { Cookie: cookie } })
   const doc = await res.json()
   if (doc?.status === 'done') report = doc
-  else await sleep(2000)
+  else await sleep(250)
 }
 assert(Boolean(report), 'import job completed')
 assert(report?.skipped === 1 && report?.report?.some((r) => r.status === 'skipped' && /invalid/.test(r.url)), 'broken entry skipped with reason in the report')
@@ -132,11 +134,11 @@ const subsBefore = folderized.docs.length
 const second = await (await post('/app-feeds/import-opml', { opml: OPML })).json()
 assert(second.ok && second.importId, 're-import accepted and queued')
 let report2 = null
-for (let i = 0; i < 60 && !report2; i++) {
+for (let i = 0; i < 480 && !report2; i++) {
   const res = await fetch(`${BASE}/api/opml-imports/${second.importId}`, { headers: { Cookie: cookie } })
   const doc = await res.json()
   if (doc?.status === 'done') report2 = doc
-  else await sleep(2000)
+  else await sleep(250)
 }
 assert(
   report2?.reused === 3 && report2?.skipped === 1,

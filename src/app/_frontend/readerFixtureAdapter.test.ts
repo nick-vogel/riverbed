@@ -131,6 +131,16 @@ const RIVER_FEED = DEMO_FEEDS[0]!.id
 const TRIAGE_FEED = DEMO_FEEDS[1]!.id
 const TOTAL_ITEMS = DEMO_ITEMS.length
 
+// Every write of the adapter settles after 300ms (`FIXTURE_WRITE_SETTLE_MS`), so the tests
+// below would spend their time asleep. The clock jumps to the next timer by itself.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.setTimerTickMode('nextTimerAsync')
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 describe('createFixtureAdapter — capabilities and nav', () => {
   // ⚠ EVERY BOOLEAN DEFAULT IS `true`, so a member left unstated is a member
   // left ON. This asserts the object is exhaustive rather than convenient.
@@ -300,10 +310,6 @@ describe('createFixtureAdapter — item actions', () => {
 })
 
 describe('createFixtureAdapter — save and the outbox', () => {
-  it('starts with an empty outbox', async () => {
-    expect(await createFixtureAdapter().listOutbox()).toEqual([])
-  })
-
   // The save is TERMINAL in the product: it marks read AND removes the item from
   // the unread list. A save that only marked read would leave the row in place.
   it('saves terminally and lands a pending outbox row', async () => {

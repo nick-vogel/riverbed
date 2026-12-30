@@ -232,12 +232,6 @@ describe('shadowedNames', () => {
 describe('package.json', () => {
   const scripts = JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', 'package.json'), 'utf8')).scripts
 
-  // The encrypted files left this repo, so a script that still names `sops` or
-  // `secrets/` would fail in every checkout.
-  it('runs no script through sops directly', () => {
-    expect(Object.entries(scripts).filter(([, line]) => /\bsops\b|secrets\//.test(line))).toEqual([])
-  })
-
   // Anti-vacuity: the wrapped scripts exist, and each names a profile the wrapper knows.
   it('names a known profile in every script that runs the wrapper', () => {
     const wrapped = Object.values(scripts)

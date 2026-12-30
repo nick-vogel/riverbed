@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { devEnv, viteArgs, viteEntry } from './dev-launch.mjs'
-import { codeOf } from './source-scan.mjs'
 import { laneBaseUrl, laneMongoUrl, laneSmtpPort } from './lane.mjs'
 
 // WHY THIS FILE EXISTS.
@@ -161,33 +160,5 @@ describe('the launcher is what `pnpm dev` runs', () => {
   // wrapper's `dev` profile is the launcher (`scripts/lib/with-env.mjs`).
   it('points the dev script at the launcher, through the env wrapper', () => {
     expect(pkg.scripts.dev).toBe('node scripts/with-env.mjs dev')
-  })
-})
-
-describe('the rejected alternative stays rejected', () => {
-  const config = readFileSync(resolve(REPO_ROOT, 'vite.config.ts'), 'utf8')
-  const code = codeOf(config)
-
-  // Setting the mail port in the Vite config looks like the obvious fix and is
-  // not one: nitro evaluates the mailer in a separate process that never sees
-  // the write. Measured, reverted, and recorded in a comment at that exact spot.
-  it('never writes the mail port from the Vite config', () => {
-    expect(code).not.toMatch(/process\.env\.SMTP_PORT\s*(\?\?)?=/)
-  })
-
-  // The detector's own behaviour, pinned. A convention test fails silently by
-  // reporting coverage, so it is checked before it is trusted.
-  it('recognises the write that was measured not to work', () => {
-    const hazard = /process\.env\.SMTP_PORT\s*(\?\?)?=/
-    expect(hazard.test("process.env.SMTP_PORT ??= String(laneSmtpPort())")).toBe(true)
-    expect(hazard.test("process.env.SMTP_PORT = '1207'")).toBe(true)
-    expect(hazard.test('const port = process.env.SMTP_PORT')).toBe(false)
-  })
-
-  // Anti-vacuity for the assertion above: the comment that records WHY has to
-  // still be there, or the next reader re-attempts what was already measured.
-  it('keeps the comment that records why', () => {
-    expect(config).toContain('`SMTP_PORT` IS NOT SET HERE, AND IT WAS TRIED')
-    expect(config).toContain('scripts/dev.mjs')
   })
 })

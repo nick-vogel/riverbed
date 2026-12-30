@@ -68,6 +68,8 @@ const fixture = await serveFeedFixtures({
   [PATHS.page]: pageNaming(PATHS.discovered),
   [PATHS.discovered]: atomFeed({ id: 'gate-poll-discovered', title: 'Gate Poll Discovered' }),
 })
+// One host name each, so the three feeds do not wait for each other. See `feed-fixture.mjs`.
+const [sharedOrigin, conditionalOrigin, pageOrigin] = fixture.origins
 const cleanupRun = onExitCleanupFixtures({
   feeds: new RegExp(`/gate-poll-${stamp}/|gate-poll-(skip|broken)-${stamp}\\.invalid`),
   users: new RegExp(`^gate-poll-[ab]-${stamp}@`),
@@ -131,16 +133,16 @@ assert(noAuth.status === 401 || noAuth.status === 403, `cron route rejects a req
 
 // Setup: A subscribes to the three reference feeds; B also subscribes to
 // the shared one (AC 14 shared-feed check).
-const shared = await addFeed(cookieA, `${fixture.origin}${PATHS.shared}`)
-const conditional = await addFeed(cookieA, `${fixture.origin}${PATHS.conditional}`)
-const discovered = await addFeed(cookieA, `${fixture.origin}${PATHS.page}`)
+const shared = await addFeed(cookieA, `${sharedOrigin}${PATHS.shared}`)
+const conditional = await addFeed(cookieA, `${conditionalOrigin}${PATHS.conditional}`)
+const discovered = await addFeed(cookieA, `${pageOrigin}${PATHS.page}`)
 assert(shared.ok && conditional.ok && discovered.ok, `A subscribed to all three reference feeds (shared=${shared.ok} conditional=${conditional.ok} discovered=${discovered.ok})`)
 assert(
   Boolean(shared.feedId && conditional.feedId && discovered.feedId),
   `and all three report a feed id, which every assertion below is keyed on (${shared.feedId}, ${conditional.feedId}, ${discovered.feedId})`,
 )
 
-const sharedB = await addFeed(cookieB, `${fixture.origin}${PATHS.shared}`)
+const sharedB = await addFeed(cookieB, `${sharedOrigin}${PATHS.shared}`)
 // The `Boolean(shared.feedId)` conjunct keeps this from degrading to
 // `undefined === undefined`, which is how the same assertion in gate-subs and
 // gate-kick-refresh went silently vacuous.

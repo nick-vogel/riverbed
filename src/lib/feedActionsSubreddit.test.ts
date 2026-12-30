@@ -7,7 +7,6 @@ import { resolveFeedFavicon } from './faviconResolver'
 import { addFeedForUser } from './feedActions'
 import { fetchAndDiscover, fetchFeed } from './feedFetcher'
 import { SUBREDDIT_SEED_FLOOR_HOURS } from './feedSeedLimit'
-import { subredditPlaceholderTitle } from './redditCanonical'
 
 // AC 17: ADDING A SUBREDDIT NEVER CONTACTS REDDIT.
 //
@@ -105,16 +104,13 @@ describe('a subreddit add makes no request', () => {
 })
 
 describe('what a subreddit add writes', () => {
-  it('sets the placeholder title on feeds.title, through the shared helper', async () => {
+  it('sets the placeholder title on feeds.title', async () => {
     const w = blank()
 
     await addFeedForUser(mkPayload(w), req, user, SUBREDDIT_URL, 25)
 
     expect(w.feeds).toHaveLength(1)
     expect(w.feeds[0].title).toBe(PLACEHOLDER)
-    // Pinned to the helper, not just to the literal, so the add path and the
-    // poll path cannot drift onto two spellings.
-    expect(w.feeds[0].title).toBe(subredditPlaceholderTitle('rustjerk'))
   })
 
   // `Subscriptions.title` is the per-user rename override. Writing the

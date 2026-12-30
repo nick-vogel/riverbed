@@ -60,10 +60,9 @@ describe('slot occurrences', () => {
 
 describe('redditNextDueAt — no live rate limit', () => {
   it('stamps the plain next slot', () => {
-    const now = mostRecentSlotOccurrence('feed-abc', at('2026-08-06T12:00:00.000Z'))
-    expect(redditNextDueAt('feed-abc', now, false).getTime()).toBe(
-      nextSlotOccurrence('feed-abc', now).getTime(),
-    )
+    // This id's slot is 01:20 UTC.
+    const next = redditNextDueAt('feed-abc', at('2026-08-06T01:20:00.000Z'), false)
+    expect(next.toISOString()).toBe('2026-08-07T01:20:00.000Z')
   })
 })
 
@@ -90,11 +89,8 @@ describe('redditNextDueAt — the bounded retry', () => {
   it('lets the slot win when the candidate would land later', () => {
     // Poll instant late in the slot day: the candidate (slot + 6h) is already
     // behind us, so `min` never applies and the slot is the answer.
-    const S = mostRecentSlotOccurrence(id, at('2026-08-06T12:00:00.000Z'))
-    const lateInDay = plus(S, 20 * HOUR)
-    expect(redditNextDueAt(id, lateInDay, true).getTime()).toBe(
-      nextSlotOccurrence(id, lateInDay).getTime(),
-    )
+    const next = redditNextDueAt(id, at('2026-08-06T21:20:00.000Z'), true)
+    expect(next.toISOString()).toBe('2026-08-07T01:20:00.000Z')
   })
 
   // The hot-loop guard, and the reason it is strictly-greater rather than

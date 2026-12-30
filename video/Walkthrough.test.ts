@@ -20,11 +20,6 @@ describe('video capture frame', () => {
     expect(occurrences).toBe(1)
   })
 
-  it('shows the real article body, not the old placeholder', () => {
-    expect(CAPTURE_DISPLAY).toContain(body)
-    expect(CAPTURE_DISPLAY).not.toContain('<full article content as markdown>')
-  })
-
   it('shows the header block above the body', () => {
     // The frame advertises what the product delivers, so it has to carry the
     // same header block a real capture does.

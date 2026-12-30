@@ -754,12 +754,10 @@ describe('restoreRemovedRow — the reconciler that puts a failed row back', () 
 
 describe('the coalescing keys', () => {
   // Two writes that share a key queue behind each other, so every item and every
-  // field group needs its own.
+  // field group needs its own. Tests 7 and 10 hold the mark and preference keys apart.
   it.each([
-    ['mark, per item', markKey('a'), markKey('b')],
     ['save, per item', saveKey('a'), saveKey('b')],
     ['mark against save', markKey('a'), saveKey('a')],
-    ['preference, per field', userPrefKey('a', 'theme'), userPrefKey('a', 'density')],
     ['feed rename against move', subscriptionKey('a', 'title'), subscriptionKey('a', 'folder')],
     ['subscription, per feed', subscriptionKey('a', 'title'), subscriptionKey('b', 'title')],
     ['folder rename, per folder', folderNameKey('a'), folderNameKey('b')],
