@@ -1,8 +1,9 @@
-import * as LucideIcons from 'lucide-react'
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowRight, Check, createLucideIcon, Lock, MousePointerClick, Waves } from 'lucide-react'
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { RenderedBlock } from '../functions/marketingPage.functions'
 import { checkNever } from '../lib/assertNever'
+import type { LucideIconShapes } from '../lib/lucideIcon'
 import { op } from '../lib/op'
 import { asVoidHandler } from '@/lib/asVoidHandler'
 import { useEarlyText } from '@/hooks/use-early-text'
@@ -12,10 +13,12 @@ import { useEarlyText } from '@/hooks/use-early-text'
 // accent. Colors/spacing come from the shared Tailwind tokens (globals.css), not
 // inline styles (AC 6) and not a private palette. Wave geometry + the river-to-ember
 // current (the brand's expressive moments) live as CSS in globals.css (`.rb-*`).
-const Icon = ({ name }: { name?: string | null }) => {
-  if (!name) return null
-  const Cmp = (LucideIcons as unknown as Record<string, React.ComponentType<{ size?: number }>>)[name]
-  return Cmp ? <Cmp size={20} /> : null
+
+// An icon the CMS names. The server sends its shapes, because looking a name up here would
+// need the whole icon library in the browser.
+const Icon = ({ icon }: { icon: LucideIconShapes | null }) => {
+  const Drawn = useMemo(() => icon && createLucideIcon(icon.name, icon.node), [icon])
+  return Drawn && <Drawn size={20} />
 }
 
 // Scroll-reveal: fades + rises a section in as it enters the viewport. The visual
@@ -377,7 +380,7 @@ function DeepDiveVisual({ visual }: { visual: 'feeds' | 'keep' | 'vault' }) {
         {visual === 'vault' && (
           <div className="w-full max-w-[300px] rounded-lg border border-border bg-background px-4 py-4 shadow-lg">
             <div className="mb-3 flex items-center gap-2">
-              <LucideIcons.Waves className="h-[18px] w-[18px] text-primary" />
+              <Waves className="h-[18px] w-[18px] text-primary" />
               <span className="text-[13px] font-semibold text-foreground">vault</span>
             </div>
             {['reading/', '  the-web-we-lost.md', '  slower-software.md', 'design/', '  type-that-lasts.md', 'tech/', '  own-your-feeds.md'].map(
@@ -463,7 +466,7 @@ export function MarketingBlocks({ blocks }: { blocks: RenderedBlock[] }) {
                           className="inline-flex items-center gap-2 rounded-lg bg-primary px-7 py-3.5 text-base font-semibold text-primary-foreground shadow-sm transition-transform hover:-translate-y-0.5 hover:opacity-95"
                         >
                           {block.ctaLabel}
-                          <LucideIcons.ArrowRight className="h-4 w-4" />
+                          <ArrowRight className="h-4 w-4" />
                         </a>
                       )}
                       {/* Points at /demo, not the on-page video. The StoryBrand brief rests the
@@ -475,12 +478,12 @@ export function MarketingBlocks({ blocks }: { blocks: RenderedBlock[] }) {
                         href="/demo"
                         className="inline-flex items-center gap-2 rounded-lg border border-border px-6 py-3.5 text-base font-semibold text-foreground transition-colors hover:bg-accent"
                       >
-                        <LucideIcons.MousePointerClick className="h-4 w-4" />
+                        <MousePointerClick className="h-4 w-4" />
                         Try it yourself
                       </a>
                     </div>
                     <div className="mt-8 flex items-center gap-2.5 text-sm text-muted-foreground">
-                      <LucideIcons.Lock className="h-4 w-4 text-ember-strong" />
+                      <Lock className="h-4 w-4 text-ember-strong" />
                       No account, no email.
                     </div>
                   </div>
@@ -512,7 +515,7 @@ export function MarketingBlocks({ blocks }: { blocks: RenderedBlock[] }) {
                           className="flex items-center gap-4 rounded-xl border border-border bg-card p-5 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm"
                         >
                           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
-                            <Icon name={f.icon} />
+                            <Icon icon={f.icon} />
                           </span>
                           <span className="text-lg font-medium">{f.label}</span>
                         </li>
@@ -640,7 +643,7 @@ export function MarketingBlocks({ blocks }: { blocks: RenderedBlock[] }) {
                               <span
                                 className={`mt-0.5 flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full ${emberRow ? 'bg-[color-mix(in_oklab,var(--ember)_22%,transparent)] text-ember-strong' : 'bg-accent text-primary'}`}
                               >
-                                <LucideIcons.Check className="h-3.5 w-3.5" />
+                                <Check className="h-3.5 w-3.5" />
                               </span>
                               {p}
                             </li>
@@ -728,7 +731,7 @@ export function MarketingBlocks({ blocks }: { blocks: RenderedBlock[] }) {
                       {block.items.map((item, j) => (
                         <div key={j} data-testid="capability-item">
                           <span className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-primary">
-                            <Icon name={item.icon} />
+                            <Icon icon={item.icon} />
                           </span>
                           <h3 className="text-lg font-bold text-foreground">{item.title}</h3>
                           {item.body && (

@@ -179,6 +179,9 @@ jobs:
         run: node scripts/gate-analytics-inlined.mjs
       - name: Remotion stays out of the bundle
         run: node scripts/gate-video-shared-fixture.mjs
+      # Reads the build above: fails when the whole icon library reaches the browser.
+      - name: Icon library stays on the server
+        run: node scripts/gate-icon-library.mjs
       # The reader's module boundary (AC 1, AC 3, AC 4(a), AC 26(a), AC 27).
       # Browserless, database-free and server-free: it shells out to
       # measure-module-graph.mjs and asserts the manifest against the measured
