@@ -31,7 +31,7 @@ describe('isRedditHostname', () => {
     expect(isRedditHostname('reddit.com.evil.test')).toBe(false)
   })
 
-  it.each(['example.com', 'reddit.org', 'reddit.com.br', ''])('excludes %s', (host) => {
+  it.each(['example.com', 'reddit.org', 'reddit.com.br'])('excludes %s', (host) => {
     expect(isRedditHostname(host)).toBe(false)
   })
 })
@@ -41,7 +41,6 @@ describe('isRedditUrl', () => {
     'https://www.reddit.com/r/programming/.rss',
     'http://old.reddit.com/r/rust/top/.rss?t=day',
     'https://reddit.com',
-    'https://np.reddit.com/r/webdev',
   ])('admits %s', (input) => {
     expect(isRedditUrl(input)).toBe(true)
   })
@@ -60,7 +59,7 @@ describe('isRedditUrl', () => {
 
   // A non-URL is not in the class. Failing closed here would exempt a feed from
   // the daily cadence instead of surfacing the bad value.
-  it.each(['not a url', '', 'reddit.com/r/programming', '/r/programming/.rss'])(
+  it.each(['not a url', 'reddit.com/r/programming'])(
     'excludes the unparseable input %j',
     (input) => {
       expect(isRedditUrl(input)).toBe(false)

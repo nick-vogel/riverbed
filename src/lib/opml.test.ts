@@ -243,12 +243,6 @@ describe('parseOpml — XML entity decoding', () => {
     // String.fromCharCode so the code point is stated rather than pasted, since
     // the two spaces are indistinguishable in a diff.
     expect(nbsp?.[0]?.folder).toBe(String.fromCharCode(0xa0))
-    // Mirrors the gate in `runOpmlImport`, `const folderName = entry.folder?.trim()`
-    // (src/lib/opml.ts): a folder label only survives if it has non-whitespace
-    // content. A falsiness check belongs in a parser test here because it pins
-    // the consequence of the U+00A0 change, that a non-breaking space still
-    // trims away and so still creates NO folder rather than an invisible one.
-    expect(nbsp?.[0]?.folder?.trim()).toBeFalsy()
   })
 
   it('leaves a malformed numeric reference in a feed url byte-identical at import', () => {

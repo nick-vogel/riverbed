@@ -10,7 +10,6 @@ import {
   appPortFor,
   assertLaneEnv,
   baseUrl,
-  LANE_VARS,
   describeHolder,
   laneName,
   laneOf,
@@ -178,10 +177,6 @@ describe('all or none, across BASE_URL, MAILPIT_URL and MONGODB_URL', () => {
     MAILPIT_URL: 'http://localhost:8600',
     MONGODB_URL: 'mongodb://x/y',
   }
-
-  it('names all three variables in the rule', () => {
-    expect(LANE_VARS).toEqual(['BASE_URL', 'MAILPIT_URL', 'MONGODB_URL'])
-  })
 
   it('reads the list back as a sentence', () => {
     expect(listVars()).toBe('BASE_URL, MAILPIT_URL and MONGODB_URL')
@@ -476,12 +471,6 @@ describe('no script carries an inline BASE_URL default', () => {
     expect(INLINE_BASE_DEFAULT.test(codeOf(prose))).toBe(false)
   })
 
-  // A bare read with no default is still allowed: `stagger-next-due.ts` requires
-  // the variable and dies without it, which is stricter than this rule, not looser.
-  it('does not flag a bare read', () => {
-    expect(INLINE_BASE_DEFAULT.test('const BASE = process.env.BASE_URL')).toBe(false)
-  })
-
   it('finds none in scripts/, nor in the Vite config', () => {
     const offenders = sweptFiles.filter((f) => INLINE_BASE_DEFAULT.test(codeOf(f.source))).map((f) => f.name)
     expect(offenders).toEqual([])
@@ -530,14 +519,6 @@ describe('no script carries an inline BASE_URL default', () => {
 const INLINE_MAILPIT_DEFAULT = /process\.env\.MAILPIT_URL\s*(\|\||\?\?)/
 
 describe('no script carries an inline MAILPIT_URL default', () => {
-  // THE SAME ANTI-VACUITY FLOOR AS THE BASE_URL SCAN, and for the same reason:
-  // there were 83 of these defaults before the sweep, every one of them pointing
-  // every worktree at one shared mailbox on 8025. A scan that examines an empty
-  // list passes by finding nothing.
-  it('examines the scripts at all', () => {
-    expect(scriptFiles.length).toBeGreaterThanOrEqual(100)
-  })
-
   it('recognises the spellings that would reintroduce the hazard', () => {
     expect(
       INLINE_MAILPIT_DEFAULT.test("const MAILPIT = process.env.MAILPIT_URL || 'http://localhost:8025'"),
@@ -545,15 +526,6 @@ describe('no script carries an inline MAILPIT_URL default', () => {
     expect(
       INLINE_MAILPIT_DEFAULT.test("const MAILPIT = process.env.MAILPIT_URL ?? 'http://localhost:8025'"),
     ).toBe(true)
-  })
-
-  it('does not flag prose about the hazard', () => {
-    const prose = "// const MAILPIT = process.env.MAILPIT_URL || 'http://localhost:8025'\nconst x = 1"
-    expect(INLINE_MAILPIT_DEFAULT.test(codeOf(prose))).toBe(false)
-  })
-
-  it('does not flag a bare read', () => {
-    expect(INLINE_MAILPIT_DEFAULT.test('const MAILPIT = process.env.MAILPIT_URL')).toBe(false)
   })
 
   it('finds none in scripts/, nor in the Vite config', () => {

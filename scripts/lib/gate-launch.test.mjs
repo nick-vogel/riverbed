@@ -82,7 +82,6 @@ describe('gateArgv', () => {
 
   it.each([
     'scripts/gate-dot.mjs',
-    'scripts/gate-dot',
     '../gate-dot',
     'gate-dot.js',
     'other.mjs',

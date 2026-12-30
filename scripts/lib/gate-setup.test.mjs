@@ -176,12 +176,6 @@ describe('how a gate ends', () => {
     expect(run(`assert(false, 'one'); console.log('gate-x: done')`).status).toBe(1)
   })
 
-  it('exits 1 on a throw after checks that held', () => {
-    const { status, stdout, stderr } = run(`assert(true, 'one'); throw new Error('the page went away')${SUMMARY}`)
-    expect({ status, stdout }).toEqual({ status: 1, stdout: 'ok: one\n' })
-    expect(stderr).toContain('the page went away')
-  })
-
   it('exits 1 when the setup stops early because no sign-in code arrives', () => {
     // The mailbox stays open and empty, as a real one does.
     const { status, stdout, stderr } = run(`

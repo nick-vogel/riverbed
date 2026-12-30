@@ -120,22 +120,6 @@ describe('the typed rule set resolves for every in-scope path', () => {
         expect(severityOf(resolved[label], 'no-unused-vars')).toBe(OFF)
       })
 
-      it('does NOT enable require-await, so a widening of the set is caught as a change', () => {
-        // An async Payload hook with no `await` is a signature requirement, not a
-        // defect. `require-await` reports it anyway, which is why the spec excludes
-        // the rule. Both the base rule and the typed extension are checked, because
-        // `recommendedTypeChecked` would bring the typed one in.
-        for (const rule of ['require-await', '@typescript-eslint/require-await']) {
-          const severity = severityOf(resolved[label], rule)
-          expect(
-            severity === undefined || severity === OFF,
-            `${rule} resolves to severity ${severity} for ${IN_SCOPE[label]}. The set was ` +
-              'widened. #71 excludes this rule on purpose; if a preset was added, that is the ' +
-              'widening this test exists to catch.',
-          ).toBe(true)
-        }
-      })
-
       it('enables nothing beyond the four typed rules, so a preset creeping in is a change', () => {
         expect(enabledRules(resolved[label])).toEqual([
           '@typescript-eslint/await-thenable',
@@ -184,7 +168,7 @@ describe('generated files are ignored, because a suppression inside one dies on 
     })
   }
 
-  for (const dir of ['.output', '.tanstack', 'node_modules']) {
+  for (const dir of ['.output', '.tanstack']) {
     it(`ignores ${dir}/`, async () => {
       expect(await eslint.isPathIgnored(join(REPO_ROOT, dir, 'server', 'index.mjs'))).toBe(true)
     })

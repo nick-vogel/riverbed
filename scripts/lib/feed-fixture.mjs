@@ -1,12 +1,17 @@
 // Feeds served from loopback, for a gate that needs a publisher.
 //
 // A gate that reads a live publisher goes red when that publisher changes or is
-// down, and it cannot run in CI. This serves the same answers from 127.0.0.1.
+// down, and it cannot run in CI. This serves the same answers from loopback.
 //
 // ⚠ THE DEV SERVER NEEDS `ALLOW_LOOPBACK_FETCH=1`. Without it every add fails with
-// "forbidden target: 127.0.0.1".
+// "forbidden target".
 //
 // The port is whatever the system hands out, so two lanes can run at once.
+//
+// ONE SERVER, THREE HOST NAMES. The app leaves two seconds between two fetches from the
+// same host name (`PER_HOST_SPACING_MS` in `src/lib/feedFetcher.ts`), so a gate whose
+// feeds all sit on one name spends most of its time in that gap. `origins` gives three
+// names for the same routes. Every one is on loopback, so the purge rules know it.
 import { createServer } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -37,14 +42,49 @@ export const pageNaming = (feedPath) =>
   `<!doctype html><html><head><title>Fixture page</title><link rel="alternate" type="application/atom+xml" href="${feedPath}"></head><body></body></html>`
 
 /**
+ * Answer on 127.0.0.1 and ::1 at ONE port. `localhost` resolves to either one,
+ * depending on the machine. The system picks the port for the first and the second has
+ * to take the same, so a port that is busy there is given back and another one tried.
+ */
+export const listenOnLoopback = async (answer, tries = 10) => {
+  const listen = (port, host) =>
+    new Promise((resolve, reject) => {
+      const server = createServer(answer)
+      server.once('error', reject)
+      server.listen(port, host, () => resolve(server))
+    })
+  const stop = (server) =>
+    new Promise((resolve) => {
+      server.close(resolve)
+      server.closeAllConnections()
+    })
+  const v4 = await listen(0, '127.0.0.1')
+  const { port } = v4.address()
+  try {
+    const v6 = await listen(port, '::1')
+    return {
+      port,
+      /** The same routes under three host names, so three feeds do not wait for each other. */
+      origins: [`http://127.0.0.1:${port}`, `http://localhost:${port}`, `http://[::1]:${port}`],
+      /** Resolves once both sockets are closed, kept-alive connections included. */
+      close: () => Promise.all([stop(v4), stop(v6)]),
+    }
+  } catch (err) {
+    await stop(v4)
+    if (err.code !== 'EADDRINUSE' || tries <= 1) throw err
+    return listenOnLoopback(answer, tries - 1)
+  }
+}
+
+/**
  * Serve `routes` (a pathname to its body, or to `{ body, delayMs }` for a publisher
- * that answers late) on 127.0.0.1. An unknown path is a 404.
+ * that answers late) on loopback. An unknown path is a 404.
  *
  * Every answer carries an ETag, and a request that sends it back gets a 304, as a
  * real publisher does.
  */
 export const serveFeedFixtures = async (routes) => {
-  const server = createServer(async (req, res) => {
+  const answer = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://fixture')
     const route = routes[pathname]
     if (route === undefined) {
@@ -59,19 +99,7 @@ export const serveFeedFixtures = async (routes) => {
       return
     }
     res.writeHead(200, { 'Content-Type': body.startsWith('<!doctype') ? HTML : ATOM, ETag: etag }).end(body)
-  })
-  await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const origin = `http://127.0.0.1:${server.address().port}`
-  return {
-    origin,
-    /** Resolves once the socket is closed, kept-alive connections included. */
-    close: () =>
-      new Promise((resolve) => {
-        server.close(resolve)
-        server.closeAllConnections()
-      }),
   }
+  const { origins, close } = await listenOnLoopback(answer)
+  return { origin: origins[0], origins, close }
 }

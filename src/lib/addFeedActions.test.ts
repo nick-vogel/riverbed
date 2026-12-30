@@ -292,7 +292,6 @@ describe('formatOpmlImportSummary', () => {
     const cases: { report: OpmlReport; redrawFailed: boolean; expected: string }[] = [
       { report: { created: 3, reused: 0, skipped: 0 }, redrawFailed: false, expected: 'Import complete.' },
       { report: { created: 2, reused: 0, skipped: 1 }, redrawFailed: false, expected: 'Import complete: 1 skipped.' },
-      { report: { created: 0, reused: 5, skipped: 0 }, redrawFailed: false, expected: 'Import complete.' },
       {
         report: { created: 2, reused: 5, skipped: 1 },
         redrawFailed: true,

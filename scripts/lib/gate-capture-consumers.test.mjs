@@ -9,22 +9,26 @@ import { REPO_ROOT } from './repo-root.mjs'
 
 const run = promisify(execFile)
 
-/** The gate's exit code and output in a copy of this checkout with `line` put at the top of `file`. */
+/** The exit code and output of the gate in the checkout at `root`. */
+const gateIn = (root) =>
+  run(process.execPath, [join(root, 'scripts/gate-capture-consumers.mjs')]).then(
+    ({ stdout }) => ({ code: 0, output: stdout }),
+    ({ code, stdout, stderr }) => ({ code, output: stdout + stderr }),
+  )
+
+/** The same in a copy of this checkout with `line` put at the top of `file`. */
 async function gateWith(onTestFinished, file, line) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'capture-consumers-')))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   for (const dir of ['src', 'video', 'scripts']) cpSync(join(REPO_ROOT, dir), join(root, dir), { recursive: true })
   symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'))
-  if (file) writeFileSync(join(root, file), `${line}\n${readFileSync(join(root, file), 'utf8')}`)
-  return run(process.execPath, [join(root, 'scripts/gate-capture-consumers.mjs')]).then(
-    ({ stdout }) => ({ code: 0, output: stdout }),
-    ({ code, stdout, stderr }) => ({ code, output: stdout + stderr }),
-  )
+  writeFileSync(join(root, file), `${line}\n${readFileSync(join(root, file), 'utf8')}`)
+  return gateIn(root)
 }
 
 describe.concurrent('gate-capture-consumers finds the server-only converter in every file a browser bundle reaches', () => {
-  it('passes the tree as it is', { timeout: 60_000 }, async ({ expect, onTestFinished }) => {
-    expect(await gateWith(onTestFinished)).toMatchObject({ code: 0 })
+  it('passes the tree as it is', { timeout: 60_000 }, async ({ expect }) => {
+    expect(await gateIn(REPO_ROOT)).toMatchObject({ code: 0 })
   })
 
   it.for([

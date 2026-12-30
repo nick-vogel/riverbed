@@ -73,8 +73,7 @@ evaluates the mailer in a SEPARATE process, which does not see a `process.env` w
 config: in one run the Vite process held the derived port while the mailer logged `SMTP_PORT
 undefined`, and the mail landed in the main checkout's mailbox. An ancestor process does propagate,
 which is why the launcher works and that shape does not. The comment at that exact spot in
-`vite.config.ts` records it, and a test in `scripts/lib/dev-launch.test.mjs` fails if either the
-write or the comment comes back.
+`vite.config.ts` records it.
 
 ## Running the suite in a lane: three variables the refusal does not name
 

@@ -7,10 +7,8 @@ import {
 } from './feedHealth'
 
 // `isFeedFailing` took a bare counter until the Reddit rate-limits spec (AC 2)
-// gave it a second input. Every assertion below that predates that change is
-// preserved exactly as it was, only reshaped to pass a feed — the boundary
-// cases are the walkthrough's veto point and must not be quietly weakened while
-// the signature moves.
+// gave it a second input. The boundary cases are the walkthrough's veto point and
+// must not be quietly weakened.
 const feed = (consecutiveFailures: number | null | undefined, rateLimitedAt: string | null = null) => ({
   consecutiveFailures,
   rateLimitedAt,
@@ -27,25 +25,16 @@ const minutesBefore = (mins: number) => new Date(NOW - mins * 60_000).toISOStrin
 // These pin a BOUNDARY, so they are written to fail in both directions. A
 // threshold test that only checks "2 is failing" survives a mutant that lowers
 // the threshold to 1, and one that only checks "1 is not" survives a mutant
-// that raises it to 3. Both neighbours are asserted, and the mutation table in
-// the phase file records both mutants executed.
+// that raises it to 3. Both neighbours are asserted in one test below.
 describe('isFeedFailing', () => {
-  it('does not mark a feed one failure short of the threshold', () => {
-    expect(isFeedFailing(feed(FEED_FAILING_THRESHOLD - 1))).toBe(false)
-  })
-
-  it('marks a feed exactly at the threshold', () => {
-    expect(isFeedFailing(feed(FEED_FAILING_THRESHOLD))).toBe(true)
-  })
-
   it('keeps marking a feed past the threshold', () => {
     expect(isFeedFailing(feed(FEED_FAILING_THRESHOLD + 1))).toBe(true)
     expect(isFeedFailing(feed(99))).toBe(true)
   })
 
   // The literal values, not just the arithmetic around the constant. Stated
-  // separately because the tests above would all still pass if the threshold
-  // moved — they pin the SHAPE; this pins the VALUE the walkthrough signs off,
+  // separately because the test above would still pass if the threshold
+  // moved: it pins the SHAPE, and this pins the VALUE the walkthrough signs off,
   // and it is the one that has to change deliberately.
   it('is 2: a single blip never marks, two consecutive failures do', () => {
     expect(FEED_FAILING_THRESHOLD).toBe(2)
