@@ -351,3 +351,42 @@ export function listWindowFloor(docs: { publishedAt?: string | null }[], limit: 
 
 ## Verdict
 **Not ready to merge.** 8 proven breaks: **4 MEDIUM** (Findings 1–4, all introduced by this branch, merge blockers) and **4 LOW** (Findings 5–8: 2 introduced, 1 pre-existing exposed, 1 pre-existing untouched; follow-ups). Fix Findings 1–4 before opening or merging the PR.
+
+## Remediation: 2026-12-30
+
+Scope: Findings 1 to 4 only. Findings 5 to 8 are LOW and were left out of this pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `aa4caf6` a refresh that a failed reload overtook cleared the read articles later on | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx -t "when that reload fails"` | 0 new, 1 existing comment corrected | proved by execution |
+| 2 (MEDIUM) | `d3ba9a1` new articles landed above the screen when every article on it had gone; rework `13c4544`; comment follow-up `3b74844` | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx src/app/_frontend/readerReload.test.ts -t "has gone\|down is gone\|down is left\|rows before are left"` | 0 new, 1 existing doc comment corrected | half-fixed, then fixed after the rework |
+| 3 (MEDIUM) | `bac7839` unread articles with no date left the screen when an import filled the answer; rework `8f401d2` | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx -t "with no date on screen\|only read ones that stay"` | 1 in `reader.tsx`, 2 in the test file | fixed, with 1 LOW introduced; fixed after the rework |
+| 4 (MEDIUM) | `c217d45` a late failed mark brought an article back after Mark all read or an unsubscribe | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx -t "stay away when such a mark fails"` | 0 | fixed; a LOW count mismatch is under Known regressions |
+| 5 to 8 (LOW) | not worked | | | deferred, outside this pass |
+
+After the last fix: 166 test files and 2,350 tests pass, and typecheck and lint pass. In `repro/adversarial.repro.test.tsx`, the 5 cases for Findings 1 to 4 pass, and the 4 for Findings 5 to 8 still fail, as expected. No live Mongo or browser gate was run, `gate-retirement.mjs` included.
+
+### Known regressions, deferred
+
+- **LOW:** after a refresh with marks still unanswered and then Mark all read, marks that fail late leave the sidebar with a count over an empty list, until the next read of All. Seen after `c217d45`, verdict "the sidebar shows unread articles over an empty list". The wrong count is older: before that commit the count was the same, with the articles listed beside it. Not fixed because it is larger than one line: `mark`'s rollback (`reader.tsx`, `adjustUnreadCount(markedFeedId, -countDelta)`) gives its count back whatever came after the mark, and stopping that needs a rule of its own.
+
+### Rework briefs
+
+- **Finding 2.** Achieve: when a reload nobody asked for leaves none of the old articles, the new list starts at its first one, so none lands above the screen. Preserve: an empty answer places nothing, and a surviving article on, below or above the screen is placed as in `d3ba9a1`. Proof: `readerKeepRead.test.tsx` "when the whole list has gone", in the list and the grid.
+- **Finding 3.** Achieve: a complete answer that ends in a dated article never reads as capped, even when an article arrives between the server's list read and its count. Preserve: an answer at its limit that ends in an undated article still reads as capped, and `listWindowFloor` stays as it is. Proof: `readerKeepRead.test.tsx` "are the only read ones that stay".
+
+### Open items from the verify pass
+
+None was fixed, because each is outside the four briefs.
+
+- **LOW, already there:** Mark all read does not cancel a refresh that is still waiting for its answer. The old answer puts the list back, and holds the unanswered marks again.
+- **LOW, already there, from reading only:** an answer for one feed or folder carries no `totalUnread`. One that reaches its limit of 5,000 and ends in an undated article still reads as complete.
+- **LOW, accepted:** the arrival race of the Finding 3 rework remains for a list that ends in an undated article. An article read elsewhere can stay until the next reload.
+- **LOW, cosmetic, already there:** a grid that reloads while another view is open reopens 16 px down, past its top padding. No article is hidden.
+
+### Approach decisions, added in this round
+
+- The newest list read owns `dropReadRef`: it clears it when it lands and when it fails, whoever asked for it.
+- `placeAfterReload` keeps an old offset only for an article found from the screen down. Any other article goes to the top of the screen with `where: null`, as the refresh branch does for a new one.
+- The reader decides whether an answer is capped. `listWindowFloor` keeps its null for an undated end, because the new-items probe needs it.
+- A route that takes a feed's or a scope's articles off the list also takes them out of `heldBackRef`, before any early return on the list itself.
