@@ -547,6 +547,39 @@ describe('the articles read by scrolling', () => {
     expect(isDimmed('a4')).toBe(false)
   })
 
+  it.each([
+    [
+      'the list is at the top',
+      ['new1', 'a0', 'a1', 'a2', 'a3', 'a4', 'a5'],
+      async () => {
+        stored.push(article('new1', 1_000))
+        await refresh()
+        expect(list()!.scrollTop).toBe(0)
+      },
+    ],
+    [
+      'another view is open',
+      ['a0', 'a1', 'a2', 'a3', 'a4', 'a5'],
+      async () => {
+        await refresh()
+        await click(screen.getByTestId('nav-outbox'))
+        expect(list()).toBeNull()
+      },
+    ],
+  ])('all come back unread when several such marks fail together while %s', async (_name, expected, refreshAndLeave) => {
+    await mount()
+    const waiting: (() => void)[] = []
+    answerMark = () => new Promise((resolve) => waiting.push(() => resolve(Response.json({ ok: false }, { status: 500 }))))
+    await scrollTo(5 * ROW + 20)
+    await refreshAndLeave()
+    expect(waiting).toHaveLength(5)
+    waiting.forEach((answer) => answer())
+    await advance(50)
+    if (!list()) await click(screen.getByTestId('feed-row-all'))
+    expect(mounted().slice(0, expected.length)).toEqual(expected)
+    expect(expected.filter(isDimmed)).toEqual([])
+  })
+
   it('can still be marked unread, which keeps the article on the next refresh', async () => {
     await readFive()
     await scrollTo(0)

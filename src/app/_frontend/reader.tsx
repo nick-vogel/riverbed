@@ -4239,8 +4239,8 @@ function ReaderPage() {
     // nothing here is exactly what this code did before the advance existed.
     if (viewRef.current === 'history') return
     // Read BEFORE the row is gone, which is what makes a successor findable at
-    // all. Both callers QUEUE their `setItems` filter, and this mirror holds the
-    // last RENDERED list, so the removed row is still present here whether the
+    // all. Both callers QUEUE their `setItems` filter, and only a render or
+    // `replaceItems` moves this mirror, so the removed row is still present here whether the
     // call sits above or below that filter. The ordering is therefore explicit
     // rather than lucky: reading after React had flushed would leave nothing to
     // compute a successor from, and the advance would no-op in silence.
@@ -4477,11 +4477,17 @@ function ReaderPage() {
       setItems(next)
       alongside?.()
     }
+    const applyWithoutFlush = () => {
+      if (selection) selectedIdRef.current = selection.id
+      itemsRef.current = next
+      visibleItemsRef.current = nextRows
+      apply()
+    }
 
     const screen = readScreen(rows)
     if (!screen) {
       if (refresh) putAboveRef.current.clear()
-      apply()
+      applyWithoutFlush()
       return
     }
     const place = placeAfterReload({
@@ -4512,7 +4518,7 @@ function ReaderPage() {
           moved: true,
         }
       }
-      apply()
+      applyWithoutFlush()
       return
     }
 
