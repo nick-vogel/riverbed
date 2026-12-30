@@ -28,6 +28,7 @@ import { op } from '../../lib/op'
 import { UNGROUPED_FOLDER } from '../../lib/ungroupedFolder'
 import { AddFeedDialog } from './AddFeedDialog'
 import { EmptyState } from './reader/EmptyState'
+import { FeedIcon } from './reader/FeedIcon'
 import { ReaderActionBar } from './reader/ReaderActionBar'
 import { ReaderArticleSheet } from './reader/ReaderArticleSheet'
 import { ReaderHistoryView } from './reader/ReaderHistoryView'
@@ -6484,9 +6485,7 @@ function ReaderPage() {
                     onClick={() => setSelectedFeed(feed.feedId)}
                     className="flex w-full items-center gap-3 border-b border-border px-6 py-3 text-left transition-colors hover:bg-accent"
                   >
-                    <span aria-hidden className="grid h-5 w-5 flex-none place-items-center overflow-hidden rounded-[5px] bg-muted">
-                      <Rss className="h-3 w-3 text-muted-foreground" />
-                    </span>
+                    <FeedIcon src={feed.faviconUrl} />
                     <span className="min-w-0 flex-1 truncate font-medium">{decodeEntities(feed.feedTitle)}</span>
                     {feed.unreadCount > 0 && <span className="flex-none text-xs tabular-nums text-muted-foreground">{feed.unreadCount}</span>}
                   </button>

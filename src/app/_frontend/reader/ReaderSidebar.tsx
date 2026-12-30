@@ -36,11 +36,11 @@ import {
   MoreVertical,
   Pencil,
   RefreshCw,
-  Rss,
   Trash2,
 } from 'lucide-react'
 import React from 'react'
 import { FailingMark } from '../FailingMark'
+import { FeedIcon } from './FeedIcon'
 import { UNGROUPED_FOLDER } from '../../../lib/ungroupedFolder'
 import {
   DropdownMenu,
@@ -738,10 +738,7 @@ export function ReaderSidebar({
                                 closeDrawerInto('unread')
                               }}
                             >
-                              {/* The same neutral glyph for every feed (riverbed#8).
-                                  A publisher's image appears only where it was
-                                  published, inside an article body. */}
-                              <Rss data-testid="feed-glyph" className="h-4 w-4 shrink-0 text-sidebar-foreground/60" aria-hidden />
+                              <FeedIcon src={feed.faviconUrl} className="h-4 w-4 text-sidebar-foreground/60" />
                               {/* Title takes the free space and ellipsizes; the
                                   count sits in its own in-flow column so any
                                   digit width (10, 104, 436…) is reserved and the
@@ -797,7 +794,7 @@ export function ReaderSidebar({
                               </button>
                             </DropdownMenuTrigger>
                             {/* FeedContextMenu (Claude Design revision): a header
-                                row (glyph + name + unread) above the actions,
+                                row (icon + name + unread) above the actions,
                                 grouped Open/Refresh, Rename/Move/Copy-URL,
                                 Unsubscribe. "Mark all as read" and "Mute feed" from
                                 that design are deliberately NOT wired here — the
@@ -811,7 +808,7 @@ export function ReaderSidebar({
                               onCloseAutoFocus={(e) => e.preventDefault()}
                             >
                               <div className="mb-1 flex items-center gap-2.5 border-b border-border px-2 pb-2 pt-1">
-                                <Rss className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                                <FeedIcon src={feed.faviconUrl} />
                                 <div className="min-w-0">
                                   <p className="truncate text-[0.8rem] font-semibold text-foreground">{feed.feedTitle}</p>
                                   <p className="text-[0.72rem] text-muted-foreground">

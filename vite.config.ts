@@ -42,6 +42,19 @@ export default defineConfig(
           // halves on the theory that they cancelled each other out. They do not,
           // and the resulting tree returned 500 on every request. Read the ⚠ note
           // in `resolve.alias` before touching either half.
+          {
+            // Nitro's dev server takes a request from an `<img>` for a static file and
+            // answers 404 before the route runs, so no feed icon would show in dev. It
+            // decides by this header. The built server does not. Must come before `nitro()`.
+            name: 'riverbed-dev-favicons',
+            apply: 'serve',
+            configureServer(server) {
+              server.middlewares.use((req, _res, next) => {
+                if (req.url?.startsWith('/app-favicons?')) delete req.headers['sec-fetch-dest']
+                next()
+              })
+            },
+          },
           nitro({ traceDeps: ['tslib*'] }),
           {
             // The lane guard for the dev server, and the only place a port can be

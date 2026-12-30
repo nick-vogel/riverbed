@@ -1,4 +1,3 @@
-import { Rss } from 'lucide-react'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Feed, Folder, Subscription } from '../../payload-types'
@@ -9,6 +8,7 @@ import { REFRESH_REDDIT_NOTICE, throttledNoticeFor } from '../../lib/feedSchedul
 import { isRedditUrl } from '../../lib/redditHostClass'
 import { FailingMark } from './FailingMark'
 import { EmptyState } from './reader/EmptyState'
+import { FeedIcon } from './reader/FeedIcon'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -29,6 +29,11 @@ const folderIdOf = (s: Sub) => (s.folder && typeof s.folder === 'object' ? s.fol
 
 function displayTitle(sub: Sub): string {
   return sub.title || sub.feed?.title || sub.feed?.url || 'Untitled feed'
+}
+
+function faviconUrlOf(sub: Sub): string | null {
+  const domain = sub.feed?.domain
+  return domain && typeof domain === 'object' ? (domain.url ?? null) : null
 }
 
 export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
@@ -214,7 +219,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <Rss className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+            <FeedIcon src={faviconUrlOf(s)} />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-semibold text-foreground">{displayTitle(s)}</span>

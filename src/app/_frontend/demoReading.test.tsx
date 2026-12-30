@@ -118,25 +118,26 @@ describe('stories are text', () => {
     expect(story.querySelectorAll('img')).toHaveLength(0)
   })
 
-  it('marks every feed in the sidebar with the same neutral glyph', async () => {
+})
+
+describe('feeds have their own icon', () => {
+  it('in the sidebar, and never from another site', async () => {
     await renderDemo()
 
     for (const feed of ['The Verge', 'Ars Technica']) {
-      const row = screen.getByTitle(feed)
-      expect(within(row).getByTestId('feed-glyph')).toBeTruthy()
-      expect(row.querySelectorAll('img')).toHaveLength(0)
+      const icon = within(screen.getByTitle(feed)).getByTestId('feed-favicon')
+      expect(icon.getAttribute('src')).toMatch(/^data:/)
     }
   })
 
-  it('uses the glyph in a feed\'s menu too', async () => {
+  it("in a feed's menu", async () => {
     control.folderEditing = true
     await renderDemo()
     fireEvent.keyDown(screen.getByRole('button', { name: 'Manage The Verge' }), { key: 'Enter' })
 
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByText('The Verge')).toBeTruthy()
-    expect(menu.querySelectorAll('svg').length).toBeGreaterThan(0)
-    expect(menu.querySelectorAll('img')).toHaveLength(0)
+    expect(within(menu).getByTestId('feed-favicon')).toBeTruthy()
   })
 })
 
@@ -163,7 +164,7 @@ describe('saving from an open article', () => {
     const words = within(saved).getByText(WORDS, { selector: 'p' })
     const title = within(saved).getByText(STORY, { selector: 'p' })
     expect(words.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(saved.querySelectorAll('img')).toHaveLength(0)
+    expect(within(saved).getByTestId('feed-favicon')).toBeTruthy()
   })
 
   it('leaves the Enter that accepts an input-method word to the input method', async () => {

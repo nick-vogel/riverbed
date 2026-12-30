@@ -1,8 +1,9 @@
 // Phase 2 (UI overhaul) Step 11 gate: feed favicons, domain-deduped (AC 24).
 // Subscribing a real feed resolves + stores its site's favicon server-side as a
 // first-party, same-origin upload keyed by registrable domain (eTLD+1); a second
-// feed on the same domain reuses the one blob; the sidebar draws one neutral
-// glyph for every feed, with a favicon or without; and a refresh past the TTL picks up a changed icon.
+// feed on the same domain reuses the one blob; the sidebar draws it, or a neutral
+// glyph for a feed with none and for an icon that does not load; and a refresh past
+// the TTL picks up a changed icon.
 // The SSRF guard blocks loopback/private origins, so this uses REAL public
 // favicons (as the suite already does with arstechnica), and simulates "the
 // origin changed its icon" by repointing the stored sourceUrl for the (e) check.
@@ -148,7 +149,8 @@ const otpLogin = async (page, email) => {
 }
 
 const browser = await chromium.launch({ headless: true })
-const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+// The service worker would fetch the icon itself, where `page.route` cannot refuse it.
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' })
 const page = await ctx.newPage()
 await otpLogin(page, `gate-fav-${stamp}@riverbed.test`)
 
@@ -209,34 +211,34 @@ const unread2 = await ctx.request.get(`${BASE}/app-reader/unread`).then((r) => r
 const noRow = unread2.folders.flatMap((f) => f.feeds).find((x) => x.feedId === String(noFeed))
 assert(noRow && !noRow.faviconUrl, '(d) a feed with no resolvable favicon has no faviconUrl')
 
-// UI render check: the sidebar draws the SAME neutral glyph for the feed that has
-// a favicon and the one that has none, and no publisher image for either
-// (riverbed#8). The favicon pipeline still runs; the reader stopped drawing it.
+// UI render check: the sidebar draws the stored icon, and the neutral glyph for the
+// feed that has none (riverbed#81).
+const drawnIcons = () =>
+  page.evaluate(
+    (feedIds) =>
+      feedIds.map((id) => {
+        const row = document.querySelector(`[data-testid="feed-row"][data-feed-id="${id}"]`)
+        const icon = row?.querySelector('[data-testid="feed-favicon"]')
+        return {
+          icon: Boolean(icon?.complete && icon.naturalWidth > 0 && icon.getBoundingClientRect().width),
+          glyph: Boolean(row?.querySelector('[data-testid="feed-glyph"]')?.getBoundingClientRect().width),
+        }
+      }),
+    [String(arsFeedId), String(noFeed)],
+  )
 await page.goto(`${BASE}/reader`, { waitUntil: 'networkidle' })
 await sleep(400)
-const drawn = await page.evaluate(
-  (feedIds) =>
-    feedIds.map((id) => {
-      const row = document.querySelector(`[data-testid="feed-row"][data-feed-id="${id}"]`)
-      return {
-        glyph: Boolean(row?.querySelector('[data-testid="feed-glyph"]')?.getBoundingClientRect().width),
-        images: row ? row.querySelectorAll('img').length : -1,
-      }
-    }),
-  [String(arsFeedId), String(noFeed)],
-)
-assert(drawn[0].glyph && drawn[0].images === 0, `(a) the feed WITH a favicon renders the neutral glyph and no image (${JSON.stringify(drawn[0])})`)
-assert(drawn[1].glyph && drawn[1].images === 0, `(d) the feed without one renders the same glyph and no image (${JSON.stringify(drawn[1])})`)
-// Decoded by the browser, in isolation. This is what the sidebar's own <img> used
-// to prove, that the stored bytes are a picture a browser can draw and not merely
-// bytes with an image magic.
-const decodedWidth = await page.evaluate(async (src) => {
-  const img = new Image()
-  img.src = src
-  await img.decode().catch(() => {})
-  return img.naturalWidth
-}, arsRow.faviconUrl)
-assert(decodedWidth > 0, `(a) the browser can decode the favicon the API serves (naturalWidth ${decodedWidth})`)
+const drawn = await drawnIcons()
+assert(drawn[0].icon && !drawn[0].glyph, `(a) the feed WITH a favicon draws it, loaded (${JSON.stringify(drawn[0])})`)
+assert(drawn[1].glyph && !drawn[1].icon, `(d) the feed without one draws the neutral glyph (${JSON.stringify(drawn[1])})`)
+
+// The page is server-rendered, so an icon can fail before React listens for it.
+await page.route('**/app-favicons*', (route) => route.fulfill({ status: 404, body: '' }))
+await page.reload({ waitUntil: 'networkidle' })
+await sleep(400)
+const [broken] = await drawnIcons()
+assert(broken.glyph && !broken.icon, `(d) an icon that does not load becomes the neutral glyph (${JSON.stringify(broken)})`)
+await page.unroute('**/app-favicons*')
 
 // ---- (e) refresh past the TTL picks up a changed icon ----
 const arsDomainDoc = domainsArs.json.docs[0]
