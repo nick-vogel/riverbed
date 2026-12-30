@@ -743,6 +743,17 @@ describe('the articles read by scrolling', () => {
     expect(isDimmed('a3')).toBe(true)
   })
 
+  it('are the only read ones that stay, even when an article arrives while the server answers', async () => {
+    layout = 'grid'
+    await mount()
+    await startAdd()
+    readOnServer.add('a35')
+    // The server counts beside its list read, so the total can include an article the list missed.
+    answerList = () => Response.json({ ...page(null), totalUnread: page(null).items.length + 1 })
+    await nextPoll()
+    expect(mounted().at(-1)).toBe('a34')
+  })
+
   it('take the feed name that a rename gives them', async () => {
     await readFive()
     stored = stored.map((a) => (a.feedId === 'feed-1' ? { ...a, feedTitle: 'Renamed' } : a))

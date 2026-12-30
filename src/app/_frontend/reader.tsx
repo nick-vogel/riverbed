@@ -1265,7 +1265,8 @@ function ReaderPage() {
         if (sorted) foldersRef.current = sorted
         // An answer at its limit that ends in an article with no date has no `windowFloor`.
         const capped =
-          typeof j?.windowFloor === 'string' || (typeof j?.totalUnread === 'number' && fresh.length < j.totalUnread)
+          typeof j?.windowFloor === 'string' ||
+          (!fresh.at(-1)?.publishedAt && typeof j?.totalUnread === 'number' && fresh.length < j.totalUnread)
         const next = refresh
           ? withoutLateMarks(fresh)
           : mergeReload(withFeedTitles(itemsRef.current, fresh, sorted), fresh, staysWhenRead, capped)
