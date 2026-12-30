@@ -170,13 +170,17 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Production build
         run: pnpm build
-      # The gates in this job need no server, no database and no browser. They read
-      # source, git or build output only, so they cost seconds, and they catch
-      # failures that are silent, which no human reviewer detects. The CI
+      # The gates in this job need no database and no browser, and only "Built server
+      # ends" boots anything. The others read source, git or build output only. They cost
+      # seconds, and they catch failures that are silent, which no human reviewer detects. The CI
       # gates that need a server or a database run in the `app` and `request` jobs
       # below. See each script's own header.
       - name: Analytics inlined
         run: node scripts/gate-analytics-inlined.mjs
+      # The one step here that boots the build. It needs no database: a listener that never
+      # answers stands in for Mongo. About two seconds.
+      - name: Built server ends when it is told to stop
+        run: node scripts/gate-clean-exit.mjs
       - name: Remotion stays out of the bundle
         run: node scripts/gate-video-shared-fixture.mjs
       # The reader's module boundary (AC 1, AC 3, AC 4(a), AC 26(a), AC 27).

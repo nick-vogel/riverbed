@@ -30,6 +30,7 @@ import { defaultLexical } from '@/fields/defaultLexical'
 import { health } from './endpoints/health'
 import { addFeedHandler, importOpmlHandler, pollFeedsHandler, scopeRefreshHandler } from './lib/jobTasks'
 import { PROCESSING_LEASE_MS } from './lib/pollJobRecovery'
+import { trackRunningWork } from './lib/runningWork'
 import { getServerSideURL } from './utilities/getURL'
 import { chooseDbAdapter } from './lib/dbAdapterChoice'
 import { assertCloudStorageConfig, isCloudStorageEnabled, s3FileURL } from './lib/storage'
@@ -208,7 +209,9 @@ export default buildConfig({
                   const { recoverBeforeRun } = await import('./lib/pollJobRecovery')
                   await recoverBeforeRun(req.payload, req)
                 }
-                return endpoint.handler(req)
+                // Tracked, because the caller can hang up while the poll still runs, and a
+                // server that is told to stop would then see no open request.
+                return trackRunningWork(Promise.resolve(endpoint.handler(req)))
               },
             }
           : endpoint,

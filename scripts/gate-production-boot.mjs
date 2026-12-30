@@ -38,7 +38,8 @@
 // the regression check that the SDK still resolves without them.
 //
 // NOT IN CI, deliberately. It needs a full production build, and every pull request
-// already pays three minutes for the one it has.
+// already pays three minutes for the one it has. The one part CI does run is the stop:
+// `gate-clean-exit.mjs` needs no database, and runs beside that build.
 //
 // Usage, from this worktree, after `pnpm build`:
 //
@@ -48,6 +49,8 @@ import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { describeStop, slowMailServer, stopAndTime, withSignalHandling } from './lib/clean-exit.mjs'
+import { versionsCollectionForSlug } from './lib/collection-taxonomy.mjs'
 import {
   describeHolder,
   laneBaseUrl,
@@ -216,7 +219,7 @@ const DUMMY_S3 = {
 // lane-scoped keeps the inherited value and falls back only to boot the process at
 // all.
 const childEnv = {
-  ...process.env,
+  ...withSignalHandling(process.env),
   NODE_ENV: 'production',
   PORT: String(port),
   MONGODB_URL: mongo,
@@ -264,6 +267,16 @@ if (wantS3) {
     `--s3 supplies every variable src/lib/storage.ts requires (missing: ${absent.join(', ') || 'none'})`,
   )
 }
+
+// This gate's own mail server, and not the lane's Mailpit: it is slow on purpose, so the
+// stop at the end lands while a mail is being sent (riverbed#126).
+const mail = await slowMailServer({ delayMs: 1_500 })
+Object.assign(childEnv, {
+  SMTP_HOST: '127.0.0.1',
+  SMTP_PORT: String(mail.port),
+  SMTP_USER: '',
+  WAITLIST_NOTIFY_TO: 'operator@example.com',
+})
 
 // --- boot --------------------------------------------------------------------
 
@@ -388,6 +401,42 @@ assert(rendered(root), 'the application root returns a rendered page')
 const admin = await probe('/admin')
 assert(admin.status === 200, `the admin panel answers 200 (got ${admin.status})`)
 assert(rendered(admin), 'the admin panel returns a rendered page')
+
+// --- the stop (riverbed#126) -------------------------------------------------
+//
+// A signup, then SIGTERM while its two mails are being sent. Nothing sends them again, so
+// the server has to finish them. Then it has to end by itself: the requests above opened
+// the database, and its sockets used to keep the process alive until Docker killed it.
+//
+// The signup also proves that the two halves share one list. The build bundles
+// `src/lib/runningWork.ts` more than once, and only a real build shows that.
+const signup = `gate-waitlist-stop-${Date.now()}@example.com`
+// An address of its own, so that repeated runs do not spend one hourly allowance.
+const visitorIp = `gate-production-boot-${Date.now()}`
+const joined = await fetch(`${origin}/app-waitlist`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'cf-connecting-ip': visitorIp },
+  body: JSON.stringify({ email: signup, sourcePage: '/' }),
+}).then((res) => res.status, (err) => err.message)
+assert(joined === 200, `a waitlist signup is accepted (got ${joined})`)
+for (let i = 0; i < 100 && mail.counts.started === 0; i++) await new Promise((r) => setTimeout(r, 50))
+assert(
+  mail.counts.started === 1 && mail.counts.delivered === 0,
+  `the stop comes while the first mail is being sent (${mail.counts.started} started, ${mail.counts.delivered} delivered)`,
+)
+
+const stopped = await stopAndTime(server)
+const afterMail = Math.round(performance.now() - mail.counts.lastAt)
+assert(mail.counts.delivered === 2, `the stopping server still sends both mails (${mail.counts.delivered} of 2)`)
+assert(stopped.signal === null && stopped.code === 0, `it then ends by itself with code 0 (${describeStop(stopped)})`)
+assert(afterMail < 2_000, `it ends in under 2 seconds after the last mail (${afterMail}ms)`)
+mail.close()
+
+const cleaner = new MongoClient(mongo)
+const row = await cleaner.db().collection('waitlists').findOneAndDelete({ email: signup })
+if (row) await cleaner.db().collection(versionsCollectionForSlug('waitlist')).deleteMany({ parent: row._id })
+await cleaner.db().collection('waitlistLimits').deleteOne({ ip: visitorIp })
+await cleaner.close()
 
 if (failures) dumpLog()
 await stop()

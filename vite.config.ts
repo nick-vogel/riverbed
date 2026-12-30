@@ -20,8 +20,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig(
   withPayload(
-    ({ pluginOptions }) =>
+    ({ env, pluginOptions }) =>
       ({
+        // Build only: the dev server stops by itself, as it did before (riverbed#126).
+        nitro: { plugins: env.command === 'build' ? ['./src/lib/cleanExitPlugin.ts'] : [] },
         plugins: [
           workerSource(),
           rsc(pluginOptions.rsc),

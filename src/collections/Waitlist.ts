@@ -1,6 +1,7 @@
 import type { CollectionAfterChangeHook, CollectionBeforeValidateHook, CollectionConfig } from 'payload'
 
 import { isAdmin } from '../access/roles'
+import { trackRunningWork } from '../lib/runningWork'
 import { notifyWaitlistSignup } from '../lib/waitlistEmail'
 
 // Normalization happens on WRITE, not just at the route's check — a
@@ -22,15 +23,19 @@ const normalizeEmail: CollectionBeforeValidateHook = ({ data }) => {
 //
 // NOT awaited. `notifyWaitlistSignup` already swallows its own send failures, and
 // leaving the promise floating keeps two SMTP round trips off the visitor's
-// response, which is the whole of what "non-blocking" buys here.
+// response, which is the whole of what "non-blocking" buys here. It is tracked, so a
+// server that is told to stop still sends it: nothing would send it again.
 export const notifyOnSignup: CollectionAfterChangeHook = ({ doc, operation }) => {
   if (operation !== 'create') return doc
-  void notifyWaitlistSignup({
-    id: String(doc.id),
-    email: String(doc.email),
-    submittedAt: doc.submittedAt,
-    sourcePage: doc.sourcePage,
-  })
+  // Not awaited: see above.
+  void trackRunningWork(
+    notifyWaitlistSignup({
+      id: String(doc.id),
+      email: String(doc.email),
+      submittedAt: doc.submittedAt,
+      sourcePage: doc.sourcePage,
+    }),
+  )
   return doc
 }
 
