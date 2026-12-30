@@ -39,12 +39,6 @@ const emails = {
 // Local runs accumulate IP rate-limit state from earlier gates; start clean.
 await clearLoginLimits(MONGO)
 
-const cookies = {
-  reader1: await cookieLogin(emails.reader1),
-  reader2: await cookieLogin(emails.reader2),
-  admin: await cookieLogin(emails.admin),
-}
-
 const mongo = new MongoClient(MONGO)
 await mongo.connect()
 const db = mongo.db()
@@ -150,6 +144,12 @@ process.on('uncaughtException', async (e) => {
   await mongo.close().catch(() => {})
   process.exit(1)
 })
+
+const cookies = {
+  reader1: await cookieLogin(emails.reader1),
+  reader2: await cookieLogin(emails.reader2),
+  admin: await cookieLogin(emails.admin),
+}
 
 try {
   const r1 = await userIdOf(emails.reader1)
