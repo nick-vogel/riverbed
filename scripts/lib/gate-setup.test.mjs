@@ -30,8 +30,11 @@ beforeEach(async () => {
   server = createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
-    seen.push({ path: req.url, auth: req.headers.authorization, body: body && JSON.parse(body) })
-    if (req.url.startsWith('/api/v1/search')) return res.end(JSON.stringify({ messages: mail }))
+    seen.push({ method: req.method, path: req.url, auth: req.headers.authorization, body: body && JSON.parse(body) })
+    if (req.url.startsWith('/mailbox/api/v1/search')) {
+      const query = new URL(req.url, base).searchParams.get('query')
+      return res.end(JSON.stringify({ messages: query === `to:${EMAIL}` ? mail : [] }))
+    }
     if (req.url === '/auth/sign-in/email-otp') {
       res.setHeader('Set-Cookie', ['session=abc; Path=/; HttpOnly', 'cache=xyz; Path=/'])
       return res.end('{}')
@@ -52,7 +55,7 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve))
 })
 
-const setup = () => gateSetup({ base, mailpit: base })
+const setup = () => gateSetup({ base, mailpit: `${base}/mailbox` })
 
 /**
  * Make each wait for the mail instant, and return the list of them. Every other timer keeps
@@ -86,6 +89,8 @@ describe('api and adminLogin', () => {
     expect(seen[0]).toMatchObject({ path: '/api/feeds', auth: 'JWT jwt-1' })
     expect(await api('GET', '/html')).toEqual({ status: 200, json: null })
     expect(seen[1].auth).toBeUndefined()
+    await api('PATCH', '/feeds/1', { body: { title: 'x' } })
+    expect(seen[2]).toMatchObject({ method: 'PATCH', path: '/api/feeds/1', body: { title: 'x' } })
   })
 
   it('returns the token of a password sign-in, and null when it is refused', async () => {
@@ -199,7 +204,7 @@ describe('the shared count', () => {
       .map((file) => ({ file, code: codeOf(readFileSync(join(REPO_ROOT, 'scripts', file), 'utf8')) }))
       .filter(({ code }) => code.includes("from './lib/gate-setup.mjs'"))
     expect(importers.length).toBeGreaterThan(0)
-    const writes = /\bfailures\s*(\+\+|[-+]=|=[^=])/
+    const writes = /(\+\+|--)\s*failures\b|\bfailures\s*(\+\+|--|[-+*/]=|=[^=>])/
     expect(importers.filter(({ code }) => writes.test(code)).map(({ file }) => file)).toEqual([])
   })
 })
