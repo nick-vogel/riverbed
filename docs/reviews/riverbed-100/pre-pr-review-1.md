@@ -137,3 +137,15 @@ Tests added: 17 (`src/lib/lucideIcon.test.ts`: 15, `src/components/MarketingBloc
 ## Verdict
 
 **Not ready to merge as-is.** One Confirmed **MEDIUM** defect (0 CRITICAL, 0 HIGH, 1 MEDIUM, 0 LOW) blocks the gate: `src/lib/lucideIcon.ts:28-30` scans all 1,914 `dynamicIconImports` keys with a regex on every lookup, which timed out `src/lib/lucideIcon.test.ts:45` in live CI run `52804051446` (`unit (2)` / `checks`). Fix Finding 1 via `/pr-review-remediate docs/reviews/riverbed-100/pre-pr-review-1.md` and confirm CI is green before merging.
+
+## Remediation: 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `d980994` riverbed#100 pre-PR review 1 finding 1: every icon lookup scanned all 1,914 icon keys | red: `pnpm exec vitest run src/lib/lucideIcon.test.ts --testTimeout=1500` timed out in the 5,730-export test. After: 585 to 996 ms in 10 timed runs, against 2,459 to 3,651 ms in 6 timed runs of the old code, all on a laptop with a load average of 25 to 31 | 0 new (the `ArrowDown01` comment moved with its code, as the brief asks) | proved by execution, no agent |
+
+- **One slow run:** the first run after the fix hit the 1,500 ms limit at 1,508 ms. The 10 timed runs after it did not repeat that. A likely reason, not measured: other work on the machine. The real limit is 5,000 ms.
+- **No new test:** the 5,730-export test is the one that failed in CI, so it is the failing test. The 1,500 ms limit was a flag on the command and is not in the repo.
+- **First match kept:** with the `has` guard removed, two tests in `src/lib/lucideIcon.test.ts` failed (the `ArrowDown01` case and the 5,730-export test).
+- **Checks after the fix:** `pnpm exec vitest run` (168 files, 2,367 tests), `pnpm typecheck`, `pnpm lint`, `pnpm build` and `node scripts/gate-icon-library.mjs` all pass.
+- **Not checked:** CI on the new head, because the branch is not pushed.
