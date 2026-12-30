@@ -308,14 +308,14 @@ jobs:
           node scripts/dev.mjs > /tmp/dev.log 2>&1 &
           # The first request to a route in the dev server compiles it, and every
           # guarded script asks for these two before it does anything else. So ask for
-          # both now, in the background, as soon as Mongo and the server answer. The
-          # answers do not matter (the import is a 401 with no token) and a failure
-          # here is not a verdict: the scripts below ask for the same routes and do
-          # judge them.
+          # both in the background as soon as the server listens, while Mongo may still
+          # be starting. Payload waits up to 30 seconds for Mongo, and after a failed
+          # attempt the next request connects again. So a failure here is not a
+          # verdict: the scripts below ask for the same routes and do judge them.
           (
             set +e
             for _ in $(seq 1 180); do
-              if nc -z localhost 27019 && nc -z localhost 3000; then break; fi
+              if nc -z localhost 3000; then break; fi
               sleep 0.5
             done
             curl -s --max-time 60 -o /dev/null http://localhost:3000/api/health &
