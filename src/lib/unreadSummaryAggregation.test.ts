@@ -287,7 +287,7 @@ describe('computeUnreadSummary with a scope', () => {
 })
 
 describe('the read history of an unscoped summary', () => {
-  const run = async (scope: { feed?: string } | undefined, failing = false) => {
+  const run = async (scope: { feed?: string } | undefined, failing?: 'both' | 'history') => {
     const { payload, events } = payloadStandIn(store(), { mongo: true })
     if (failing) {
       const refuse = (message: string, ms: number) => async () => {
@@ -295,9 +295,20 @@ describe('the read history of an unscoped summary', () => {
         await new Promise((resolve) => setTimeout(resolve, ms))
         throw new Error(message)
       }
-      // The subscriptions fail first, so nobody is waiting when the history fails.
-      Object.assign(payload, { find: refuse('subscriptions', 1) })
-      Object.assign(payload.db.collections['item-states'], { find: () => ({ lean: refuse('item-states', 10) }) })
+      if (failing === 'both') {
+        // The subscriptions fail first, so nobody is waiting when the history fails.
+        Object.assign(payload, { find: refuse('subscriptions', 1) })
+        Object.assign(payload.db.collections['item-states'], { find: () => ({ lean: refuse('item-states', 10) }) })
+      } else {
+        const { find } = payload
+        Object.assign(payload, {
+          find: async (args: unknown) => {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+            return find(args as never)
+          },
+        })
+        Object.assign(payload.db.collections['item-states'], { find: () => ({ lean: refuse('item-states', 1) }) })
+      }
     }
     const summary = computeUnreadSummary({ payload, req: {} as PayloadRequest, user: { id: USER.toHexString() }, scope })
     return { events, outcome: await summary.then(() => 'answered', (error: Error) => error.message) }
@@ -316,11 +327,26 @@ describe('the read history of an unscoped summary', () => {
     const collect = (reason: unknown) => unhandled.push(reason)
     process.on('unhandledRejection', collect)
     try {
-      const { events, outcome } = await run(undefined, true)
+      const { events, outcome } = await run(undefined, 'both')
       await new Promise((resolve) => setTimeout(resolve, 30))
 
       expect(outcome).toBe('subscriptions')
       expect(events).toContain('start:item-states')
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', collect)
+    }
+  })
+
+  it('still rejects with the history error when subscriptions succeed, with no unhandled rejection', async () => {
+    const unhandled: unknown[] = []
+    const collect = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', collect)
+    try {
+      const { outcome } = await run(undefined, 'history')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+
+      expect(outcome).toBe('item-states')
       expect(unhandled).toEqual([])
     } finally {
       process.off('unhandledRejection', collect)
