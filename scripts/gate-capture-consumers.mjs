@@ -93,11 +93,22 @@ const specifiersOf = (src) =>
     ...src.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g),
     ...src.matchAll(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g),
   ].map((m) => m[1])
-const reachedFrom = (entry) =>
-  execFileSync('node', ['scripts/measure-module-graph.mjs', '--from', entry], { encoding: 'utf8' })
-    .split('\n')
-    .map((l) => /^ {2}(src\/\S+)/.exec(l)?.[1])
-    .filter(Boolean)
+/** Each entry's reachable `src/` files. One call for all of them: a call parses all of `src/`. */
+const reachedFrom = (entries) => {
+  const out = execFileSync(
+    'node',
+    ['scripts/measure-module-graph.mjs', ...entries.flatMap((entry) => ['--from', entry])],
+    { encoding: 'utf8' },
+  )
+  const reached = Object.fromEntries(entries.map((entry) => [entry, []]))
+  let entry
+  for (const l of out.split('\n')) {
+    entry = /^Graph from (\S+)/.exec(l)?.[1] ?? entry
+    const file = /^ {2}(src\/\S+)/.exec(l)?.[1]
+    if (file) reached[entry].push(file)
+  }
+  return reached
+}
 const resolveTs = (base) => ['.ts', '.tsx'].map((ext) => base + ext).find((path) => existsSync(path)) ?? base
 const localImportsOf = (file) =>
   specifiersOf(readFileSync(file, 'utf8'))
@@ -110,17 +121,16 @@ for (const file of videoFiles) {
     if (!videoFiles.includes(path)) videoFiles.push(path)
   }
 }
+const SRC_ENTRIES = [
+  'src/app/_frontend/demo.tsx',
+  'src/app/_frontend/readerFixtureAdapter.ts',
+  'src/app/_frontend/reader.tsx',
+]
+const videoSrcEntries = [...new Set(videoFiles.flatMap(localImportsOf).filter((p) => p.startsWith('src/')))]
+const reached = reachedFrom([...new Set([...SRC_ENTRIES, ...videoSrcEntries])])
 const BROWSER_BUNDLED = {
-  'src/app/_frontend/demo.tsx': reachedFrom('src/app/_frontend/demo.tsx'),
-  'src/app/_frontend/readerFixtureAdapter.ts': reachedFrom('src/app/_frontend/readerFixtureAdapter.ts'),
-  'src/app/_frontend/reader.tsx': reachedFrom('src/app/_frontend/reader.tsx'),
-  'video/Walkthrough.tsx': [
-    ...videoFiles,
-    ...videoFiles
-      .flatMap(localImportsOf)
-      .filter((p) => p.startsWith('src/'))
-      .flatMap(reachedFrom),
-  ],
+  ...Object.fromEntries(SRC_ENTRIES.map((entry) => [entry, reached[entry]])),
+  'video/Walkthrough.tsx': [...videoFiles, ...videoSrcEntries.flatMap((entry) => reached[entry])],
 }
 // Only these two BUILD a capture, so only these two must source the
 // pre-converted field. Asserting it of `demo.tsx` after the rewrite was the

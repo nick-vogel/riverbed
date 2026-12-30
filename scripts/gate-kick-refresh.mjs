@@ -44,11 +44,12 @@ const kick = (cookie, body = {}) =>
 
 const stamp = Date.now()
 const dir = `/gate-kick-${stamp}`
+const FEED_DELAY_MS = 1000
 const fixture = await serveFeedFixtures({
   // Late, so the first kick's outcome is still `pending` when it is read below. Without
   // it, only the app's 2-second spacing per host holds the job, and a slow machine can
   // use that up before the kick.
-  [`${dir}/shared.xml`]: { body: atomFeed({ id: 'gate-kick-shared', title: 'Gate Kick Shared' }), delayMs: 1000 },
+  [`${dir}/shared.xml`]: { body: atomFeed({ id: 'gate-kick-shared', title: 'Gate Kick Shared' }), delayMs: FEED_DELAY_MS },
   [`${dir}/b-only.xml`]: atomFeed({ id: 'gate-kick-b-only', title: 'Gate Kick B Only' }),
 })
 const cleanupRun = onExitCleanupFixtures({
@@ -85,7 +86,7 @@ assert(
 )
 
 // A feed only B holds, so A naming it must be refused.
-const addBOnly = await addFeedAndWait(headerCall(BASE, { Cookie: cookieB }), `${fixture.origin}${dir}/b-only.xml`)
+const addBOnly = await addFeedAndWait(headerCall(BASE, { Cookie: cookieB }), `${fixture.origins[1]}${dir}/b-only.xml`)
 assert(addBOnly.ok, `B subscribed to a feed A does not hold (${addBOnly.status}${addBOnly.error ? `: ${addBOnly.error}` : ''})`)
 assert(Boolean(addBOnly.feedId), 'and that feed has a real id, so the 403 probe below names a feed that exists')
 
@@ -148,7 +149,9 @@ const res1 = await kick(cookieA)
 const elapsed = Date.now() - t0
 const json1 = await res1.json()
 assert(res1.status === 200 && json1.ok, `an authorized kick is accepted (${res1.status})`)
-assert(elapsed < 200, `the kick returns in under 200ms (${elapsed}ms) — the fetch is NOT on the request path`)
+// The feed takes FEED_DELAY_MS to answer, so a kick that waited for the fetch cannot come
+// back sooner. A fixed 200ms was the limit here, and a busy runner missed it by 37ms.
+assert(elapsed < FEED_DELAY_MS, `the kick returns before the feed can answer (${elapsed}ms of ${FEED_DELAY_MS}ms) — the fetch is NOT on the request path`)
 assert(Boolean(json1.jobId), 'the response carries the job id')
 
 const row = await db.collection('payload-jobs').findOne({ _id: new ObjectId(json1.jobId) })

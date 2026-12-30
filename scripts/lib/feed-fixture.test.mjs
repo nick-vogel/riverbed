@@ -27,3 +27,13 @@ describe('a delayed fixture route', () => {
     expect(unchanged.ms).toBeGreaterThanOrEqual(DELAY_MS - 5)
   })
 })
+
+describe('the three host names', () => {
+  it('answer the same route under three different names, whichever family localhost resolves to', async () => {
+    fixture = await serveFeedFixtures({ '/feed.xml': body })
+
+    expect(new Set(fixture.origins.map((origin) => new URL(origin).hostname)).size).toBe(3)
+    const answers = await Promise.all(fixture.origins.map((origin) => fetch(`${origin}/feed.xml`).then((res) => res.text())))
+    expect(answers).toEqual([body, body, body])
+  })
+})

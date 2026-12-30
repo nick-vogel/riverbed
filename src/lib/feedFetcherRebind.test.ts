@@ -50,7 +50,9 @@ import { defaultFetchDeps, fetchFeed } from './feedFetcher'
 // strictly better: a legitimate host behind round-robin DNS keeps working instead
 // of failing whenever the second lookup happens to return a different record.
 
-const PORT = 41_877
+// Chosen by the system in `beforeAll`. A fixed one broke this file whenever two
+// worktrees ran the suite at the same time.
+let PORT = 0
 const HOSTNAME = 'rebind.test'
 
 let v6Server: Server
@@ -86,6 +88,13 @@ const serve = (label: string) =>
     res.end(FEED)
   })
 
+const listen = (label: string, port: number, host: string) =>
+  new Promise<Server>((resolve, reject) => {
+    const server = serve(label)
+    server.once('error', reject)
+    server.listen(port, host, () => resolve(server))
+  })
+
 let priorLoopbackEnv: string | undefined
 
 beforeAll(async () => {
@@ -100,16 +109,19 @@ beforeAll(async () => {
   // does not, and the precondition test below is what proves it took.
   if (!process.env.NODE_ENV) Object.assign(process.env, { NODE_ENV: 'test' })
 
-  v6Server = serve('v6')
-  v4Server = serve('v4')
-  await new Promise<void>((resolve, reject) => {
-    v6Server.once('error', reject)
-    v6Server.listen(PORT, '::1', resolve)
-  })
-  await new Promise<void>((resolve, reject) => {
-    v4Server.once('error', reject)
-    v4Server.listen(PORT, '127.0.0.1', resolve)
-  })
+  // The two families have to share ONE port, or an unpinned connect could not reach the
+  // v4 server. The system picks it for v6, and another is tried when v4 cannot have it.
+  for (let tries = 10; ; tries--) {
+    v6Server = await listen('v6', 0, '::1')
+    PORT = (v6Server.address() as AddressInfo).port
+    try {
+      v4Server = await listen('v4', PORT, '127.0.0.1')
+      break
+    } catch (err) {
+      await new Promise<void>((r) => v6Server.close(() => r()))
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || tries <= 1) throw err
+    }
+  }
 })
 
 afterAll(async () => {
@@ -153,15 +165,6 @@ const realDeps = (lookup: FetchDeps['lookup']): FetchDeps => ({
 // choice is immaterial to what they measure; 'interactive' is stated because a
 // direct call from a test is not the poll cycle.
 describe('DNS rebinding: the validated address is the address connected to', () => {
-  it('both fixture servers are actually up, on the same port in different families', async () => {
-    // Precondition. If either bind silently failed, "the v4 server got nothing"
-    // would pass because it could never get anything.
-    expect((v6Server.address() as AddressInfo).port).toBe(PORT)
-    expect((v4Server.address() as AddressInfo).port).toBe(PORT)
-    expect(v6Server.listening).toBe(true)
-    expect(v4Server.listening).toBe(true)
-  })
-
   it('loopback is permitted in this environment, so both addresses pass validation', async () => {
     // The other precondition, and the one that would make every assertion below
     // vacuous if it broke: with loopback forbidden, the fetch throws before it

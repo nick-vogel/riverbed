@@ -28,6 +28,7 @@
  *   node scripts/measure-module-graph.mjs                 # full report
  *   node scripts/measure-module-graph.mjs --json          # machine-readable
  *   node scripts/measure-module-graph.mjs --from src/app/_frontend/reader/shared.ts
+ *                                                         # repeat --from for several entries
  *
  * What it does NOT do: type resolution. It parses import/export specifiers with a
  * regex, which is enough because every edge that matters here is a static
@@ -53,8 +54,7 @@ const SRC = join(ROOT, 'src')
 
 const args = process.argv.slice(2)
 const JSON_OUT = args.includes('--json')
-const fromIdx = args.indexOf('--from')
-const ONLY_FROM = fromIdx !== -1 ? args[fromIdx + 1] : null
+const ONLY_FROM = args.flatMap((arg, i) => (arg === '--from' ? [args[i + 1]] : []))
 
 const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs']
 
@@ -376,24 +376,26 @@ if (JSON_OUT) {
   process.exit(0)
 }
 
-if (ONLY_FROM) {
-  const r = reach(ONLY_FROM)
-  console.log(`\nGraph from ${ONLY_FROM} — ${r.size} files\n`)
-  for (const [k, path] of [...r.entries()].sort()) {
-    const fx = facts.get(k)
-    // All three network markers, not just `fetch`. This is the mode the Usage
-    // block advertises for tracing one module, so it is what an implementer
-    // reaches for when the boundary check fires — and until 2026-08-10 it printed
-    // a clean line for a module the gate was failing on `useQuery`.
-    const flags = [
-      fx.fetch ? `fetch×${fx.fetch}` : null,
-      fx.useQuery ? `useQuery×${fx.useQuery}` : null,
-      fx.axios ? `axios×${fx.axios}` : null,
-      fx.route ? 'ROUTE' : null,
-      fx.envRead ? `env×${fx.envRead}` : null,
-    ].filter(Boolean)
-    console.log(`  ${k}${flags.length ? '   [' + flags.join(' ') + ']' : ''}`)
-    if (flags.length && path.length > 1) console.log(`      via ${path.join(' → ')}`)
+if (ONLY_FROM.length > 0) {
+  for (const entry of ONLY_FROM) {
+    const r = reach(entry)
+    console.log(`\nGraph from ${entry} — ${r.size} files\n`)
+    for (const [k, path] of [...r.entries()].sort()) {
+      const fx = facts.get(k)
+      // All three network markers, not just `fetch`. This is the mode the Usage
+      // block advertises for tracing one module, so it is what an implementer
+      // reaches for when the boundary check fires — and until 2026-08-10 it printed
+      // a clean line for a module the gate was failing on `useQuery`.
+      const flags = [
+        fx.fetch ? `fetch×${fx.fetch}` : null,
+        fx.useQuery ? `useQuery×${fx.useQuery}` : null,
+        fx.axios ? `axios×${fx.axios}` : null,
+        fx.route ? 'ROUTE' : null,
+        fx.envRead ? `env×${fx.envRead}` : null,
+      ].filter(Boolean)
+      console.log(`  ${k}${flags.length ? '   [' + flags.join(' ') + ']' : ''}`)
+      if (flags.length && path.length > 1) console.log(`      via ${path.join(' → ')}`)
+    }
   }
   process.exit(0)
 }
