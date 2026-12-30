@@ -28,7 +28,7 @@
 
 ## Confirmed Issues
 
-### 1. Dead `SMTP_PORT`/`SMTP_HOST` setup, unused `laneSmtpPort` import, and stale comment in `scripts/gate-production-boot.mjs` - LOW
+### 1. Dead `SMTP_PORT`/`SMTP_HOST` setup, unused `laneSmtpPort` import, and stale comment in `scripts/gate-production-boot.mjs` — LOW
 - **Location:** `scripts/gate-production-boot.mjs:60` and `scripts/gate-production-boot.mjs:230-237` (unconditionally overwritten at `scripts/gate-production-boot.mjs:273-279`)
 - **Attribution:** Introduced - verified with `git show fbb8c4cfe0e599f2ccd58ab9b2abbf75535ad077:scripts/gate-production-boot.mjs` (lines 230-237 were live on `$BASE` before this branch added `Object.assign(childEnv, { SMTP_HOST: '127.0.0.1', SMTP_PORT: String(mail.port), ... })` at lines 274-279 without cleaning up the earlier lines). Violates `leave-the-code-better` and `comments-must-be-load-bearing`.
 - **Real-world trigger:** A maintainer reading `childEnv` at lines 230-237 is told "this gate sends no mail", that `SMTP_PORT` uses `laneSmtpPort()`, and that a named `SMTP_HOST` in the shell wins, when lines 273-279 unconditionally overwrite both with the local `slowMailServer`. No runtime impact because the overwrite always runs before `spawn(...)`; rated LOW.
