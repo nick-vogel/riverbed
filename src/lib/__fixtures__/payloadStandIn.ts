@@ -121,6 +121,7 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
   const events: string[] = []
   /** Every `<collection>.<field>` a query handed back, populated documents included. */
   const loaded = new Set<string>()
+  const stateItemsRead: string[] = []
 
   const timed = async <T>(label: string, run: () => T): Promise<T> => {
     events.push(`start:${label}`)
@@ -190,9 +191,11 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
               base: { Types: { ObjectId } },
               find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => ({
                 lean: () =>
-                  timed('item-states', () =>
-                    (store['item-states'] ?? []).filter((d) => matchesMongo(d, filter)).map((d) => project(d, projection)),
-                  ),
+                  timed('item-states', () => {
+                    const matched = (store['item-states'] ?? []).filter((d) => matchesMongo(d, filter))
+                    stateItemsRead.push(...matched.map((d) => String(d.item)))
+                    return matched.map((d) => project(d, projection))
+                  }),
               }),
             },
           },
@@ -204,6 +207,7 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
     payload: payload as unknown as Payload,
     events,
     loaded,
+    stateItemsRead,
     /** How many times each query ran. */
     ran: () => {
       const totals: Record<string, number> = {}

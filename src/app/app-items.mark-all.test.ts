@@ -65,6 +65,7 @@ const applyItemStateAction = vi.fn(async (..._args: unknown[]) => ({ ok: true })
 const find = vi.fn()
 let payload: Record<string, unknown>
 let ran: () => Record<string, number>
+let stateItemsRead: string[]
 
 const usePayload = ({
   mongo,
@@ -75,8 +76,9 @@ const usePayload = ({
   data?: Store
   readableFeeds?: ObjectId[]
 }) => {
-  const { payload: standIn, ran: queries } = payloadStandIn(data, { mongo })
+  const { payload: standIn, ran: queries, stateItemsRead: statesRead } = payloadStandIn(data, { mongo })
   ran = queries
+  stateItemsRead = statesRead
   const states = standIn.db.collections?.['item-states']
   if (states) Object.assign(states, { bulkWrite })
   find.mockImplementation((args: { collection: string; where: Where; overrideAccess?: boolean; req?: unknown }) => {
@@ -133,7 +135,7 @@ describe('POST /app-items/mark-all', () => {
     const queries = async (scope: object) => {
       usePayload({ mongo: true })
       await post({ action: 'read', ...scope })
-      return ran()['scope-ids'] ?? 0
+      return { scopeIds: ran()['scope-ids'] ?? 0, states: stateItemsRead }
     }
     expect([
       await queries({ feed: floored.toHexString() }),
@@ -141,7 +143,12 @@ describe('POST /app-items/mark-all', () => {
       await queries({}),
       // Not followed, so it widens to every feed.
       await queries({ feed: stranger.toHexString() }),
-    ]).toEqual([1, 1, 0, 0])
+    ]).toEqual([
+      { scopeIds: 1, states: [id('alreadyRead')] },
+      { scopeIds: 1, states: [] },
+      { scopeIds: 0, states: [id('alreadyRead')] },
+      { scopeIds: 0, states: [id('alreadyRead')] },
+    ])
   })
 
   it('writes at most 5,000 items of a scope, and none the access-checked read left out', async () => {

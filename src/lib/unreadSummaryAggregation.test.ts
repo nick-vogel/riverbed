@@ -231,17 +231,18 @@ describe('computeUnreadSummary with a scope', () => {
   it.each([
     // Above the floor, at it, and undated. One was marked unread again, so its
     // state row has no `readAt`, and one was read by somebody else only.
-    ['a feed', { feed: floored.toHexString() }, FEED],
+    ['a feed', { feed: floored.toHexString() }, FEED, 1],
     // Equal dates, newest arrival first.
-    ['a folder', { folder: folder.toHexString() }, FOLDER],
-    ['the feeds in no folder', { folder: UNGROUPED_FOLDER }, ['old-but-unfloored']],
-    ['a feed with no items', { feed: quiet.toHexString() }, []],
-  ])('lists the unread items of %s from the states of its own items', async (_name, scope, expected) => {
-    const { titles, ran } = await read(scope)
+    ['a folder', { folder: folder.toHexString() }, FOLDER, 1],
+    ['the feeds in no folder', { folder: UNGROUPED_FOLDER }, ['old-but-unfloored'], 1],
+    ['a feed with no items', { feed: quiet.toHexString() }, [], 0],
+  ])('lists the unread items of %s from the states of its own items', async (_name, scope, expected, statesRead) => {
+    const { titles, ran, stateItemsRead } = await read(scope)
 
     expect(titles).toEqual(expected)
     // One read of the scope's ids, and states for those ids only.
     expect(ran()).toEqual({ subscriptions: 1, cursor: 1, 'scope-ids': 1, 'item-states': 1, 'list(5000)': 1 })
+    expect(stateItemsRead).toHaveLength(statesRead)
     // An adapter with no Mongoose model still excludes the history, to the same answer.
     expect((await read(scope, { mongo: false })).titles).toEqual(expected)
   })
