@@ -411,3 +411,23 @@ None.
 
 - **Must fix before PR:** Finding 1 (MEDIUM) and Finding 2 (MEDIUM).
 - **Optional / follow-up:** Finding 3 (LOW).
+
+## Remediation — 2026-12-30
+
+Scope: Findings 1 and 2. Finding 3 (LOW) was outside this pass.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `bf5af21` riverbed#101 pre-PR review 1 finding 1: Prove a scoped read loads only the states of its own items | red→green: `node docs/reviews/riverbed-101/repro/prove-test-blind-spots.mjs scoped-states` (SURVIVED, then KILLED). With the mutant applied, both suites fail on their own (4 summary tests, 1 mark-all test) | 0 | proved by execution |
+| 2 (MEDIUM) | `a55468f` riverbed#101 pre-PR review 1 finding 2: Prove a failed history read still surfaces when the subscriptions succeed | red→green: `node docs/reviews/riverbed-101/repro/prove-test-blind-spots.mjs swallow-history` (SURVIVED, then KILLED). Removing the handler altogether also fails the new test | 0 (1 existing comment re-indented) | proved by execution |
+| 3 (LOW) | not worked | n/a | n/a | deferred: below MEDIUM |
+
+Checks on `a55468f`'s tree: full unit suite (167 files, 2,361 tests), `pnpm typecheck`, `pnpm lint` and `node scripts/gate-emdash-oracle.mjs` all pass. No production code changed. No verify agent was used, because both findings are MEDIUM with an executed proof.
+
+### Known regressions, deferred
+
+None.
+
+### Rework briefs
+
+None.
