@@ -473,6 +473,13 @@ export async function computeUnreadSummary(opts: {
 }): Promise<UnreadSummary> {
   const { payload, req, user } = opts
   const { feed: scopeFeed = null, folder: scopeFolder = null } = opts.scope ?? {}
+  const isScoped = Boolean(scopeFeed || scopeFolder)
+
+  // The river needs the whole history whatever the subscriptions say, so it does
+  // not wait for them. A scope does: they decide whether it needs the history.
+  const history = isScoped ? null : readActedItemIds({ payload, req, user })
+  // It is awaited below. This is for when the subscriptions fail first.
+  history?.catch(() => {})
 
   const subs = await payload.find({
     collection: 'subscriptions',
@@ -540,7 +547,6 @@ export async function computeUnreadSummary(opts: {
 
   // Optional scope: a scoped request returns THAT scope's unread items in full
   // (up to a generous cap), instead of the global newest-500 river.
-  const isScoped = Boolean(scopeFeed || scopeFolder)
   const SCOPE_LIMIT = 5000
   const RIVER_LIMIT = 500
 
@@ -580,7 +586,7 @@ export async function computeUnreadSummary(opts: {
       floorByFeed,
       fallback: new Date().toISOString(),
     }),
-    narrowed ? [] : readActedItemIds({ payload, req, user }),
+    narrowed ? [] : (history ?? readActedItemIds({ payload, req, user })),
   ])
 
   const readList = async (

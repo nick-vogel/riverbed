@@ -284,3 +284,45 @@ describe('computeUnreadSummary with a scope', () => {
     expect(summary.cursor).toBe(day(20).toISOString())
   })
 })
+
+describe('the read history of an unscoped summary', () => {
+  const run = async (scope: { feed?: string } | undefined, failing = false) => {
+    const { payload, events } = payloadStandIn(store(), { mongo: true })
+    if (failing) {
+      const refuse = (message: string, ms: number) => async () => {
+        events.push(`start:${message}`)
+        await new Promise((resolve) => setTimeout(resolve, ms))
+        throw new Error(message)
+      }
+      // The subscriptions fail first, so nobody is waiting when the history fails.
+      Object.assign(payload, { find: refuse('subscriptions', 1) })
+      Object.assign(payload.db.collections['item-states'], { find: () => ({ lean: refuse('item-states', 10) }) })
+    }
+    const summary = computeUnreadSummary({ payload, req: {} as PayloadRequest, user: { id: USER.toHexString() }, scope })
+    return { events, outcome: await summary.then(() => 'answered', (error: Error) => error.message) }
+  }
+
+  it('is read beside the subscriptions, and a scope still waits for them', async () => {
+    const startsEarly = ({ events }: { events: string[] }) =>
+      events.indexOf('start:item-states') < events.indexOf('end:subscriptions')
+
+    expect(startsEarly(await run(undefined))).toBe(true)
+    expect(startsEarly(await run({ feed: floored.toHexString() }))).toBe(false)
+  })
+
+  it('leaves no unhandled rejection when both reads fail', async () => {
+    const unhandled: unknown[] = []
+    const collect = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', collect)
+    try {
+      const { events, outcome } = await run(undefined, true)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+
+      expect(outcome).toBe('subscriptions')
+      expect(events).toContain('start:item-states')
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', collect)
+    }
+  })
+})
