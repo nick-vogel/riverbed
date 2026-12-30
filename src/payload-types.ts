@@ -341,9 +341,13 @@ export interface Feed {
   description?: string | null;
   siteUrl?: string | null;
   /**
-   * The registrable-domain favicon record, shared across every feed on the same eTLD+1.
+   * The favicon record of this feed's site, shared by every feed on that site. Blogs on a shared host such as github.io each have their own.
    */
   domain?: (string | null) | Domain;
+  /**
+   * When the background search last looked for this feed's icon and found none. Empty means not tried yet, and those feeds go first.
+   */
+  faviconTriedAt?: string | null;
   /**
    * Final URL after redirects; recorded, never substituted for url.
    */
@@ -387,7 +391,7 @@ export interface Feed {
 export interface Domain {
   id: string;
   /**
-   * Registrable domain (eTLD+1) — the favicon dedup key.
+   * The site this icon belongs to: example.com for an ordinary site, blog.github.io for a blog on a shared host.
    */
   domain: string;
   /**
@@ -1523,6 +1527,7 @@ export interface FeedsSelect<T extends boolean = true> {
   description?: T;
   siteUrl?: T;
   domain?: T;
+  faviconTriedAt?: T;
   resolvedUrl?: T;
   etag?: T;
   lastModified?: T;

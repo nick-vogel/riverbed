@@ -1,6 +1,6 @@
 import type { Payload, Where } from 'payload'
 
-import { getDomain } from 'tldts'
+import { parse } from 'tldts'
 
 // The GENERATED type, not a hand-rolled restatement of the same fields. The
 // local `DomainDoc` that sat here listed six of them and was cast to in four
@@ -16,13 +16,14 @@ import { relId } from './relId'
 import { subscribedFeedIds } from './subscribedFeedIds'
 
 // Favicon resolution + domain-keyed dedup (AC 24). One Domains upload doc per
-// registrable domain (eTLD+1) holds the site's favicon; every feed on that
-// domain references it, so nothing is fetched or stored twice. All Payload
+// site (`siteKey` below) holds the site's favicon; every feed on that
+// site references it, so nothing is fetched or stored twice. All Payload
 // writes run in system context (overrideAccess) — this is never the reader's req.
 
 const TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days; a domain is eligible to revalidate once this old.
 const REVALIDATE_K = 5 // at most this many domains revalidated per poll cycle.
 const BACKFILL_K = 20 // at most this many domain-less feeds resolved per poll cycle.
+const RETRY_MS = 24 * 60 * 60 * 1000 // a feed whose icon was not found waits this long for its next background try.
 
 // Validate the bytes ARE a real image (magic-byte sniff), so a corrupted or
 // HTML-error-page "favicon" can never be stored as if it were valid.
@@ -39,12 +40,63 @@ const sniffImageMime = (buf: Buffer): string | null => {
   return null
 }
 
-const registrableDomain = (url: string): string | null => {
+// Blog hosts that give each blog a subdomain and are not on the Public Suffix List
+// tldts ships. The list has `blogspot.com` but none of Blogspot's country addresses.
+const SHARED_HOSTS = /^(substack|tumblr|wordpress)\.com$|^blogspot\./
+
+/**
+ * The site a URL belongs to, which is what one icon is stored under.
+ *
+ * On an ordinary site that is the registrable domain, so `www.example.com` and
+ * `feeds.example.com` share `example.com`. On a shared host it is the blog's own
+ * subdomain. The host itself, with or without `www.`, keeps its own name.
+ */
+export const siteKey = (url: string): string | null => {
+  let hostname: string
   try {
-    return getDomain(new URL(url).hostname) ?? null
+    hostname = new URL(url).hostname
   } catch {
     return null
   }
+  const icann = parse(hostname)
+  if (!icann.domain || !icann.hostname) return null
+  // `allowPrivateDomains` turns on the part of the list where shared hosts register
+  // themselves (github.io, netlify.app, pages.dev). `isPrivate` says it matched there.
+  const listed = parse(hostname, { allowPrivateDomains: true })
+  const sharedHost = SHARED_HOSTS.test(icann.domain) ? icann.domain : listed.isPrivate ? listed.publicSuffix : null
+  if (!sharedHost) return icann.domain
+
+  const blog = icann.hostname.slice(0, -sharedHost.length).split('.').at(-2)
+  return blog && blog !== 'www' ? `${blog}.${sharedHost}` : sharedHost
+}
+
+/**
+ * Whether a feed is linked to an icon that belongs to its shared host rather than to
+ * its own blog, given the key of the record it is linked to.
+ */
+export const hasSharedHostIcon = (feed: Pick<Feed, 'siteUrl' | 'url'>, recordKey: string): boolean => {
+  const key = siteKey(feed.siteUrl || feed.url)
+  if (!key || key === recordKey) return false
+  // The second half finds a feed whose site has moved off the shared host since.
+  return key.endsWith(`.${recordKey}`) || isSharedHost(recordKey)
+}
+
+const isSharedHost = (key: string): boolean => siteKey(`https://blog.${key}`) !== key
+
+/**
+ * Whether the record of a shared host may hold the icon of one of its blogs, given the
+ * feeds linked to it. Used by `scripts/repair-favicon-links.ts`, which removes such a
+ * record: a feed of the host itself would show that icon, and revalidating the record
+ * asks the same address again.
+ */
+export const holdsABlogsIcon = (
+  { domain, sourceUrl }: Pick<Domain, 'domain' | 'sourceUrl'>,
+  linked: Pick<Feed, 'siteUrl' | 'url'>[],
+): boolean => {
+  if (sourceUrl && siteKey(sourceUrl)?.endsWith(`.${domain}`)) return true
+  // Many hosts serve every blog's icon from one CDN, and then the source does not say
+  // whose it is. With no feed left to tell, a new fetch costs less than a wrong icon.
+  return linked.length === 0 ? isSharedHost(domain) : linked.some((feed) => hasSharedHostIcon(feed, domain))
 }
 
 const ICON_HREF_MAX = 1_024
@@ -111,10 +163,11 @@ const resolveIcon = async (siteUrl: string, scope: FetchScope): Promise<Resolved
   return null
 }
 
-// Ensure the feed's registrable domain has a favicon record and the feed points
-// at it. Find-or-create (dedup by eTLD+1); if the record exists, link the feed
+// Ensure the feed's site has a favicon record and the feed points
+// at it. Find-or-create (dedup by `siteKey`); if the record exists, link the feed
 // and let a stale one revalidate. NEVER throws — a favicon result can never
-// fail a subscribe/refresh.
+// fail a subscribe/refresh. A background try that links no icon is stamped on the
+// feed, which is what sends it to the back of the line in `resolveMissingFavicons`.
 export const resolveFeedFavicon = async (
   payload: Payload,
   // The GENERATED `Feed`, for the same reason `Domain` replaced the local
@@ -134,9 +187,10 @@ export const resolveFeedFavicon = async (
   // it is how the background backfill loop came to claim it was interactive.
   scope: FetchScope,
 ): Promise<void> => {
+  let linked = false
   try {
     const siteUrl = feed.siteUrl || feed.url
-    const domainKey = registrableDomain(siteUrl)
+    const domainKey = siteKey(siteUrl)
     if (!domainKey) return
 
     const existing = await payload.find({
@@ -154,6 +208,7 @@ export const resolveFeedFavicon = async (
       if (String(relId(feed.domain) ?? '') !== String(domainDoc.id)) {
         await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
       }
+      linked = true
       await revalidateDomain(payload, domainDoc, scope)
       return
     }
@@ -180,9 +235,30 @@ export const resolveFeedFavicon = async (
       const again = await payload.find({ collection: 'domains', where: { domain: { equals: domainKey } }, limit: 1, overrideAccess: true })
       domainDoc = again.docs[0]
     }
-    if (domainDoc) await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
+    if (domainDoc) {
+      await payload.update({ collection: 'feeds', id: feed.id, data: { domain: String(domainDoc.id) }, overrideAccess: true })
+      linked = true
+    }
   } catch {
     /* favicon resolution NEVER breaks the caller */
+  } finally {
+    // Only a background try is stamped. An add often fails under the load of a bulk
+    // import, and a stamp there would make those feeds wait a day for the quiet
+    // retry that usually finds the icon.
+    if (!linked && scope === 'background') await stampFaviconTry(payload, feed)
+  }
+}
+
+const stampFaviconTry = async (payload: Payload, feed: Feed): Promise<void> => {
+  try {
+    await payload.update({
+      collection: 'feeds',
+      id: feed.id,
+      data: { faviconTriedAt: new Date().toISOString() },
+      overrideAccess: true,
+    })
+  } catch {
+    /* the feed may have been deleted while its site was being asked */
   }
 }
 
@@ -307,16 +383,24 @@ export const revalidateDueDomains = async (payload: Payload): Promise<void> => {
 // at a time (not under bulk load), so the fetch that failed during import
 // usually succeeds. Bounded to K per call and never throws, so it can ride the
 // poll cycle like revalidateDueDomains. A feed whose site genuinely has no
-// favicon stays domain-less and is retried on a later cycle (bounded, cheap).
+// favicon stays domain-less, goes to the back of the line, and is asked again
+// once RETRY_MS has passed.
 export const resolveMissingFavicons = async (payload: Payload): Promise<number> => {
   try {
     const feedIds = await subscribedFeedIds(payload)
     if (feedIds.length === 0) return 0
-    const missingWhere: Where = { and: [{ id: { in: feedIds } }, { domain: { exists: false } }] }
+    const cutoff = new Date(Date.now() - RETRY_MS).toISOString()
+    const missingWhere: Where = {
+      and: [
+        { id: { in: feedIds } },
+        { domain: { exists: false } },
+        { or: [{ faviconTriedAt: { exists: false } }, { faviconTriedAt: { less_than_equal: cutoff } }] },
+      ],
+    }
 
     // AC 10, selection-time again, and this is the worse of the two traps. A
-    // Reddit feed never resolves a favicon, so it stays domain-less forever and
-    // holds its slot permanently. Once ~20 subreddits exist, BACKFILL_K is fully
+    // Reddit feed is never tried here, so it is never stamped and stays at the
+    // front of the line. Once ~20 subreddits exist, BACKFILL_K is fully
     // occupied and NO other feed in the install is ever backfilled again. See
     // the note in `revalidateDueDomains` for why the count-then-widen shape is
     // needed rather than a `where` clause.
@@ -329,6 +413,9 @@ export const resolveMissingFavicons = async (payload: Payload): Promise<number> 
       collection: 'feeds',
       where: missingWhere,
       limit: BACKFILL_K + redditish.totalDocs,
+      // Mongo sorts a missing or null date before every real one, so the feeds
+      // never tried come first, then the ones tried longest ago.
+      sort: 'faviconTriedAt',
       pagination: false,
       overrideAccess: true,
     })

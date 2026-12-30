@@ -8,7 +8,7 @@ import path from 'node:path'
 
 const FAVICON_DIR = (): string => path.resolve(process.cwd(), 'public/favicons')
 
-// Exactly the shape `faviconResolver` writes: `<registrable-domain>.<ext>`, plus
+// Exactly the shape `faviconResolver` writes: `<site>.<ext>`, plus
 // the `-1` suffix Payload appends when it de-duplicates a filename. An ALLOWLIST
 // rather than a denylist on purpose — a denylist here would have to anticipate
 // `..`, `%2e%2e`, absolute paths, NUL bytes, backslashes and every encoding of
