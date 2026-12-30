@@ -67,10 +67,11 @@ export type ReloadPlace = { id: string; where: string | null }
 /**
  * The row that decides where the screen is after the list was replaced.
  *
- * A reload nobody asked for holds the first row on screen. A refresh goes to the
- * first row that was not above the screen before: the read rows are gone, so
- * holding the scroll position would put unread rows above the screen that the
- * reader never saw.
+ * A reload nobody asked for holds the first row on screen. With no row left from
+ * there down, it brings the nearest one above to the top, or else the first new row.
+ * A refresh goes to the first row that was not above the screen before: the read rows
+ * are gone, so holding the scroll position would put unread rows above the screen that
+ * the reader never saw.
  *
  * @param before     the ids on the list before, in order.
  * @param aboveCount how many of them were fully above the screen.
@@ -80,7 +81,8 @@ export type ReloadPlace = { id: string; where: string | null }
  * @param restored   the row an Undo asked for. When it comes back directly above
  *                   the held row, it takes that row's place, or the reader would
  *                   press Undo and see nothing.
- * @returns null when there is no such row: the list starts at the top.
+ * @returns null when `next` is empty, or when a refresh finds only rows from above the
+ *          screen: the list starts at the top.
  */
 export function placeAfterReload({
   before,
