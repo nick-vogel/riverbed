@@ -92,11 +92,11 @@ const fixture = await listenOnLoopback((req, res) => {
   res.writeHead(404)
   res.end()
 })
-const ARS = `http://127.0.0.1:${fixture.port}${ARS_PATH}`
-// Other host names for the same server, so an add does not wait for the one before it.
-// See `feed-fixture.mjs`.
-const DF = `http://localhost:${fixture.port}${DF_PATH}`
-const ARS_OPML = `http://[::1]:${fixture.port}${ARS_PATH}`
+// Three host names for one server, so an add does not wait for the one before it. See
+// `feed-fixture.mjs`.
+const ARS = `${fixture.origins[0]}${ARS_PATH}`
+const DF = `${fixture.origins[1]}${DF_PATH}`
+const ARS_OPML = `${fixture.origins[2]}${ARS_PATH}`
 
 // ⚠ THIS WAITS FOR THE BACKGROUND JOB, and every assertion in this file depends
 // on that. The seeding IS the thing under test here, and seeding now happens

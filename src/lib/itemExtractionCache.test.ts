@@ -279,7 +279,7 @@ describe('clampExtractedHtml', () => {
   // Everything above runs at an injected small cap, so one case has to exercise
   // the REAL 1,000,000-char limit end to end. Otherwise the production default
   // is never actually asserted and a cap-threading mistake would pass the whole
-  // suite. It does not convert the result: that took 11 seconds on a CI runner, and
+  // suite. It does not convert the result, which is slow at this size, and
   // the small-cap cases above show that the marker and the article survive it.
   it('holds at the real production cap', () => {
     const html = '<p>The quick brown fox jumps over the lazy dog.</p>'.repeat(30_000)

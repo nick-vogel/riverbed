@@ -18,8 +18,9 @@ import { DEMO_ITEMS } from './demoData'
 // scripts/gate-demo-fixture.mjs shells out to it, the same way
 // gate-templates.mjs shells out to the captureTemplate unit test.
 describe('demoData fixture', () => {
-  it('has items, so the loops below compare something', () => {
+  it('has items, each with a body in markdown', () => {
     expect(DEMO_ITEMS.length).toBeGreaterThanOrEqual(5)
+    for (const item of DEMO_ITEMS) expect(item.articleBodyMarkdown.trim(), `${item.id} has a non-empty body`).not.toBe('')
   })
 
   it('matches a fresh Node-side conversion of every articleBody', () => {

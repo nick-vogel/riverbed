@@ -22,9 +22,7 @@
 //
 // Step 6 is what makes this ATTRIBUTABLE, and step 5 is only trustworthy because
 // the purge is proven to run before the first gate. Both properties live in
-// `lib/residue-attribution.mjs`, where `residue-attribution.test.mjs` makes each
-// one FAIL on purpose; a safety property that has never been observed to fail
-// has not been shown to work.
+// `lib/residue-attribution.mjs`, and `residue-attribution.test.mjs` pins them.
 //
 // ⚠ **IT REPORTS THREE CATEGORIES AND NOT ONE TOTAL** (riverbed#154). One total
 // was misleading in three ways at once: real content the cleanup keeps ON

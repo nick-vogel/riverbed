@@ -62,8 +62,13 @@ export const listenOnLoopback = async (answer, tries = 10) => {
   const { port } = v4.address()
   try {
     const v6 = await listen(port, '::1')
-    /** Resolves once both sockets are closed, kept-alive connections included. */
-    return { port, close: () => Promise.all([stop(v4), stop(v6)]) }
+    return {
+      port,
+      /** The same routes under three host names, so three feeds do not wait for each other. */
+      origins: [`http://127.0.0.1:${port}`, `http://localhost:${port}`, `http://[::1]:${port}`],
+      /** Resolves once both sockets are closed, kept-alive connections included. */
+      close: () => Promise.all([stop(v4), stop(v6)]),
+    }
   } catch (err) {
     await stop(v4)
     if (err.code !== 'EADDRINUSE' || tries <= 1) throw err
@@ -95,12 +100,6 @@ export const serveFeedFixtures = async (routes) => {
     }
     res.writeHead(200, { 'Content-Type': body.startsWith('<!doctype') ? HTML : ATOM, ETag: etag }).end(body)
   }
-  const { port, close } = await listenOnLoopback(answer)
-  const origin = `http://127.0.0.1:${port}`
-  return {
-    origin,
-    /** The same routes under three host names, so three feeds do not wait for each other. */
-    origins: [origin, `http://localhost:${port}`, `http://[::1]:${port}`],
-    close,
-  }
+  const { origins, close } = await listenOnLoopback(answer)
+  return { origin: origins[0], origins, close }
 }

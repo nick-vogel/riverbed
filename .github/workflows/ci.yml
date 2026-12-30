@@ -127,9 +127,8 @@ jobs:
         run: pnpm lint
 
   # Two runners, each with half of the test FILES. The suite is limited by the
-  # processor, and on one runner it was the job the whole run waited for. Vitest picks
-  # the halves by hashing each file's path, so they are not equal in time, and more
-  # runners may not help: at three, both of the slowest files landed on the same one.
+  # processor, so one runner cannot make it much shorter. Vitest picks the halves by
+  # hashing each file's path, so they are not equal in time.
   unit:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest

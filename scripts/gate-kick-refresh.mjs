@@ -150,8 +150,9 @@ const elapsed = Date.now() - t0
 const json1 = await res1.json()
 assert(res1.status === 200 && json1.ok, `an authorized kick is accepted (${res1.status})`)
 // The feed takes FEED_DELAY_MS to answer, so a kick that waited for the fetch cannot come
-// back sooner. A fixed 200ms was the limit here, and a busy runner missed it by 37ms.
-assert(elapsed < FEED_DELAY_MS, `the kick returns before the feed can answer (${elapsed}ms of ${FEED_DELAY_MS}ms) — the fetch is NOT on the request path`)
+// back sooner. AC 13 of the background-poll spec says 200ms. A busy CI runner took 237ms
+// (#46), so this gate proves the order of events and not that number.
+assert(elapsed < FEED_DELAY_MS, `the kick returns before the feed can answer (${elapsed}ms of ${FEED_DELAY_MS}ms), so the fetch is NOT on the request path`)
 assert(Boolean(json1.jobId), 'the response carries the job id')
 
 const row = await db.collection('payload-jobs').findOne({ _id: new ObjectId(json1.jobId) })

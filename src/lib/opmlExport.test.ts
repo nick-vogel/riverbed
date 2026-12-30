@@ -217,8 +217,8 @@ describe('buildOpml — ordering and determinism (AC 11)', () => {
   ]
 
   it('is independent of input order', () => {
-    // Twice-and-compare alone would pass for a serializer that just echoed
-    // insertion order, so this pins that the SORT is what determines output.
+    // Reversed input, because a serializer that echoed insertion order would pass
+    // with the same rows twice. The SORT is what determines output.
     expect(buildOpml(rows, DATE)).toBe(buildOpml([...rows].reverse(), DATE))
   })
 

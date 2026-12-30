@@ -1,8 +1,8 @@
-import { createServer, type Server } from 'node:http'
-import { AddressInfo } from 'node:net'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { listenOnLoopback } from '../../scripts/lib/feed-fixture.mjs'
 import type { FetchDeps } from './feedFetcher'
 import { defaultFetchDeps, fetchFeed } from './feedFetcher'
 
@@ -50,13 +50,11 @@ import { defaultFetchDeps, fetchFeed } from './feedFetcher'
 // strictly better: a legitimate host behind round-robin DNS keeps working instead
 // of failing whenever the second lookup happens to return a different record.
 
-// Chosen by the system in `beforeAll`. A fixed one broke this file whenever two
-// worktrees ran the suite at the same time.
+// Chosen by the system in `beforeAll`, so two worktrees can run the suite at one time.
 let PORT = 0
 const HOSTNAME = 'rebind.test'
 
-let v6Server: Server
-let v4Server: Server
+let servers: Awaited<ReturnType<typeof listenOnLoopback>>
 const hits: string[] = []
 
 const FEED = `<?xml version="1.0"?>
@@ -70,30 +68,23 @@ const FEED = `<?xml version="1.0"?>
 // in this repo.
 const BIG_BODY = 'x'.repeat(80 * 1024)
 
-const serve = (label: string) =>
-  createServer((req, res) => {
-    hits.push(label)
-    if (req.url === '/redirect-big') {
-      // A redirect whose own body is never read, pointing at the feed.
-      res.writeHead(302, { location: '/feed.xml', 'content-type': 'text/html' })
-      res.end(BIG_BODY)
-      return
-    }
-    if (req.url === '/error-big') {
-      res.writeHead(500, { 'content-type': 'text/html' })
-      res.end(BIG_BODY)
-      return
-    }
-    res.writeHead(200, { 'content-type': 'application/rss+xml' })
-    res.end(FEED)
-  })
-
-const listen = (label: string, port: number, host: string) =>
-  new Promise<Server>((resolve, reject) => {
-    const server = serve(label)
-    server.once('error', reject)
-    server.listen(port, host, () => resolve(server))
-  })
+// Both addresses answer the same. `hits` records which one was reached.
+const answer = (req: IncomingMessage, res: ServerResponse) => {
+  hits.push(req.socket.localAddress === '::1' ? 'v6' : 'v4')
+  if (req.url === '/redirect-big') {
+    // A redirect whose own body is never read, pointing at the feed.
+    res.writeHead(302, { location: '/feed.xml', 'content-type': 'text/html' })
+    res.end(BIG_BODY)
+    return
+  }
+  if (req.url === '/error-big') {
+    res.writeHead(500, { 'content-type': 'text/html' })
+    res.end(BIG_BODY)
+    return
+  }
+  res.writeHead(200, { 'content-type': 'application/rss+xml' })
+  res.end(FEED)
+}
 
 let priorLoopbackEnv: string | undefined
 
@@ -110,18 +101,9 @@ beforeAll(async () => {
   if (!process.env.NODE_ENV) Object.assign(process.env, { NODE_ENV: 'test' })
 
   // The two families have to share ONE port, or an unpinned connect could not reach the
-  // v4 server. The system picks it for v6, and another is tried when v4 cannot have it.
-  for (let tries = 10; ; tries--) {
-    v6Server = await listen('v6', 0, '::1')
-    PORT = (v6Server.address() as AddressInfo).port
-    try {
-      v4Server = await listen('v4', PORT, '127.0.0.1')
-      break
-    } catch (err) {
-      await new Promise<void>((r) => v6Server.close(() => r()))
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || tries <= 1) throw err
-    }
-  }
+  // v4 address.
+  servers = await listenOnLoopback(answer)
+  PORT = servers.port
 })
 
 afterAll(async () => {
@@ -132,8 +114,7 @@ afterAll(async () => {
   // uses `vi.stubEnv` for the same reason.
   if (priorLoopbackEnv === undefined) delete process.env.ALLOW_LOOPBACK_FETCH
   else process.env.ALLOW_LOOPBACK_FETCH = priorLoopbackEnv
-  await new Promise<void>((r) => v6Server.close(() => r()))
-  await new Promise<void>((r) => v4Server.close(() => r()))
+  await servers.close()
 })
 
 // A lookup that REBINDS: the first answer is the one validation sees, every
@@ -166,7 +147,7 @@ const realDeps = (lookup: FetchDeps['lookup']): FetchDeps => ({
 // direct call from a test is not the poll cycle.
 describe('DNS rebinding: the validated address is the address connected to', () => {
   it('loopback is permitted in this environment, so both addresses pass validation', async () => {
-    // The other precondition, and the one that would make every assertion below
+    // The precondition that would make every assertion below
     // vacuous if it broke: with loopback forbidden, the fetch throws before it
     // ever reaches a socket and no server sees anything either way.
     hits.length = 0

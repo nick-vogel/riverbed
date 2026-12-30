@@ -9,7 +9,6 @@ import {
   computeUnreadSummary,
   feedScopeWithFloors,
   floorsFromSubscriptions,
-  itemAtOrAfter,
   listWindowFloor,
 } from './unreadSummary'
 
@@ -35,8 +34,18 @@ describe('feedScopeWithFloors', () => {
     const floors = new Map([['a', FLOOR], ['b', other]])
     const where = feedScopeWithFloors(['a', 'b'], floors) as { or: unknown[] }
     expect(where.or).toEqual([
-      { and: [{ feed: { equals: 'a' } }, itemAtOrAfter(FLOOR)] },
-      { and: [{ feed: { equals: 'b' } }, itemAtOrAfter(other)] },
+      {
+        and: [
+          { feed: { equals: 'a' } },
+          { or: [{ publishedAt: { greater_than_equal: FLOOR } }, { publishedAt: { exists: false } }] },
+        ],
+      },
+      {
+        and: [
+          { feed: { equals: 'b' } },
+          { or: [{ publishedAt: { greater_than_equal: other } }, { publishedAt: { exists: false } }] },
+        ],
+      },
     ])
   })
 
@@ -240,6 +249,21 @@ describe('the ungrouped-folder sentinel has exactly one definition', () => {
     // And the definition really is one of them, or the assertion above passes
     // against a constant that has been renamed out of existence.
     expect(holders).toContain(DEFINITION_PATH)
+  })
+
+  it('catches a redeclaration in any of the three quote styles', () => {
+    // AGAINST LITERAL FIXTURES, not against the array the matcher is built from.
+    //
+    // The first version of this test constructed its haystack out of the same
+    // `spellings` array the matcher used, so the `.some()` was true by
+    // construction and only the array's LENGTH was really asserted. A review
+    // caught it: narrowing the matcher's own use back to single quotes — the
+    // exact regression the test claims to block — left the whole file green,
+    // because the tree contains no offender under any spelling and this test
+    // never called the matcher. Fixture strings are what make it bite.
+    expect(matchesSentinel("const X = '__ungrouped__'")).toBe(true)
+    expect(matchesSentinel('const X = "__ungrouped__"')).toBe(true)
+    expect(matchesSentinel('const X = `__ungrouped__`')).toBe(true)
   })
 
   it('carries the value the wire and every persisted scope already use', () => {

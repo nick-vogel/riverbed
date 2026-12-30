@@ -1,12 +1,9 @@
-// THE TWO SAFETY PROPERTIES OF THE MEASUREMENT INSTRUMENT, EACH MADE TO FAIL.
+// THE TWO SAFETY PROPERTIES OF THE MEASUREMENT INSTRUMENT.
 // riverbed#154; the module under test carries the measurement behind them.
 //
-// A safety property that has never been observed to fail has not been shown to
-// work, so neither test here is satisfied by a green path alone. The first hands
-// the instrument a purge that cannot run and asserts that NOTHING is measured.
-// The second computes the answer a non-advancing baseline would give and asserts
-// that it is a different, wrong answer, which is what makes the green assertion
-// beside it non-vacuous.
+// The first hands the instrument a purge that cannot run and asserts that NOTHING
+// is measured. The second leaks one row in the first of three gates and asserts that
+// only that gate is named: a baseline that did not advance would name all three.
 import { describe, expect, it } from 'vitest'
 
 import { InstrumentUnproven, addedIds, measureResidue } from './residue-attribution.mjs'

@@ -55,6 +55,10 @@ const SRC = join(ROOT, 'src')
 const args = process.argv.slice(2)
 const JSON_OUT = args.includes('--json')
 const ONLY_FROM = args.flatMap((arg, i) => (arg === '--from' ? [args[i + 1]] : []))
+if (ONLY_FROM.includes(undefined)) {
+  console.error('measure-module-graph: --from needs a path')
+  process.exit(1)
+}
 
 const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs']
 

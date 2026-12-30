@@ -459,6 +459,13 @@ describe('no script carries an inline BASE_URL default', () => {
     expect(scriptFiles.length).toBeGreaterThanOrEqual(100)
   })
 
+  // The detector's own behaviour, pinned. A convention test fails silently by
+  // reporting coverage, so the detector is checked before it is trusted.
+  it('recognises the spellings that would reintroduce the hazard', () => {
+    expect(INLINE_BASE_DEFAULT.test("const BASE = process.env.BASE_URL || 'http://localhost:3000'")).toBe(true)
+    expect(INLINE_BASE_DEFAULT.test("const BASE = process.env.BASE_URL ?? 'http://localhost:3200'")).toBe(true)
+  })
+
   it('does not flag prose about the hazard', () => {
     const prose = "// const BASE = process.env.BASE_URL || 'http://localhost:3000'\nconst x = 1"
     expect(INLINE_BASE_DEFAULT.test(codeOf(prose))).toBe(false)
@@ -512,6 +519,15 @@ describe('no script carries an inline BASE_URL default', () => {
 const INLINE_MAILPIT_DEFAULT = /process\.env\.MAILPIT_URL\s*(\|\||\?\?)/
 
 describe('no script carries an inline MAILPIT_URL default', () => {
+  it('recognises the spellings that would reintroduce the hazard', () => {
+    expect(
+      INLINE_MAILPIT_DEFAULT.test("const MAILPIT = process.env.MAILPIT_URL || 'http://localhost:8025'"),
+    ).toBe(true)
+    expect(
+      INLINE_MAILPIT_DEFAULT.test("const MAILPIT = process.env.MAILPIT_URL ?? 'http://localhost:8025'"),
+    ).toBe(true)
+  })
+
   it('finds none in scripts/, nor in the Vite config', () => {
     const offenders = sweptFiles
       .filter((f) => INLINE_MAILPIT_DEFAULT.test(codeOf(f.source)))

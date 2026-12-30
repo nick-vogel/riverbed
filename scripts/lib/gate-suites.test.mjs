@@ -47,7 +47,8 @@ describe('every gate has a home', () => {
     expect(named.filter((f) => !files.includes(f))).toEqual([])
   })
 
-  it('lists no manual gate that something runs', () => {
+  it('gives a reason for each manual gate, and lists none that something runs', () => {
+    for (const [file, reason] of Object.entries(MANUAL_GATES)) expect(reason.length, file).toBeGreaterThan(20)
     expect(Object.keys(MANUAL_GATES).filter((f) => suiteMembers.includes(f) || ciGates.includes(f))).toEqual([])
   })
 

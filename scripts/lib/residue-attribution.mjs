@@ -19,11 +19,9 @@
 //      report names all 120 of them. With it, a row belongs to the gate that ran
 //      while it appeared.
 //
-// Both properties are proven in `residue-attribution.test.mjs` BY BEING MADE TO
-// FAIL: one test hands this module a purge that cannot run and asserts no gate
-// is measured, and one test computes the answer a non-advancing baseline would
-// give and asserts it is the wrong one. A safety property that has never been
-// observed to fail has not been shown to work.
+// Both properties are pinned in `residue-attribution.test.mjs`: one test hands this
+// module a purge that cannot run and asserts no gate is measured, and one leaks a
+// row in the first of three gates and asserts that only that gate is named.
 //
 // The effects are INJECTED rather than imported, which is what lets both proofs
 // run in vitest in milliseconds against no database at all. The instrument keeps

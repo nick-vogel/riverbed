@@ -91,6 +91,7 @@ describe('subredditOf', () => {
 describe('the fused listing form stays inside the closed set', () => {
   it.each([
     ['comments, fused', 'https://www.reddit.com/r/rust/comments.rss'],
+    ['wiki, fused', 'https://www.reddit.com/r/rust/wiki.rss'],
   ])('%s is still returned unchanged', (_label, input) => {
     expect(canonicalizeSubredditUrl(input)).toBe(input)
   })
