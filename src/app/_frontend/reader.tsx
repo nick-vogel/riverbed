@@ -1263,9 +1263,12 @@ function ReaderPage() {
         // pre-read value at that point, so a feed unsubscribed in another tab
         // would decide the notice.
         if (sorted) foldersRef.current = sorted
+        // An answer at its limit that ends in an article with no date has no `windowFloor`.
+        const capped =
+          typeof j?.windowFloor === 'string' || (typeof j?.totalUnread === 'number' && fresh.length < j.totalUnread)
         const next = refresh
           ? withoutLateMarks(fresh)
-          : mergeReload(withFeedTitles(itemsRef.current, fresh, sorted), fresh, staysWhenRead, typeof j?.windowFloor === 'string')
+          : mergeReload(withFeedTitles(itemsRef.current, fresh, sorted), fresh, staysWhenRead, capped)
         replaceItems(next, { refresh, restored }, () => {
           setListReads((n) => n + 1)
           if (sorted) {

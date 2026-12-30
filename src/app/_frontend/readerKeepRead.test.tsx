@@ -51,7 +51,7 @@ vi.mock('../../lib/authClient', () => ({
 }))
 
 type Layout = 'list' | 'grid'
-type Article = { id: string; title: string; summary: null; url: null; publishedAt: string; createdAt: string; feedId: string; feedTitle: string }
+type Article = { id: string; title: string; summary: null; url: null; publishedAt: string | null; createdAt: string; feedId: string; feedTitle: string }
 
 /** `minute` places the article: a higher one is newer and sorts further up. */
 const article = (id: string, minute: number, feed = 1): Article => {
@@ -72,10 +72,12 @@ let answerMark: (itemId: string, action: string) => Response | Promise<Response>
 let answerList: ((url: URL) => Response | Promise<Response> | null) | null
 let routes: Record<string, () => Response>
 
+/** Newest first, and the ones with no date last. */
+const sortKey = (a: Article) => `${a.publishedAt ?? ''} ${a.createdAt}`
 const unreadOf = (feed: string | null) =>
   stored
     .filter((a) => !readOnServer.has(a.id) && (!feed || a.feedId === feed))
-    .sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : -1))
+    .sort((a, b) => (sortKey(a) < sortKey(b) ? 1 : -1))
 const page = (feed: string | null) => {
   const all = unreadOf(feed)
   const items = all.slice(0, cap)
@@ -419,6 +421,19 @@ describe.each(['list', 'grid'] as const)('in the %s', (kind) => {
     await nextPoll()
     expect(onScreenAt(top)).toBe(at)
     expect(markedRead()).toHaveLength(passed)
+  })
+
+  it('keeps the articles with no date on screen when newer ones push them out of the answer', async () => {
+    cap = 36
+    stored = stored.map((a, i) => (i < 12 ? a : { ...a, publishedAt: null }))
+    await readDown()
+    const before = { screen: onScreen(), at: onScreenAt(top) }
+    stored.push(...Array.from({ length: 30 }, (_, i) => article(`new${i}`, 5_000 - i)))
+    expect(page(null).items.map((a) => a.id)).not.toContain(before.screen.at(-1))
+    expect(page(null).windowFloor).toBeNull()
+    await startAdd()
+    await nextPoll()
+    expect({ screen: onScreen(), at: onScreenAt(top) }).toEqual(before)
   })
 
   it('shows the articles that arrive when every article from the screen down has gone', async () => {
