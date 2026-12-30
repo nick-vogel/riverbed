@@ -21,7 +21,7 @@ const MAIL_WAIT_MS = 400
  */
 export let failures = 0
 
-/** Count a failure that the gate prints for itself. The exit code no longer depends on a summary. */
+/** Count a failure that the gate prints for itself. It sets the exit code too, so a gate with no summary still fails. */
 export const countFailure = () => {
   failures += 1
   process.exitCode = 1

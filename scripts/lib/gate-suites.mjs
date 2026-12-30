@@ -73,7 +73,8 @@ const READER_SOURCE = 'src/app/_frontend/reader.tsx'
 const NAVIGATES = /(goto|waitForURL)\([^)]*\/reader/
 const NAMES_READER_SOURCE = new RegExp(READER_SOURCE.replace(/[./]/g, (c) => `\\${c}`))
 // The browser sign-in of `gate-setup.mjs`, which ends on `/reader` without the gate
-// writing that address. A comment does not count, so naming it in prose is safe.
+// writing that address. A comment on its own line does not count. One after code on the
+// same line does.
 const SIGNS_IN_TO_READER = /\bsignInToReader\b/
 
 /** Why a gate with this source belongs to the reader suite. Two `false`s mean it does not. */

@@ -85,7 +85,7 @@ const READER_GATES = `
   .map((name) => `gate-${name}.mjs`)
 
 describe('the reader suite', () => {
-  it('still holds every gate it held before, because one that drops out does so with no error', () => {
+  it('still holds every gate it held on 2026-12-28', () => {
     const members = readerMembers().map((m) => m.file)
     expect(READER_GATES.filter((f) => !members.includes(f))).toEqual([])
   })

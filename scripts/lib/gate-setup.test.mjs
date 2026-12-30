@@ -13,7 +13,7 @@ import { codeOf } from './source-scan.mjs'
 // WHAT THIS CANNOT OBSERVE. The server below stands in for the app and for Mailpit, and the
 // page for a browser. That the real routes, the real mail subject and the real login form
 // match them is proved by `gate-poll.mjs` (no browser) and `gate-demo-shell.mjs` (a browser).
-// `clearLoginLimits` needs a real Mongo, so those two gates are its only cover.
+// `clearLoginLimits` needs a real Mongo, so only the gates that call it cover it.
 
 const EMAIL = 'gate-setup@riverbed.test'
 const MAIL_WAIT_MS = 400
