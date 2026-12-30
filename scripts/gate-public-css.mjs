@@ -6,8 +6,9 @@
 // whole admin sheet: 415 KB on `/`. A dev server has no entry chunk, so it cannot show
 // this, and nothing on the page looks wrong.
 //
-// It reads the manifest the built server renders its `<link>` tags from. It needs no
-// server, database or browser. Run `pnpm build` first. CI runs this after its own build.
+// The built server takes a page's `<link>` tags from two places, and this reads both: the
+// start manifest (side-effect imports) and each route's `head()` (`?url` imports). It needs
+// no server, database or browser. Run `pnpm build` first. CI runs this after its own build.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -26,6 +27,7 @@ const assert = (cond, m) => {
 }
 
 const SERVER = join(REPO_ROOT, '.output', 'server')
+const SSR = join(SERVER, '_ssr')
 const PUBLIC = join(REPO_ROOT, '.output', 'public')
 const manifestFile = existsSync(SERVER)
   ? readdirSync(SERVER).find((f) => /^_tanstack-start-manifest.*\.mjs$/.test(f))
@@ -34,8 +36,15 @@ if (!manifestFile) {
   console.error(`gate-public-css: no start manifest in ${SERVER}. Run pnpm build first.`)
   process.exit(1)
 }
+const routerFile = existsSync(SSR) ? readdirSync(SSR).find((f) => /^router-.*\.mjs$/.test(f)) : undefined
+if (!routerFile) {
+  console.error(`gate-public-css: no SSR router bundle in ${SSR}. Run pnpm build first.`)
+  process.exit(1)
+}
 
 const { routes } = (await import(pathToFileURL(join(SERVER, manifestFile)).href)).tsrStartManifest()
+const { getRouter } = await import(pathToFileURL(join(SSR, routerFile)).href)
+const { routesById } = getRouter()
 
 // A selector only Payload's component bundle has. Payload ships it to prove that the
 // bundle loaded, so it is on no page that did not load the admin sheet.
@@ -52,11 +61,20 @@ assert(
   `the manifest names the public routes (${publicRoutes.length})`,
 )
 
+let checkedHeadSheets = 0
 for (const id of publicRoutes) {
-  const css = (routes[id].css ?? []).map((link) => (typeof link === 'string' ? link : link.href))
+  const manifestCss = (routes[id].css ?? []).map((link) => (typeof link === 'string' ? link : link.href))
+  const head = await routesById[id].options.head?.({ loaderData: undefined, params: {} })
+  const headCss = (head?.links ?? [])
+    .filter((link) => link?.rel === 'stylesheet' && typeof link.href === 'string' && !/^https?:\/\//.test(link.href))
+    .map((link) => link.href.split('?')[0])
+  checkedHeadSheets += headCss.length
+  const css = [...new Set([...manifestCss, ...headCss])]
   const admin = css.filter((href) => readFileSync(join(PUBLIC, href), 'utf8').includes(ADMIN_MARK))
   assert(admin.length === 0, `${id} loads no admin sheet${admin.length ? ` (got ${admin.join(', ')})` : ''}`)
 }
+
+assert(checkedHeadSheets > 0, `checked ${checkedHeadSheets} stylesheet(s) linked from public route heads`)
 
 console.log(failures === 0 ? '\ngate-public-css: PASS' : `\ngate-public-css: ${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)

@@ -179,8 +179,9 @@ jobs:
         run: node scripts/gate-analytics-inlined.mjs
       - name: Remotion stays out of the bundle
         run: node scripts/gate-video-shared-fixture.mjs
-      # Reads the start manifest of the build above. It fails when a side-effect CSS
-      # import puts Payload's admin sheet back into the entry CSS that every page loads.
+      # Reads the start manifest and the route heads of the build above. It fails when a
+      # side-effect CSS import, or a stylesheet that a public route links from its `head()`,
+      # puts Payload's admin sheet back on a public page.
       - name: Admin stylesheet stays off the public pages
         run: node scripts/gate-public-css.mjs
       # The reader's module boundary (AC 1, AC 3, AC 4(a), AC 26(a), AC 27).
