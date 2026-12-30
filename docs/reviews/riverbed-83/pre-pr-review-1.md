@@ -28,6 +28,8 @@
 
 ### 1. `pnpm-lock.yaml` stripped all 54 `libc` platform constraints, shipping 121 MB of dead musl binaries into Linux Docker builds and CI — MEDIUM
 
+**Status:** fixed in `761eb74`. The lockfile was made again from main's with pnpm 10.34.10, and holds all 54 `libc` lines.
+
 - **Location:** `pnpm-lock.yaml` (54 `packages:` entries across `@img/sharp*`, `@parcel/watcher*`, `@remotion/compositor*`, `@rolldown/binding*`, `@rspack/binding*`, and `lightningcss*`)
 - **Attribution:** introduced in `9efec6a71dd43eb1375b6549c26156c8c7e84da9` (`riverbed#83 Update Nitro to 3.0.26122300`). Verified with `git show 1376eceed821959d05b633fb9adf7178d0ca0f32:pnpm-lock.yaml | grep -c '^    libc:'` → `54`, versus `grep -c '^    libc:' pnpm-lock.yaml` at HEAD → `0`.
 - **Real-world trigger:** deterministic on every production Docker image build (`Dockerfile:52` `deps` and `Dockerfile:78` `prod-deps`, which run `npm install -g pnpm@10` then `pnpm install --ignore-workspace --frozen-lockfile [--prod]` on `node:24.24.0-bookworm-slim`, glibc Linux) and every GitHub Actions CI cache build (`.github/actions/setup/action.yml:11,27`, `pnpm/action-setup` `version: 10` on `ubuntu-latest`, glibc Linux). Rated MEDIUM rather than LOW because it directly affects the production deploy image and CI cache on every build.
