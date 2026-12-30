@@ -107,40 +107,40 @@ Three tests in `readerRetirement.test.ts` and one in `retirementTrace.test.ts` r
 
 ### CI
 
-Wall time is from the first job created to the end of `checks`. "Before" is the 29 fully green runs from 2026-12-29 14:00 UTC until this branch. "After" is 9 runs of commit `d8a839a`, started by hand one after the other on 2026-12-30. All 9 passed.
+Wall time is from the first job created to the end of `checks`. "Before" is the 29 fully green runs from 2026-12-29 14:00 UTC until this branch. "After" is 14 runs started by hand one after the other on 2026-12-30: 9 of commit `d8a839a`, 1 of `c37a281` and 4 of `8d5c174`. All 14 passed.
 
-| Seconds | Before, median (range), n=29 | After, median (range), n=9 |
+| Seconds | Before, median (range), n=29 | After, median (range), n=14 |
 | --- | --- | --- |
-| Whole run | 92 (81 to 106) | 78 (70 to 88) |
-| Until the last job ends | 82 (71 to 95) | 69 (61 to 74) |
-| Wait for a runner for `checks` | 7 (5 to 18) | 7 (5 to 14) |
+| Whole run | 92 (81 to 106) | 80.5 (70 to 96) |
+| Until the last job ends | 82 (71 to 95) | 68.5 (61 to 74) |
+| Wait for a runner for `checks` | 7 (5 to 18) | 6.5 (5 to 21) |
 
-The two sets ran on different days and the runners differ in speed, so part of the difference can be chance. That commit had 2,339 tests. The 11 that came back or are new since then are not in these runs.
+The two sets ran on different days and the runners differ in speed, so part of the difference can be chance. The first 9 runs had 2,339 tests and the other 5 had 2,350.
 
 Median job time in seconds, on the same runs:
 
 | Job | Before | After |
 | --- | --- | --- |
 | request (1) | 71 | 53 |
-| request (2) | 70 | 53 |
-| request (3) | 60 | 61 |
-| unit | 62 | 39 and 42, on two runners |
-| app | 49 | 50 |
+| request (2) | 70 | 55 |
+| request (3) | 60 | 59.5 |
+| unit | 62 | 38.5 and 41, on two runners |
+| app | 49 | 50.5 |
 | build | 41 | 39 |
-| lint | 31 | 30 |
-| typecheck | 25 | 25 |
+| lint | 31 | 30.5 |
+| typecheck | 25 | 24 |
 
 The gain comes from three changes, and little of it is from the removed tests:
 
 - The gate step of the three request jobs took 32, 33 and 23 s before and 18, 21 and 21 s after (medians, same runs). `gate-poll`, `gate-opml` and `gate-post-limit` served all their feeds from one host name, and the app leaves 2 seconds between two fetches from one host. Each feed now has its own name.
 - The unit tests run on two runners. The test step alone took 50 s on one.
-- The API routes compile while the server starts. The seed step after it went from 9, 7 and 7 s to 5 s. The start itself did not get faster, so the gain is a few seconds at most.
+- The API routes compile while the server starts. The seed step after it went from 9, 7 and 7 s to 5, 5 and 5.5 s. The start itself did not get faster, so the gain is a few seconds at most.
 
 ### The unit suite on this Mac
 
 `CI=true`, 4 workers, 10 runs each, other work running on the machine both times.
 
-These are from the same commit as the CI runs, with 2,339 tests. The branch now has 2,350.
+These are from commit `d8a839a`, with 2,339 tests. The branch now has 2,350.
 
 | | Before (2,415 tests) | After (2,339 tests) |
 | --- | --- | --- |
