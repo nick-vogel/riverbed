@@ -86,6 +86,7 @@ export const storeFeedItem = async (
         // must write no key at all, not an explicit undefined/null.
         ...(createdByJob ? { createdByJob } : {}),
       },
+      depth: 0,
       overrideAccess: true,
     })
     return 'created'
