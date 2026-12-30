@@ -15,8 +15,9 @@
 // membership is computed from the tree on every run, by `readerMembers` in
 // `lib/gate-suites.mjs`: a gate is a member if it
 //
-//   (1) navigates to a /reader URL — a goto/waitForURL call whose literal
-//       argument contains "/reader"; or
+//   (1) navigates to a /reader URL: a goto/waitForURL call whose literal
+//       argument contains "/reader", or `signInToReader` from
+//       `lib/gate-setup.mjs`, which waits for that page on the gate's behalf; or
 //   (2) names the literal path src/app/_frontend/reader.tsx anywhere in its
 //       source.
 //

@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 
 import { chromium } from 'playwright'
+import { assert, failures } from './lib/gate-setup.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { requireLane } from './lib/lane.mjs'
 
@@ -26,15 +27,6 @@ runFromRepoRoot()
 
 const BASE = (await requireLane({ server: true })).base
 const MAX_BYTES = 8 * 1024 * 1024
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
 
 const THEMES = ['light', 'dark']
 const mp4For = (t) => `public/video/riverbed-walkthrough-${t}.mp4`

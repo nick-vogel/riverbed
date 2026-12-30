@@ -21,12 +21,12 @@
 //
 // Env: BASE_URL.
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
 const OUTBOX_STALLED_AFTER_MS = 24 * 60 * 60 * 1000
 const WHY_LINE = 'Because the gate said so.'
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // The golden oracle AC 14 requires: LITERAL and hand-authored, never derived by
 // calling `renderBody` with vars pulled out by any code the demo also runs.
@@ -52,19 +52,10 @@ const GOLDEN_CAPTURE =
   '\n' +
   'What that means for developers, and for the batteries in your pocket, is the rest of this piece.\n'
 
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
-
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (e) => {
-  failures += 1
+  countFailure()
   console.error(`FAIL: uncaught page error: ${e}`)
 })
 
@@ -304,7 +295,7 @@ try {
   // the product to suit the test.
 
 } catch (error) {
-  failures += 1
+  countFailure()
   console.error('gate threw:', error?.message || error)
 } finally {
   await browser.close()

@@ -12,27 +12,18 @@ import { MongoClient, ObjectId } from 'mongodb'
 import { emptyCrossRunState, onExitCleanupFixtures } from './_fixture-cleanup.mjs'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
 import { atomFeed, serveFeedFixtures } from './lib/feed-fixture.mjs'
+import { assert, clearLoginLimits, failures, gateSetup, sleep } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
+const { cookieLogin } = gateSetup({ base: BASE, mailpit: MAILPIT })
 const MONGO = mongoUrl()
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const mongo = new MongoClient(MONGO)
 await mongo.connect()
 const db = mongo.db()
 
-await db.collection('rateLimit').deleteMany({})
-await db.collection('authOtpCounters').deleteMany({})
+await clearLoginLimits(MONGO)
 await db.collection('manualRefreshLimits').deleteMany({})
 await db.collection('feedFetchClaims').deleteMany({})
 
@@ -43,26 +34,6 @@ await db.collection('feedFetchClaims').deleteMany({})
 // every collection the taxonomy marks `crossRun`, that one included, so no
 // collection, field or allowance is written here to go stale. (riverbed#152.)
 await emptyCrossRunState()
-
-const login = async (email) => {
-  await fetch(`${BASE}/auth/email-otp/send-verification-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, type: 'sign-in' }),
-  })
-  let otp = null
-  for (let i = 0; i < 10 && !otp; i++) {
-    const j = await fetch(`${MAILPIT}/api/v1/search?query=to:${encodeURIComponent(email)}&limit=5`).then((r) => r.json())
-    otp = (j.messages || []).find((x) => /sign-in code/i.test(x.Subject))?.Subject.match(/code: (\d+)/)?.[1]
-    if (!otp) await sleep(400)
-  }
-  const res = await fetch(`${BASE}/auth/sign-in/email-otp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, otp }),
-  })
-  return res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
-}
 
 const kick = (cookie, body = {}) =>
   fetch(`${BASE}/app-feeds/kick-refresh`, {
@@ -84,8 +55,8 @@ const cleanupRun = onExitCleanupFixtures({
   feeds: new RegExp(`/gate-kick-${stamp}/`),
   users: new RegExp(`^gate-kick-[ab]-${stamp}@`),
 })
-const cookieA = await login(`gate-kick-a-${stamp}@riverbed.test`)
-const cookieB = await login(`gate-kick-b-${stamp}@riverbed.test`)
+const cookieA = await cookieLogin(`gate-kick-a-${stamp}@riverbed.test`)
+const cookieB = await cookieLogin(`gate-kick-b-${stamp}@riverbed.test`)
 
 // ---- AC 16: the auth boundary ----
 const anon = await fetch(`${BASE}/app-feeds/kick-refresh`, { method: 'POST' })

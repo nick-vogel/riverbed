@@ -28,38 +28,15 @@
 // between two endpoints, and `gate-dot` already covers what the reader renders
 // from their answers. Runs in seconds.
 import { MongoClient, ObjectId } from 'mongodb'
+import { assert, clearLoginLimits, countFailure, failures, gateSetup, sleep } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
+const { adminLogin, api } = gateSetup({ base: BASE })
 const MONGO = mongoUrl()
 const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
-}
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-const api = async (method, path, { token, body } = {}) => {
-  const res = await fetch(`${BASE}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `JWT ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  let json = null
-  try {
-    json = await res.json()
-  } catch {
-    /* non-JSON */
-  }
-  return { status: res.status, json }
 }
 
 const app = async (path, token) => {
@@ -73,19 +50,17 @@ const app = async (path, token) => {
   return { status: res.status, json }
 }
 
-const login = async (creds) => (await api('POST', '/users/login', { body: creds })).json?.token ?? null
 const relId = (v) => (v && typeof v === 'object' ? String(v.id) : v == null ? '' : String(v))
 
 const mongo = new MongoClient(MONGO)
 await mongo.connect()
 const db = mongo.db()
-await db.collection('rateLimit').deleteMany({})
-await db.collection('authOtpCounters').deleteMany({})
+await clearLoginLimits(MONGO)
 
-let adminToken = await login(ADMIN)
+let adminToken = await adminLogin(ADMIN)
 if (!adminToken) {
   const first = await api('POST', '/users/first-register', { body: { ...ADMIN, name: 'Matrix Admin' } })
-  adminToken = first.json?.token ?? (await login(ADMIN))
+  adminToken = first.json?.token ?? (await adminLogin(ADMIN))
 }
 if (!adminToken) {
   console.error('gate-feed-cascade: cannot bootstrap admin')
@@ -164,7 +139,7 @@ const cleanup = async () => {
     // `try`, so an earlier throw skips the only check that would have caught it —
     // and a swallowed error would print `0 failure(s)` and exit 0 with the whole
     // fixture still in the database.
-    failures += 1
+    countFailure()
     console.error(`FAIL: cleanup threw, fixtures may remain for stamp ${stamp}: ${e.message}`)
   }
 }
@@ -196,7 +171,7 @@ process.on('uncaughtException', (e) => void bail('gate-feed-cascade aborted (unc
 // access clause STILL admits the orphaned items. Access control is not a second
 // line of defence here, which is why the scope logic has to be right.
 await api('POST', '/users', { token: adminToken, body: { ...READER, name: 'Cascade Reader' } })
-const readerToken = await login(READER)
+const readerToken = await adminLogin(READER)
 const readerMe = await api('GET', '/users/me', { token: readerToken })
 readerId = readerMe.json?.user?.id ? String(readerMe.json.user.id) : null
 assert(Boolean(readerToken) && Boolean(readerId), `fixture: a reader exists and is logged in (${readerId})`)

@@ -35,22 +35,15 @@ import { createServer } from 'node:http'
 
 import { MongoClient } from 'mongodb'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
+import { assert, failures, gateSetup, sleep } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
+const { adminLogin, api } = gateSetup({ base: BASE })
 const MONGO = mongoUrl()
 const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
-}
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
 }
 
 // --- fixture feed server -----------------------------------------------------
@@ -113,21 +106,6 @@ try {
 const ARS = `http://127.0.0.1:${FIXTURE_PORT}${ARS_PATH}`
 const DF = `http://127.0.0.1:${FIXTURE_PORT}${DF_PATH}`
 
-const api = async (method, path, { token, body } = {}) => {
-  const res = await fetch(`${BASE}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `JWT ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  let json = null
-  try {
-    json = await res.json()
-  } catch {
-    /* non-JSON */
-  }
-  return { status: res.status, json }
-}
-
 // ⚠ THIS WAITS FOR THE BACKGROUND JOB, and every assertion in this file depends
 // on that. The seeding IS the thing under test here, and seeding now happens
 // inside the `addFeed` job rather than inside the request, so `itemsForFeed(...)`
@@ -152,7 +130,6 @@ const appPost = async (path, token, body) => {
   return { status: res.status, json }
 }
 
-const adminLogin = async (creds) => (await api('POST', '/users/login', { body: creds })).json?.token ?? null
 let adminToken = await adminLogin(ADMIN)
 if (!adminToken) {
   const first = await api('POST', '/users/first-register', { body: { ...ADMIN, name: 'Matrix Admin' } })
@@ -276,7 +253,7 @@ const forceFullRefetch = async (matcher) => {
     method: 'POST',
     headers: { Authorization: `JWT ${adminToken}` },
   })
-  await new Promise((r) => setTimeout(r, 2500))
+  await sleep(2500)
   const ingested = await itemsForFeed(/large-a/)
   const afterPoll = await feedUnreadCount(adminToken, /large-a/)
   assert(
@@ -391,7 +368,7 @@ await purgeFeed(/large-b/)
   for (let i = 0; i < 60 && !done; i++) {
     const d = await api('GET', `/opml-imports/${importId}`, { token: adminToken })
     done = d.json?.status === 'done'
-    if (!done) await new Promise((r) => setTimeout(r, 1000))
+    if (!done) await sleep(1000)
   }
   assert(done, 'OPML import job completed')
   const n = await itemsForFeed(/large-a/)

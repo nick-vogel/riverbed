@@ -32,9 +32,11 @@
 // Usage: pnpm dev, then `node scripts/gate-admin-fonts.mjs`
 //        BASE_URL=http://localhost:3005 node scripts/gate-admin-fonts.mjs
 import { chromium } from 'playwright'
+import { assert, failures, gateSetup } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
+const { adminLogin, api } = gateSetup({ base: BASE })
 const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
@@ -43,36 +45,10 @@ const ADMIN = {
 const EXPECTED = ['Geist Sans', 'Geist Mono']
 const GENERIC = /,\s*(sans-serif|serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-sans-serif|ui-serif|ui-monospace|ui-rounded)\s*$/
 
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-
-const api = async (method, path, { body } = {}) => {
-  const res = await fetch(`${BASE}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  let json = null
-  try {
-    json = await res.json()
-  } catch {
-    /* non-JSON */
-  }
-  return { status: res.status, json }
-}
-
-const login = async () => (await api('POST', '/users/login', { body: ADMIN })).json?.token ?? null
-
-let token = await login()
+let token = await adminLogin(ADMIN)
 if (!token) {
   const first = await api('POST', '/users/first-register', { body: { ...ADMIN, name: 'Matrix Admin' } })
-  token = first.json?.token ?? (await login())
+  token = first.json?.token ?? (await adminLogin(ADMIN))
 }
 if (!token) {
   console.error(`gate-admin-fonts: cannot bootstrap an admin at ${BASE}. Is the dev server up?`)

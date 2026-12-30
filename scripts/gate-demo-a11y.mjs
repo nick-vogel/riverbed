@@ -36,10 +36,10 @@
 // Env: BASE_URL.
 import AxeBuilder from '@axe-core/playwright'
 import { chromium } from 'playwright'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // The same four tags `scripts/gate-a11y.mjs` pins, restated here because this
 // gate stands alone. They are the WCAG 2.0 and 2.1 A and AA sets.
@@ -50,15 +50,6 @@ const WIDTHS = [
   { name: 'phone', viewport: { width: 375, height: 812 } },
 ]
 const THEMES = ['light', 'dark']
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 // ⚠ AN EXPLICIT CONTEXT, NOT `browser.newPage()`. `@axe-core/playwright` refuses
 // a page from the implicit context with "Please use browser.newContext()", and
@@ -125,7 +116,7 @@ try {
     }
   }
 } catch (err) {
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
 } finally {
   await browser.close()

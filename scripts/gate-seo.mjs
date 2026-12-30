@@ -1,38 +1,15 @@
 // v1.5 Phase 2 Step 3 gate: robots.txt (static) + sitemap.xml (dynamic,
 // proven not static by publishing mid-test) + per-page title/meta/OG tags
 // (AC 8).
+import { assert, failures, gateSetup } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
+const { adminLogin, api } = gateSetup({ base: BASE })
 const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
 }
-
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-
-const api = async (method, path, { token, body } = {}) => {
-  const res = await fetch(`${BASE}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `JWT ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  let json = null
-  try {
-    json = await res.json()
-  } catch {
-    /* non-JSON */
-  }
-  return { status: res.status, json }
-}
-const adminLogin = async (creds) => (await api('POST', '/users/login', { body: creds })).json?.token ?? null
 
 let adminToken = await adminLogin(ADMIN)
 if (!adminToken) {

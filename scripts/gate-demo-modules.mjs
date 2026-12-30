@@ -53,20 +53,11 @@
 // Env: BASE_URL.
 import { chromium } from 'playwright'
 import { existsSync, readFileSync } from 'node:fs'
+import { assert, countFailure, failures, sleep } from './lib/gate-setup.mjs'
 import { requireLane } from './lib/lane.mjs'
 
 const BASE = (await requireLane({ server: true })).base
 const MANIFEST = process.env.READER_MANIFEST || 'src/app/_frontend/reader-modules.json'
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'))
 const declared = (manifest.modules ?? [])
@@ -200,7 +191,7 @@ try {
     missed.length ? `NOT reached: ${missed.map((d) => `${d.name} (${d.testid})`).join(', ')}` : `all ${seen.size} reached`,
   )
 } catch (err) {
-  failures += 1
+  countFailure()
   console.error(`FAIL: the gate threw before finishing: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
 } finally {
   await browser.close()

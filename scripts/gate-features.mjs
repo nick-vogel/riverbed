@@ -22,6 +22,7 @@
 // detection); interaction (nav active state, mobile drawer) uses Playwright.
 import { execSync } from 'node:child_process'
 import { chromium } from 'playwright'
+import { assert, failures, gateSetup } from './lib/gate-setup.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { requireLane } from './lib/lane.mjs'
 
@@ -30,35 +31,12 @@ import { requireLane } from './lib/lane.mjs'
 runFromRepoRoot()
 
 const BASE = (await requireLane({ server: true })).base
+const { adminLogin, api } = gateSetup({ base: BASE })
 const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
 }
 
-let failures = 0
-const assert = (cond, m) => {
-  if (cond) console.log(`ok: ${m}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}`)
-  }
-}
-
-const api = async (method, path, { token, body } = {}) => {
-  const res = await fetch(`${BASE}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `JWT ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  let json = null
-  try {
-    json = await res.json()
-  } catch {
-    /* non-JSON */
-  }
-  return { status: res.status, json }
-}
-const adminLogin = async (creds) => (await api('POST', '/users/login', { body: creds })).json?.token ?? null
 const richTextBody = (text) => ({
   root: { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', text }] }] },
 })

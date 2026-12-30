@@ -15,6 +15,7 @@ import {
   pickOnly,
   pickShard,
   readerMembers,
+  readerReasons,
 } from './gate-suites.mjs'
 import { REPO_ROOT } from './repo-root.mjs'
 
@@ -61,6 +62,61 @@ describe('every gate has a home', () => {
     ['a step name', '  - name: Stand-in for node scripts/gate-a.mjs'],
   ])('does not count a gate that a workflow only mentions in %s', (_where, mention) => {
     expect(gatesRunBy(`${mention}\n  run: node scripts/gate-b.mjs --flag`)).toEqual(['gate-b.mjs'])
+  })
+})
+
+// The reader suite's members on 2026-12-28, without `gate-` and `.mjs`. A new gate needs no line
+// here, because the suite finds it. Take a name out only when its gate is deleted, or no longer
+// drives the reader.
+const READER_GATES = `
+  a-methods a11y account-delete account-prefs analytics article capture-consumers card-click
+  chrome cold-arrival cursor-clock d-passkey demo-reading demo-shell density dot empty-states
+  extraction favicons feed-health feeds-add fetch-status folder-kebab folder-nav folders-empty
+  folders grid keyboard kick-failure kick-outcome-latency kick-quiet layout-coercion manage-feeds
+  mark-all mobile mode module-boundary optimistic-feeds optimistic-mark optimistic-save
+  optimistic-settings optimistic-sources outbox-doc outbox-render outbox-view pages-relocate
+  probe-poll pwa-shell pwa-touch read-answers read-model reader-unread reading-first recently-read
+  reddit-add-notice reddit-manage-state reddit-refresh-notice reddit-sidebar-clean
+  reddit-subreddit-add refresh-read retirement ribbon save scope-persist sheet-hint sheet-loading
+  sheet-readtime sheet-swipe sheet sidebar subs swipe-feedback toggle token-ux tokens
+`
+  .trim()
+  .split(/\s+/)
+  .map((name) => `gate-${name}.mjs`)
+
+describe('the reader suite', () => {
+  it('still holds every gate it held on 2026-12-28', () => {
+    const members = readerMembers().map((m) => m.file)
+    expect(READER_GATES.filter((f) => !members.includes(f))).toEqual([])
+  })
+
+  // The start of a gate whose whole sign-in is shared: `/reader` is nowhere in it.
+  const usingSetup = (names, use) => `import { chromium } from 'playwright'
+import { assert, gateSetup } from './lib/gate-setup.mjs'
+import { requireLane } from './lib/lane.mjs'
+
+const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
+const { ${names} } = gateSetup({ base: BASE, mailpit: MAILPIT })
+${use}`
+
+  it.each([
+    ['signs in through the shared module', usingSetup('signInToReader', 'await signInToReader(page, email)')],
+    ['signs in through it under a name of its own', usingSetup('signInToReader: otpLogin', 'await otpLogin(page, email)')],
+    ['waits for the page itself', 'await page.waitForURL(`${BASE}/reader`, { timeout: 10000 })'],
+  ])('takes a gate that %s', (_how, source) => {
+    expect(readerReasons(source)).toEqual({ navigates: true, readsSource: false })
+  })
+
+  it('takes a gate that names the source of the reader', () => {
+    expect(readerReasons("const readerPath = 'src/app/_frontend/reader.tsx'")).toEqual({ navigates: false, readsSource: true })
+  })
+
+  it.each([
+    ['uses the shared module for its checks and calls', usingSetup('api, adminLogin', "assert((await api('GET', '/feeds')).status === 200, 'ok')")],
+    ['signs in with no browser', usingSetup('cookieLogin', 'const cookie = await cookieLogin(email)')],
+    ['only mentions the reader sign-in in a comment', '// signInToReader is not for this gate\nassert(true)'],
+  ])('leaves out a gate that %s', (_how, source) => {
+    expect(readerReasons(source)).toEqual({ navigates: false, readsSource: false })
   })
 })
 

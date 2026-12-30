@@ -27,6 +27,7 @@
 // Env: BASE_URL.
 import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
+import { assert, countFailure, failures } from './lib/gate-setup.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { requireLane } from './lib/lane.mjs'
 
@@ -35,15 +36,6 @@ import { requireLane } from './lib/lane.mjs'
 runFromRepoRoot()
 
 const BASE = (await requireLane({ server: true })).base
-
-let failures = 0
-const assert = (cond, m, detail = '') => {
-  if (cond) console.log(`ok: ${m}${detail ? ` (${detail})` : ''}`)
-  else {
-    failures += 1
-    console.error(`FAIL: ${m}${detail ? ` (${detail})` : ''}`)
-  }
-}
 
 // AC 8, the SOURCE half: `104` appears in exactly one manifest module.
 //
@@ -142,7 +134,7 @@ const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (e) => {
-  failures += 1
+  countFailure()
   console.error(`FAIL: uncaught page error: ${e}`)
 })
 
@@ -843,7 +835,7 @@ try {
   await page.waitForTimeout(500)
   assert((await page.locator('[data-testid="article-sheet"]').count()) === 0, 'AC 13: Esc closes the sheet')
 } catch (error) {
-  failures += 1
+  countFailure()
   console.error('gate threw:', error?.message || error)
 } finally {
   await browser.close()
