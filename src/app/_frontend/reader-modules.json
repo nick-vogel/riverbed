@@ -28,6 +28,7 @@
     { "path": "src/app/_frontend/reader/ArticleCardBody.tsx", "rendersDom": true, "testid": "open-item" },
     { "path": "src/app/_frontend/reader/ArticleView.tsx", "rendersDom": true, "testid": "article-view" },
     { "path": "src/app/_frontend/reader/EmptyState.tsx", "rendersDom": true, "testid": "empty-state" },
+    { "path": "src/app/_frontend/reader/FeedIcon.tsx", "rendersDom": true, "testid": "feed-favicon" },
     { "path": "src/app/_frontend/reader/GridCard.tsx", "rendersDom": true, "testid": "grid-card" },
     { "path": "src/app/_frontend/reader/KeyboardHint.tsx", "rendersDom": true, "testid": "sheet-hint" },
     { "path": "src/app/_frontend/reader/SavePrompt.tsx", "rendersDom": true, "testid": "save-prompt" },
