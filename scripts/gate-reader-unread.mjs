@@ -52,6 +52,15 @@ const ctxA = await browser.newContext()
 const pA = await ctxA.newPage()
 await otpLogin(pA, `gate-unread-${stamp}@riverbed.test`)
 
+// A reader with no feeds. Mongo refuses a match on an empty list of feeds, so the
+// counts must be answered without asking it.
+const noFeeds = await ctxA.request.get(`${BASE}/app-reader/unread?counts=only`)
+const noFeedsBody = await noFeeds.json().catch(() => null)
+assert(
+  isDeepStrictEqual(noFeedsBody, { ok: true, folders: [], totalUnread: 0 }),
+  `the counts of a reader with no feeds are empty and not an error (${noFeeds.status()} ${JSON.stringify(noFeedsBody)?.slice(0, 80)})`,
+)
+
 // Subscribe to xkcd via the app route, then set its folder via the
 // subscriptions API. Reader v2 Phase 2, Step 1 made folder a relationship;
 // Step 3 switched app-reader/unread to key grouping off the relationship id
