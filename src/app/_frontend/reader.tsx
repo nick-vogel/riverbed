@@ -844,10 +844,10 @@ function ReaderPage() {
       delete w.__riverbedResetProbeAcceleration
     }
   }, [])
-  // Skips the scope effect's mount run ONLY when data is SSR-seeded, so it
-  // doesn't double-fetch on top of the mount-effect's revalidation. Armed only
-  // when seeded: unseeded, it must not swallow the first real scope change.
-  const scopeMountRef = useRef(Boolean(initialUnread))
+  // The scope the effect below ran for last. The mount run is not a change of scope, and
+  // neither is the second one React makes in development: that one cleared the articles
+  // read by scrolling once the mount read landed (riverbed#125).
+  const effectScopeRef = useRef(scopeKeyOf(selectedFeed, selectedFolder))
   const [view, setView] = useState<'unread' | 'history' | 'settings' | 'outbox' | 'manage-feeds' | 'account'>('unread')
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [outbox, setOutbox] = useState<OutboxSave[]>([])
@@ -2597,13 +2597,10 @@ function ReaderPage() {
   // all of its unread (exact against the badge), All loads the global river.
   // Guarded by `loaded` so it doesn't double-fire the initial mount load.
   useEffect(() => {
-    if (!loaded) return
-    // When the loader SSR-seeded the initial scope, skip this effect's mount
-    // run so it doesn't double-fetch alongside the mount effect's revalidation.
-    if (scopeMountRef.current) {
-      scopeMountRef.current = false
-      return
-    }
+    const scope = scopeKeyOf(selectedFeed, selectedFolder)
+    const changed = scope !== effectScopeRef.current
+    effectScopeRef.current = scope
+    if (!loaded || !changed) return
     void loadUnreadQuietly({ dropRead: true })
   }, [selectedFeed, selectedFolder])
 
