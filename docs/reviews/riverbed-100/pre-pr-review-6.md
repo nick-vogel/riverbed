@@ -192,3 +192,24 @@ if (!doc) {
 ## Verdict
 
 Not ready: **1 MEDIUM** break (merge blocker) and **1 LOW** pre-existing break (follow-up). Fix Finding 1 (introduced) before merge; Finding 2 (pre-existing, untouched) can be tracked as a follow-up.
+
+## Remediation: 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `672b983` riverbed#100 pre-PR review 6 finding 1: the blocking-child guard missed a reverted content gate | red: the helper and loop cases failed in `pnpm exec vitest run scripts/lib/run-child.test.mjs`, and `review-6-finding-1-guard-misses-content-restore.mjs` exited 1. Green after: 19 tests pass and the repro exits 0 | 0 | proved by execution, no agent |
+| 2 (LOW) | not worked | none | none | deferred: below MEDIUM, outside this pass |
+
+- **All four migrated gates are caught:** with the `c8e107e0` versions of `gate-analytics.mjs`, `gate-content-restore.mjs`, `gate-features.mjs` and `gate-reader-suite.mjs` copied into `scripts/`, the guard named all four.
+- **The exemption can go red:** the exemption test failed when `gate-outbox-doc.mjs` got an `api()` call at its end, and again when its `execFileSync` call was replaced by `runToExit`.
+- **Checks on the code in `672b983`:** `pnpm exec vitest run` (168 files, 2,381 tests), `pnpm typecheck` and `pnpm lint` pass.
+- **Not run:** the browser gates, because the change is in one test file, and CI, because the branch is not pushed.
+
+### Differences from the brief
+
+- **One pattern list, not two:** the order check on the exempted script is built from the same two patterns as the main check. The recommended diff wrote them out a second time. The matching is the same.
+
+### Approach decisions, added
+
+- The guard flags a sync spawn and a request call in one script, whatever their order, and names its exemption in `SYNC_AFTER_LAST_REQUEST`. This replaces the text-order decision in review 4. It reads code through `codeOf` in `scripts/lib/source-scan.mjs`, as the other source scans do.
+- It still matches request helpers by name (`fetch`, `api`, `health`, `adminLogin`, `pageResponse`). A script whose only requests go through an imported helper of another name is not seen.
