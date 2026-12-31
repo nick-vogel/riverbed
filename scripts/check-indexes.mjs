@@ -166,6 +166,14 @@ try {
     }
   }
 
+  if (!present.has('rateLimit')) {
+    console.log('ok: rateLimit.key unique index not asserted (collection absent; created lazily by src/lib/auth.ts)')
+  } else {
+    const rateLimitIndexes = await db.collection('rateLimit').indexes()
+    if (hasIndex(rateLimitIndexes, { key: 1 }, true)) ok('rateLimit.key unique index exists')
+    else fail(`rateLimit.key unique index missing; have: ${JSON.stringify(rateLimitIndexes.map((i) => i.key))}`)
+  }
+
   const probeUrl = `https://index-probe.invalid/feed-${Date.now()}`
   await expectDuplicateRejected(
     db.collection('feeds'),

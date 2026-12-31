@@ -13,6 +13,7 @@ import { flushSync } from 'react-dom'
 import { getReaderBootstrapFn } from '../../functions/readerBootstrap.functions'
 import { accelerateProbe, resetProbeAcceleration, useNewItemsProbe } from './useNewItemsProbe'
 import { authClient } from '../../lib/authClient'
+import { loadArticleMarkup } from '../../lib/articleMarkupLoader'
 import { REFRESH_REDDIT_NOTICE } from '../../lib/feedScheduleCopy'
 import { isRedditUrl } from '../../lib/redditHostClass'
 import { toast } from 'sonner'
@@ -983,6 +984,11 @@ function ReaderPage() {
   const [openContent, setOpenContent] = useState<{ status: 'loading' | 'ok' | 'failed'; html?: string }>({
     status: 'loading',
   })
+  // Ahead of the first article, so opening one waits only for its text. A failure is
+  // left to that article, which asks again and shows its summary if it still fails.
+  useEffect(() => {
+    loadArticleMarkup().catch(() => {})
+  }, [])
   // Counts article opens, so only the newest one may write `openContent`. An item
   // id is not enough: the same article can be closed and opened again while its
   // first request is still running.
