@@ -864,8 +864,9 @@ describe('the articles read by scrolling', () => {
 // riverbed#125. The page carries the first 100 articles, and the full list follows.
 // `scripts/gate-first-hundred.mjs` runs the same rules in Chromium on the real loader.
 describe('a page that carries only the start of the list', () => {
-  const SEED = 100
-  const TOTAL = 140
+  // Fewer than the real 100: the rule is the same, and the grid renders every card.
+  const SEED = 40
+  const TOTAL = 60
   const ROW = ROW_HEIGHTS.list.comfortable
   /** The list reads on their way, oldest first. Each is answered as the server was when it was sent, or as it is by then. */
   let reads: { early: () => void; late: () => void; fail: (answer?: Response) => void }[]
@@ -984,7 +985,7 @@ describe('a page that carries only the start of the list', () => {
     ['swiped away', swipeLeft],
     ['saved', save],
   ]
-  const LESS_ONE = { all: '139', title: '(139)', feeds: ['70', '69'] }
+  const LESS_ONE = { all: '59', title: '(59)', feeds: ['30', '29'] }
 
   describe.each(byHand)('with an article that was %s while the rest was on its way', (_how, handle) => {
     beforeEach(() => {
@@ -1028,7 +1029,7 @@ describe('a page that carries only the start of the list', () => {
     await open()
     await scrollTo(4 * ROW + 20)
     const before = counts()
-    expect(before.all).toBe('136')
+    expect(before.all).toBe('56')
     reads[0][when]()
     await settle()
     expect(counts()).toEqual(before)
@@ -1044,7 +1045,7 @@ describe('a page that carries only the start of the list', () => {
     // The second read was answered with a0 to a2 read. a1 is unread again before it lands.
     await press('a1', 'mark-unread')
     const before = counts()
-    expect(before.all).toBe('138')
+    expect(before.all).toBe('58')
     reads[1].early()
     await settle()
     expect(mounted().slice(0, 2)).toEqual(['a1', 'a3'])
@@ -1085,6 +1086,6 @@ describe('a page that carries only the start of the list', () => {
     await advance(1_500)
     reads[2].early()
     await settle()
-    expect(onScreen()[0]).toBe('a100')
+    expect(onScreen()[0]).toBe('a40')
   })
 })
