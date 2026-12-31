@@ -1,0 +1,117 @@
+/*
+ * THE BASE SHEET FOR THE PUBLIC PAGES AND THE READER.
+ *
+ * Those pages were laid out on top of Payload's admin sheet, because every page used
+ * to load it (riverbed#98). They use its resets, its tokens and its global element
+ * rules, and none of its components. This sheet is that part alone, linked from
+ * `src/app/_frontend.tsx`. /admin does not load it.
+ *
+ * The first two files are Payload's own, so an update to them carries through.
+ * Payload exports no file for the last part: `app.css` holds these rules and imports
+ * the whole component bundle in the same file. So the block at the end is a copy.
+ */
+@import '../node_modules/@payloadcms/ui/dist/css/preflight.css';
+@import '../node_modules/@payloadcms/ui/dist/css/tokens.css';
+
+/*
+ * The same two tokens as `src/payload-overrides.css`, and unlayered for the reason
+ * given there. The @font-face rules they name are in `src/globals.css`.
+ */
+:root {
+  --font-family-sans: 'Geist Sans', sans-serif;
+  --font-family-mono: 'Geist Mono', ui-monospace, monospace;
+}
+
+/*
+ * COPIED from @payloadcms/ui/dist/css/app.css (4.0.0-beta.15), whole and unchanged.
+ * `src/lib/frontendBase.test.ts` fails when a Payload update changes the original.
+ */
+@layer payload-default {
+  :root {
+    --font-body: var(--font-family-sans, var(--text-body-family)), sans-serif;
+    --font-mono: var(--font-family-mono), 'SF Mono', Menlo, Consolas, Monaco, monospace;
+
+    --app-header-height: 0px;
+    --doc-controls-height: 0px;
+    --doc-header-height: 0px;
+  }
+
+  /* GLOBAL STYLES */
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    background: var(--color-bg);
+    -webkit-font-smoothing: antialiased;
+
+    &[data-theme='dark'] {
+      color-scheme: dark;
+    }
+  }
+
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-body);
+    font-size: var(--text-body-medium-font-size);
+    font-weight: var(--text-body-medium-font-weight);
+    line-height: var(--text-body-medium-line-height);
+    letter-spacing: var(--text-letter-spacing);
+    color: var(--color-text);
+    margin: 0;
+    /* Clip the shifted navigation without making body a vertical scroll container. */
+    overflow-x: clip;
+  }
+
+  /* Lock background scroll while a drawer is open. Backs up faceless-ui's JS
+     body-scroll-lock, which a sibling modal can clear prematurely. */
+  body:has(.drawer--is-open) {
+    overflow: hidden;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  ul,
+  ol {
+    padding-left: 1.53846rem;
+    margin: 0;
+  }
+
+  :focus-visible {
+    outline: var(--accessibility-outline);
+    outline-offset: var(--accessibility-outline-offset);
+    border-radius: var(--radius-medium);
+  }
+
+  a {
+    color: currentColor;
+
+    &:focus {
+      &:not(:focus-visible) {
+        opacity: 0.8;
+      }
+    }
+
+    &:active {
+      opacity: 0.7;
+    }
+  }
+
+  svg {
+    vertical-align: middle;
+  }
+}

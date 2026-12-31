@@ -39,7 +39,9 @@ const mkPayload = (outlines: string[]) => {
   const state = { folderFailures: 0 }
   const payload = {
     findByID: async ({ collection }: { collection: string }) => (collection === 'users' ? { id: 'u1' } : importDoc),
-    find: async ({ where }: { where: { and: Array<{ name?: { equals: string } }> } }) => {
+    find: async ({ collection, where }: { collection: string; where: { and: Array<{ name?: { equals: string } }> } }) => {
+      // No feed is left without an icon here. `opmlImportIcons.test.ts` is about those.
+      if (collection === 'feeds') return { docs: [] }
       const name = where.and[1].name!.equals
       const docs = folders.filter((f) => f.name === name)
       await tick(5)

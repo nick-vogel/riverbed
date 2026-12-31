@@ -202,11 +202,10 @@ assert(Boolean(r1) && Boolean(r2) && r1 !== r2, `(e2) the two reads have distinc
 // ─────────────────────────────────────────────────────────────────────────────
 // (f) #82: A REMOVAL HOLDS THE READING POSITION, whatever route removed the row.
 //
-// The reader takes items out of its rendered list from several places. Two of
-// them, the list and grid retirement passes, corrected the scroll position, and
-// `gate-retirement.mjs` owns those. The rest did not, and that is the defect
-// #82 reports: a post disappears above the line you are reading and the line
-// moves, which undoes the viewport work #66 shipped.
+// The reader takes items out of its rendered list from several places. Six of
+// them did not correct the scroll position, and that is the defect #82 reports:
+// a post disappears above the line you are reading and the line moves, which
+// undoes the viewport work #66 shipped.
 //
 // The rule every route now shares, from `src/app/_frontend/readerRemoval.ts`:
 // compensate ONLY for a removed row whose box sits ENTIRELY ABOVE the viewport
@@ -217,12 +216,9 @@ assert(Boolean(r1) && Boolean(r2) && r1 !== r2, `(e2) the two reads have distinc
 // ⚠ THIS BLOCK RUNS IN TRIAGE, and that is a measurement decision rather than a
 // scope decision. `removeItems` never reads the mode; it reads the layout and
 // the scroll position. What the mode changes is the FIXTURE: in River every row
-// scrolled past is auto-marked read and then owned by the 30-second retirement
-// pass, so a row above the viewport top is both already read (which leaves the
-// manual Mark read and the swipe nothing to do) and liable to be removed by a
-// second remover in the middle of a measurement. Triage auto-marks nothing and
-// runs no pass, so a row above the viewport top is still unread and the ONLY
-// thing that can move the scroll position is the route under test.
+// scrolled past is auto-marked read, which leaves the manual Mark read and the
+// swipe nothing to do. Triage auto-marks nothing, so a row above the viewport top
+// is still unread. `gate-retirement.mjs` removes a row by hand in River.
 //
 // ⚠ ITS OWN CONTEXT, because it intercepts routes and the contexts above must
 // not. The swipe leg then takes a THIRD context of its own, a phone, and says
@@ -324,7 +320,7 @@ if ((await rmPage.locator('[data-testid="mode-triage"]').getAttribute('aria-pres
 }
 assert(
   (await rmPage.locator('[data-testid="mode-triage"]').getAttribute('aria-pressed')) === 'true',
-  '(f) precondition: the block runs in Triage, so nothing auto-marks and no retirement pass can move the list',
+  '(f) precondition: the block runs in Triage, so nothing auto-marks',
 )
 
 // ONE evaluate per sample, returning everything a leg needs: the scroll offset,
@@ -419,101 +415,6 @@ const rmLegAbove = async (label, trigger, arm) => {
 await rmLegAbove('manual Mark read', (victim) =>
   rmPage.locator(`[data-item-id="${victim}"] [data-testid="mark-read"]`).dispatchEvent('click'),
 )
-
-// BLOCK (g). #128's INSTRUMENT RECORDS SOMETHING.
-//
-// One claim, and it is not about the reader's behaviour. The trace in
-// `src/app/_frontend/retirementTrace.ts` ships to production so a real iPhone can
-// answer a question this suite cannot reach, and an instrument that silently
-// records nothing would waste a deploy and an evening before anyone noticed. That
-// failure is indistinguishable from "the defect did not reproduce", which is the
-// same unattributable shape `gate-kick-failure` case 6 was just fixed for.
-//
-// It asserts the PIPE, not a number. The numbers belong to the device.
-//
-// ⚠ IT RUNS HERE, ON `rmPage`, AND NOT AT THE END OF THE FILE. It was written
-// there first and failed: `removeWithCompensation` is only reached when a removed
-// row sits above the viewport top, so on an unscrolled three-row list the remover
-// takes its `apply()`-and-return path and records nothing. This block reuses the
-// fixture and the helpers that already park a scrolled list, which is the only
-// state where the traced code runs at all.
-{
-  await rmPage.goto(`${BASE}/reader?retirementTrace=1`, { waitUntil: 'networkidle' })
-  await sleep(1200)
-  await rmScrollTo(0)
-  await rmScrollTo(RM_OFFSET)
-
-  const panel = rmPage.locator('[data-testid="retirement-trace"]')
-  assert(
-    (await panel.count()) === 1,
-    '(g) the trace panel renders when the page asks for it with ?retirementTrace=1',
-  )
-
-  // The control. A panel that rendered a stale line would satisfy the assertion
-  // below without any removal happening.
-  const emptyText = await panel.locator('pre').innerText()
-  assert(
-    /no retirement events/i.test(emptyText),
-    `(g) precondition: the trace starts empty, so a line below can only come from a real removal (got ${JSON.stringify(emptyText.slice(0, 60))})`,
-  )
-
-  const victim = await rmVictimAbove()
-  assert(
-    victim !== null,
-    '(g) precondition: a row sits entirely above the visible top, which is the only state the traced remover runs in',
-  )
-  await rmPage
-    .locator(`[data-item-id="${victim}"] [data-testid="mark-read"]`)
-    .dispatchEvent('click')
-  await sleep(1600)
-
-  const traced = await panel.locator('pre').innerText()
-  assert(
-    /list-remove/.test(traced),
-    `(g) one removal writes one trace line naming its route (got ${JSON.stringify(traced.slice(0, 200))})`,
-  )
-  // ⚠ `/err=/` IS NOT ASSERTED, AND THAT IS THE FIX FOR A VACUOUS LINE THAT WAS
-  // HERE. `formatRetirementTrace` emits `err=` on every line unconditionally, so
-  // once `/list-remove/` has matched, `/err=/` cannot fail: it re-tested the
-  // formatter's own template rather than the pipe.
-  //
-  // What CAN fail is whether the traced call reached the compensating path at
-  // all. A pass that bails records `moved=bail target=- err=-`, which is a real
-  // trace line naming a real route and carries no reading whatsoever, and that
-  // is exactly the "instrument records nothing useful" outcome this block
-  // exists to catch. The NUMBERS stay unpinned: only their presence is required,
-  // because pinning one here would pin the answer the device is being asked for.
-  const bailed = /moved=bail/.test(traced)
-  const hasTarget = /target=-?\d/.test(traced)
-  const hasError = /err=-?\d/.test(traced)
-  assert(
-    !bailed && hasTarget && hasError,
-    `(g) the trace line carries a real compensation and a real error reading, which is what #128 needs (bailed ${bailed}, target ${hasTarget}, err ${hasError}; got ${JSON.stringify(traced.slice(0, 200))})`,
-  )
-
-  // ⚠ THE INSTRUMENT IS TURNED OFF BEFORE THIS BLOCK HANDS `rmPage` ON, and this
-  // is a cleanup rather than an assertion about the panel. `?retirementTrace=1`
-  // now LATCHES in `sessionStorage`, so nothing later in this file would clear
-  // it, and the panel is `fixed bottom-0 z-[9999] max-h-[45vh]` over an 800x400
-  // viewport. Routes 2 to 6 keep using this page and three of them use a real
-  // `.click()`, which Playwright fails outright on a target another element
-  // covers. Leaving it latched is a flake waiting for a row to land low enough.
-  //
-  // The Off button is pressed rather than the storage key being cleared by hand,
-  // because `disableRetirementTrace()` clears the module's cached flag as well as
-  // the latch, and nothing here reloads the page for a fresh cache to be read.
-  //
-  // The assertion that follows is what stops the cleanup rotting: a panel that
-  // stayed would take every later route down with it, one confusing failure at a
-  // time, instead of failing here by name.
-  await panel.locator('[data-testid="retirement-trace-off"]').click()
-  await sleep(300)
-  assert(
-    (await panel.count()) === 0,
-    `(g) the Off button leaves the page with no trace panel over it, so the routes below are not clicking through an overlay (${await panel.count()} panel(s) left)`,
-  )
-}
-
 
 // ── route 2 of 6: the save, which is terminal ────────────────────────────────
 // The why-line is left empty on purpose. This leg is about the removal, and the

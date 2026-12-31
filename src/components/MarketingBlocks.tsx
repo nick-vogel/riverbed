@@ -65,8 +65,8 @@ function Reveal({ children, className = '' }: { children: React.ReactNode; class
 // the toggle. Only the active variant is ever fetched, so AC 13's size budget
 // stays per file.
 const VIDEO_SRC = {
-  light: '/video/riverbed-walkthrough-light.mp4',
-  dark: '/video/riverbed-walkthrough-dark.mp4',
+  light: '/video/riverbed-walkthrough-2-light.mp4',
+  dark: '/video/riverbed-walkthrough-2-dark.mp4',
 } as const
 
 const POSTER_STYLE = {

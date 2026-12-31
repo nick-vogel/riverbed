@@ -24,6 +24,7 @@ vi.mock('better-auth/adapters/mongodb', async () => {
 })
 vi.mock('./ttlWindow', () => ({
   appDb: { collection: (name: string) => name },
+  ensureUniqueKeyIndex: async () => {},
   countInWindow: async (_collection: unknown, _field: string, key: string) => {
     const count = (mongo.counts.get(key) ?? 0) + 1
     mongo.counts.set(key, count)

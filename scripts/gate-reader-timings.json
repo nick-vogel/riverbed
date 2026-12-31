@@ -1,7 +1,7 @@
 {
   "$comment": "Measured per-gate runtime for the reader suite, written by scripts/gate-reader-suite.mjs on a complete full-suite run. Read by --fast to derive the fast subset (see that file). Checked in so the subset is reproducible on a fresh clone rather than depending on a local run having happened. Values are milliseconds.",
   "recordedAt": "2026-09-14",
-  "totalMs": 3312303,
+  "totalMs": 2909271,
   "gates": {
     "gate-a-methods.mjs": 8809,
     "gate-a11y.mjs": 29232,
@@ -72,9 +72,9 @@
     "gate-account-delete.mjs": 39610,
     "gate-account-prefs.mjs": 16402,
     "gate-layout-coercion.mjs": 8477,
-    "gate-retirement.mjs": 432532,
+    "gate-retirement.mjs": 29500,
     "gate-ribbon.mjs": 23591,
     "gate-fetch-status.mjs": 10640
   },
-  "$provenance": "Measured on THIS lane (project/demo-parity, worktree demo-rebase) by a complete green 71-member full-suite run on 2026-08-10, 45.9 minutes, on the merged tree. It replaced an earlier 65-member run from 2026-08-08, whose membership predates the origin/main merge. The map was originally seeded from the superseded feat/demo-parity branch so --fast was useful before the first full run, and that seed has since been overwritten by real measurements; one seeded key, gate-sidebar-order.mjs, named a script that does not exist on main and was removed. gate-demo-shell.mjs has NO key here on purpose: it became a member after this run, when its AC 12 positive control started loading /reader, so it has never been measured. A member absent from this map has no recorded timing and therefore RUNS under --fast, so the error direction is always \"slower than you wanted\", never \"not covered\"."
+  "$provenance": "Measured on THIS lane (project/demo-parity, worktree demo-rebase) by a complete green 71-member full-suite run on 2026-08-10, 45.9 minutes, on the merged tree. It replaced an earlier 65-member run from 2026-08-08, whose membership predates the origin/main merge. The map was originally seeded from the superseded feat/demo-parity branch so --fast was useful before the first full run, and that seed has since been overwritten by real measurements; one seeded key, gate-sidebar-order.mjs, named a script that does not exist on main and was removed. gate-demo-shell.mjs has NO key here on purpose: it became a member after this run, when its AC 12 positive control started loading /reader, so it has never been measured. A member absent from this map has no recorded timing and therefore RUNS under --fast, so the error direction is always \"slower than you wanted\", never \"not covered\". The gate-retirement.mjs value was measured in a separate run on 2026-12-30, after riverbed#87 rewrote that gate, and totalMs was corrected by the difference."
 }

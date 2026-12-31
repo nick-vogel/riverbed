@@ -308,7 +308,7 @@ export const fetchAndPersistFeed = async (
     }
   }
 
-  await payload.update({ collection: 'feeds', id: feed.id, data: observation, overrideAccess: true })
+  await payload.update({ collection: 'feeds', id: feed.id, data: observation, depth: 0, overrideAccess: true })
 
   return {
     status: result.status,
@@ -403,6 +403,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
       ],
     },
     limit: 0,
+    depth: 0,
     pagination: false,
     overrideAccess: true,
   })
@@ -592,7 +593,7 @@ export const runPollCycle = async (payload: Payload, jobId?: string): Promise<Po
     let bookkeeping: Bookkeeping | undefined
     const record = (data: Bookkeeping) => {
       bookkeeping = data
-      return payload.update({ collection: 'feeds', id: feed.id, data, overrideAccess: true })
+      return payload.update({ collection: 'feeds', id: feed.id, data, depth: 0, overrideAccess: true })
     }
     try {
       await pollFeed(feed, record)
