@@ -80,12 +80,15 @@ export const gateSetup = ({ base, mailpit }) => {
     throw new Error(`no sign-in code for ${email} reached ${mailpit} within ${(MAIL_TRIES * MAIL_WAIT_MS) / 1000}s`)
   }
 
-  /** Sign in with a mailed code and no browser. Returns the session as a `Cookie` header. */
-  const cookieLogin = async (email) => {
+  /** Sign in with a mailed code and no browser. Returns the answer, with the session cookie as the server set it. */
+  const mailSignIn = async (email) => {
     await post('/auth/email-otp/send-verification-otp', { email, type: 'sign-in' })
-    const res = await post('/auth/sign-in/email-otp', { email, otp: await mailedCode(email) })
-    return res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
+    return post('/auth/sign-in/email-otp', { email, otp: await mailedCode(email) })
   }
+
+  /** The same sign-in, as a `Cookie` header. */
+  const cookieLogin = async (email) =>
+    (await mailSignIn(email)).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
 
   /** Sign in with a mailed code on a Playwright `page`, and wait for `/reader`. */
   const signInToReader = async (page, email) => {
@@ -98,5 +101,5 @@ export const gateSetup = ({ base, mailpit }) => {
     await page.waitForURL(`${base}/reader`, { timeout: 20_000 })
   }
 
-  return { api, adminLogin, cookieLogin, signInToReader }
+  return { api, adminLogin, cookieLogin, mailSignIn, signInToReader }
 }

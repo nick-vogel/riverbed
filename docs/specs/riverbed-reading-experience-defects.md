@@ -184,6 +184,10 @@ acceptance criteria written as the diagnosis output, rather than deferring it to
 Decision: keep the 30 second dwell. The timer is the product idea of River mode, and the jitter is
 explained by the shift, not by the existence of the timer.
 
+**Reversed 2026-12-30 (riverbed#87).** The timer is gone: iOS 27 can throw the scroll correction away
+while the list is gliding. Read articles stay until a refresh. See section 8 of
+`docs/diagnoses/riverbed-90-jitter.md`.
+
 Standing hypothesis, to be proved or discarded by the diagnosis, not assumed: the list scroll
 container leaves `overflow-anchor` at its default `auto` while the application writes the scroll
 position in the same frame, so the browser's own scroll anchoring and the application's correction

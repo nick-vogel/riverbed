@@ -1,41 +1,25 @@
 // @vitest-environment jsdom
 //
-// The retirement pass, driven through the REAL `/reader` page. It states three
-// rules, and each one is a defect that every existing check passed over:
+// The unread list and the page around it, driven through the REAL `/reader` page:
 //
-//  1. A row the reader is looking at stays in the DOM while rows above it
-//     retire, however many leave in one burst.
-//  2. A retirement burst renders the list and not the chrome around it, and an
-//     ordinary scroll frame does not render the page at all.
-//  3. No pass runs while a wheel is moving the list, and one runs once it stops.
+//  1. An ordinary scroll frame renders the list and not the page.
+//  2. The list comes back to where the reader left it, and starts at the top in
+//     another feed or folder.
 //
-// Plus one that the fix for rule 2 could have broken: the list comes back to where
-// the reader left it.
-//
-// # Why rule 1 needs a render test
-//
-// The device trace for this defect read `err=0.0` on every line: the scroll
-// position was right, and the rows were gone. The virtualizer rendered the
-// shortened list against the scroll offset from BEFORE the removal, so a burst
-// larger than its overscan unmounted every visible row, and the asynchronous
-// `scroll` event brought them back a frame later. A sample taken before and after
-// sees the same rows both times. Only something that watches the node ACROSS the
-// flush can tell the two apart, which is what the `MutationObserver` is for.
+// What a refresh or a reload does to the list is `readerKeepRead.test.tsx`.
 //
 // # What is emulated, and why
 //
-// jsdom performs no layout and no scrolling. The harness supplies the two
-// behaviours the pass depends on and nothing else: a scroll container with a
-// height, and a `scrollTop` that clamps to the content and reports each change
-// through a `scroll` event on the NEXT frame, as a browser does. That delay is
-// the window the defect lives in, so a synchronous event would hide it.
+// jsdom performs no layout and no scrolling. The harness supplies a scroll container
+// with a height, and a `scrollTop` that clamps to the content and reports each change
+// through a `scroll` event on the NEXT frame, as a browser does.
 //
 // The `IntersectionObserver` is driven by hand, because what it reports is
 // geometry. Which rows it reported as scrolled past is the test's input.
 //
 // # Renders are counted, and that is a departure
 //
-// `src/test/renderDom.ts` forbids asserting on implementation. Rule 2 is about
+// `src/test/renderDom.ts` forbids asserting on implementation. Rule 1 is about
 // work that leaves no trace in the DOM, so nothing in that contract can state it.
 // The chrome is replaced by counters for that one rule, and the sidebar's keeps
 // reading the real sidebar context, because a changed context value renders a
@@ -44,17 +28,15 @@
 //
 // # What this does not cover
 //
-// The iOS compositor and real wheel momentum. `scripts/gate-retirement.mjs` holds
-// the browser half, and `retirementTrace.ts` is the device's.
+// A real browser's scrolling. `scripts/gate-retirement.mjs` holds that half.
 
 import type React from 'react'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderDom } from '../../test/renderDom'
-import { READ_RETIRE_DWELL_MS, ROW_HEIGHTS } from './reader/shared'
+import { ROW_HEIGHTS } from './reader/shared'
 import { MARK_ROUTE } from './readerRoutePaths'
-import { readScrollWitness, resetRetirementTraceForTests } from './retirementTrace'
 
 const ROW = ROW_HEIGHTS.list.comfortable
 const VIEWPORT = 800
@@ -189,11 +171,9 @@ type ObservedInstance = {
   observedAfterDisconnect: number
 }
 let observers: ObservedInstance[] = []
-let reportIntersection: IntersectionObserverCallback = () => {}
 class ManualIntersectionObserver {
   private readonly record: ObservedInstance
   constructor(callback: IntersectionObserverCallback) {
-    reportIntersection = callback
     this.record = { callback, disconnected: false, observedAfterDisconnect: 0 }
     observers.push(this.record)
   }
@@ -248,27 +228,6 @@ const mountReader = async () => {
   installScroller(list())
 }
 
-/** Scroll to `top`, and report each of the first `count` rows as it comes on screen and as it is passed. */
-const readPast = async (count: number, top: number) => {
-  const entry = (index: number, isIntersecting: boolean) =>
-    ({
-      target: { dataset: { itemId: `item-${index}` } },
-      isIntersecting,
-      rootBounds: { top: 0 },
-      boundingClientRect: { bottom: isIntersecting ? ROW : -1 },
-    }) as unknown as IntersectionObserverEntry
-  await act(async () => {
-    for (let i = 0; i < count; i += 1) {
-      list().scrollTop = i * ROW
-      reportIntersection([entry(i, true)], null as never)
-      list().scrollTop = (i + 1) * ROW + 1
-      reportIntersection([entry(i, false)], null as never)
-    }
-    list().scrollTop = top
-  })
-  await advance(50)
-}
-
 beforeEach(() => {
   observers = []
   for (const item of fixture.unread.items) item.feedId = 'feed-1'
@@ -316,35 +275,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('a retirement burst above the viewport', () => {
-  // 17 is the burst from the device trace, and 7 is the smallest one past the
-  // overscan of 6. Three is the size that always worked.
-  it.each([3, 7, 17])('keeps every visible row mounted while %i rows retire', async (burst) => {
-    await mountReader()
-    const top = burst * ROW + 20
-    await readPast(burst, top)
-
-    const visible = Array.from({ length: Math.floor(VIEWPORT / ROW) }, (_, i) => burst + i)
-    const nodes = visible.map((index) => row(index))
-    expect(nodes.every(Boolean)).toBe(true)
-
-    const removed = new Set<Node>()
-    const watcher = new MutationObserver((records) => {
-      for (const record of records) record.removedNodes.forEach((node) => removed.add(node))
-    })
-    watcher.observe(list(), { childList: true, subtree: true })
-    await advance(READ_RETIRE_DWELL_MS + 6_000)
-    watcher.disconnect()
-
-    // The burst really left, and the position was really compensated.
-    expect(list().scrollTop).toBe(20)
-    expect(row(0)).toBeNull()
-    // The same nodes, never detached in between.
-    expect(visible.filter((_, i) => removed.has(nodes[i] as Node))).toEqual([])
-    expect(visible.filter((index, i) => row(index) !== nodes[i])).toEqual([])
-  })
-})
-
 describe('what a moving list renders', () => {
   const reset = () => Object.assign(renders, { page: 0, sidebar: 0, toolbar: 0, actionBar: 0 })
 
@@ -359,18 +289,6 @@ describe('what a moving list renders', () => {
     expect(row(0)).toBeNull()
     expect(row(22)).not.toBeNull()
     expect(renders).toEqual({ page: 0, sidebar: 0, toolbar: 0, actionBar: 0 })
-  })
-
-  it('renders the page and not its chrome for a retirement burst', async () => {
-    await mountReader()
-    await readPast(17, 17 * ROW + 20)
-    reset()
-    await advance(READ_RETIRE_DWELL_MS + 6_000)
-
-    expect(row(0)).toBeNull()
-    // The pin: the burst did commit through the page, so the zeros mean something.
-    expect(renders.page).toBeGreaterThan(0)
-    expect(renders).toMatchObject({ sidebar: 0, toolbar: 0, actionBar: 0 })
   })
 })
 
@@ -473,20 +391,6 @@ describe('leaving the list and coming back', () => {
       await click('Feed 2')
       expect(list().scrollTop).toBe(0)
     })
-
-    it('keeps the retirement trace watching the list that is on screen', async () => {
-      cleanup()
-      resetRetirementTraceForTests(true)
-      try {
-        await mountReader()
-        await click('Feed 2')
-        await scrollDown()
-        expect(readScrollWitness()?.lastScrollTop).toBe(15 * ROW)
-      } finally {
-        cleanup()
-        resetRetirementTraceForTests(null)
-      }
-    })
   })
 
   it('never re-activates a disconnected observer or lets a stale callback wipe auto-mark visibility', async () => {
@@ -535,29 +439,5 @@ describe('leaving the list and coming back', () => {
     await advance(50)
 
     expect(markIds).toContain('feed2-item-0')
-  })
-})
-
-describe('a wheel moving the list', () => {
-  it('holds the retirement pass, and releases it when the wheel stops', async () => {
-    await mountReader()
-    await readPast(9, 9 * ROW + 20)
-    await advance(READ_RETIRE_DWELL_MS - 2_000)
-
-    // Momentum: a wheel event and a small move every frame, across the instant
-    // the dwell expires and for about three seconds after it. The visible range
-    // moves on several times in that window, and each time asks for a pass.
-    for (let i = 0; i < 300; i += 1) {
-      list().dispatchEvent(new Event('wheel'))
-      list().scrollTop += 1
-      await advance(16)
-    }
-    const moving = list().scrollTop
-    expect(moving).toBe(9 * ROW + 20 + 300)
-
-    // The next periodic tick is more than a second away, so only the pass the
-    // pause owes can be what retires these rows here.
-    await advance(400)
-    expect(list().scrollTop).toBe(moving - 9 * ROW)
   })
 })
