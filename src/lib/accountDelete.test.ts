@@ -7,7 +7,7 @@ import { traverseFields } from 'payload'
 import type { CollectionConfig, Payload } from 'payload'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
+import { cascadeDelete, deletePayloadData, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
 import type { User } from '../payload-types'
 
 // Structure guards' behavioral halves (spec AC11a / AC11b). These are
@@ -115,11 +115,11 @@ beforeAll(async () => {
 })
 
 // The documented cascade exceptions: these collections declare
-// delete: () => false (closed to everyone, an admin included), so the cascade
-// reaches them through a system-mediated overrideAccess: true. Every other
+// delete: () => false (closed to everyone, an admin included), or are
+// admin-only in the case of `waitlist`, so the cascade reaches them through a system-mediated overrideAccess: true. Every other
 // cascade delete must carry an explicit false. Written out by hand, so a new
 // exception is a decision somebody makes here.
-const OVERRIDE_EXEMPT_SLUGS = ['feed-adds', 'refresh-outcomes']
+const OVERRIDE_EXEMPT_SLUGS = ['feed-adds', 'refresh-outcomes', 'waitlist']
 
 describe('resolvePayloadUserForDeletion (AC11a)', () => {
   it('makes exactly one find against users with overrideAccess true and the lowercased email, and zero calls of any other kind', async () => {
@@ -151,18 +151,18 @@ describe('cascadeDelete (AC11b)', () => {
 
   // WHAT THIS CANNOT OBSERVE. The payload handle is a recorder, so this pins
   // which deletes are asked for, not which rows go. It also cannot see a
-  // collection keyed by something other than a relationship to `users`, such as
-  // `waitlist`, which is keyed by email. `scripts/gate-account-delete.mjs`
+  // collection keyed by something other than a relationship to `users`:
+  // `waitlist`, keyed by email, is named by hand below. `scripts/gate-account-delete.mjs`
   // proves the rows against a real Mongo.
-  it('deletes every collection owned by a user, then users, overrideAccess false everywhere except the documented exceptions, the acting user threaded, and that user id targeted', async () => {
+  it('deletes every collection owned by a user and the waitlist signup, then users, overrideAccess false everywhere except the documented exceptions, the acting user threaded, and that user targeted', async () => {
     const { payload, calls } = mkTracingPayload()
 
     await cascadeDelete(payload, actingUser)
 
-    // Every recorded call is a delete, and each owned collection plus users is
-    // deleted exactly once.
+    // Every recorded call is a delete, and each owned collection, waitlist and
+    // users is deleted exactly once.
     expect(calls.every((c) => c.method === 'delete')).toBe(true)
-    expect(calls.map((c) => c.options.collection as string).sort()).toEqual([...owners.keys(), 'users'].sort())
+    expect(calls.map((c) => c.options.collection as string).sort()).toEqual([...owners.keys(), 'users', 'waitlist'].sort())
 
     for (const call of calls) {
       // STRICT equality, with a per-collection expected value. An omitted
@@ -178,11 +178,15 @@ describe('cascadeDelete (AC11b)', () => {
     const overrideTrueCalls = calls.filter((c) => c.options.overrideAccess === true)
     expect(overrideTrueCalls.map((c) => c.options.collection).sort()).toEqual(OVERRIDE_EXEMPT_SLUGS)
 
-    // Every delete targets the acting user's id through that collection's
-    // real key: the owned collections by their user relationship, the users
-    // doc by its own id.
+    // Every delete targets the acting user through that collection's real key:
+    // the owned collections by their user relationship, the users doc by its
+    // own id, waitlist by the email.
     for (const call of calls) {
       const slug = call.options.collection as string
+      if (slug === 'waitlist') {
+        expect(call.options.where).toEqual({ email: { equals: FIXTURE_EMAIL_LOWER } })
+        continue
+      }
       const key = slug === 'users' ? 'id' : owners.get(slug)!
       expect(call.options.where).toEqual({ [key]: { equals: actingUser.id } })
     }
@@ -204,19 +208,17 @@ describe('cascadeDelete (AC11b)', () => {
 })
 
 describe('sweepAuthArtifacts', () => {
-  it('targets exactly passkey, verification, authOtpCounters and waitlists, each with a scoped filter on its real identifying key', async () => {
+  it('targets exactly passkey, verification and authOtpCounters, each with a scoped filter on its real identifying key', async () => {
     const { db, calls } = mkTracingDb()
 
     await sweepAuthArtifacts(db, { id: FIXTURE_ID, email: FIXTURE_EMAIL })
 
-    // Exactly these four stores, each exactly once, and nothing else.
-    // 'waitlists' is the Payload `waitlist` slug's real Mongo collection name
-    // (mongoose pluralizes it).
+    // Exactly these three stores, each exactly once, and nothing else. A Payload
+    // collection never belongs here: its version history would outlive the row.
     expect(calls.map((c) => c.collection).sort()).toEqual([
       'authOtpCounters',
       'passkey',
       'verification',
-      'waitlists',
     ])
 
     // NEVER an unscoped {} — that is the mutation the isolation gate (AC11c)
@@ -255,8 +257,105 @@ describe('sweepAuthArtifacts', () => {
 
     // authOtpCounters keys on the lowercased email (src/lib/auth.ts).
     expect(byStore.authOtpCounters).toEqual({ email: FIXTURE_EMAIL_LOWER })
+  })
+})
 
-    // waitlists keys on email, lowercased on write by the collection hook.
-    expect(byStore.waitlists).toEqual({ email: FIXTURE_EMAIL_LOWER })
+type WaitlistRow = { id: string; email: string }
+type WaitlistHistoryRow = { parent: string; email: string }
+
+const OTHER_EMAIL = 'reader.two@example.com'
+
+// The rows two readers left behind: a waitlist signup each, with its history.
+// Payload removes a row's history when Payload deletes the row, and a delete
+// that goes straight to Mongo leaves it. Any query shape but
+// `{ email: { equals } }` throws, so a wider one cannot pass here.
+const mkWaitlistStore = ({ hasUsersRow }: { hasUsersRow: boolean }) => {
+  const store = {
+    users: hasUsersRow ? [actingUser] : [],
+    rows: [
+      { id: 'w1', email: FIXTURE_EMAIL_LOWER },
+      { id: 'w2', email: OTHER_EMAIL },
+    ] as WaitlistRow[],
+    history: [
+      { parent: 'w1', email: FIXTURE_EMAIL_LOWER },
+      { parent: 'w1', email: FIXTURE_EMAIL_LOWER },
+      { parent: 'w2', email: OTHER_EMAIL },
+    ] as WaitlistHistoryRow[],
+    // Set to make Payload report a waitlist delete it could not do.
+    waitlistDeleteFails: false,
+  }
+
+  const payload = {
+    find: () => Promise.resolve({ docs: store.users, totalDocs: store.users.length }),
+    delete: ({ collection, where }: { collection: string; where: Record<string, { equals?: unknown }> }) => {
+      if (collection === 'users') store.users = []
+      if (collection !== 'waitlist') return Promise.resolve({ docs: [], errors: [] })
+      const email = where.email?.equals
+      if (typeof email !== 'string' || Object.keys(where).length !== 1 || Object.keys(where.email).length !== 1) {
+        throw new Error(`this stand-in does not model the query ${JSON.stringify(where)}`)
+      }
+      const gone = store.rows.filter((row) => row.email === email)
+      if (store.waitlistDeleteFails) {
+        return Promise.resolve({ docs: [], errors: gone.map(({ id }) => ({ id, message: 'refused' })) })
+      }
+      store.rows = store.rows.filter((row) => !gone.includes(row))
+      store.history = store.history.filter((version) => !gone.some((row) => row.id === version.parent))
+      return Promise.resolve({ docs: gone, errors: [] })
+    },
+  } as unknown as Payload
+
+  const db = {
+    collection: (name: string) => ({
+      deleteMany: ({ email }: { email?: string }) => {
+        if (name === 'waitlists') store.rows = store.rows.filter((row) => row.email !== email)
+        return Promise.resolve({ deletedCount: 0 })
+      },
+    }),
+  } as unknown as Db
+
+  // Both halves, in the order Better Auth runs them.
+  const deleteAccount = async () => {
+    await deletePayloadData(payload, FIXTURE_EMAIL)
+    await sweepAuthArtifacts(db, { id: FIXTURE_ID, email: FIXTURE_EMAIL })
+  }
+  return { store, deleteAccount }
+}
+
+// WHAT THIS CANNOT OBSERVE. That Payload removes the history with the row is
+// built into the stand-in, and so is what Mongo matches. The `cascade`,
+// `isolation` and `no-users-row` cases of `scripts/gate-account-delete.mjs`
+// count the real rows. No gate makes a waitlist delete fail.
+describe('deleting an account removes its waitlist signup and the history of it', () => {
+  const othersOnly = {
+    rows: [{ id: 'w2', email: OTHER_EMAIL }],
+    history: [{ parent: 'w2', email: OTHER_EMAIL }],
+  }
+
+  it.each([
+    ['an account with a users row', true],
+    ['an account with no users row', false],
+  ])('%s leaves no row with its email, and the other reader keeps theirs', async (_label, hasUsersRow) => {
+    const { store, deleteAccount } = mkWaitlistStore({ hasUsersRow })
+
+    await deleteAccount()
+
+    expect(store).toMatchObject({ ...othersOnly, users: [] })
+  })
+
+  it.each([
+    ['with a users row', true],
+    ['with no users row', false],
+  ])('a waitlist delete that fails stops the deletion of an account %s, and a second try completes it', async (_label, hasUsersRow) => {
+    const { store, deleteAccount } = mkWaitlistStore({ hasUsersRow })
+    const usersBefore = store.users
+
+    store.waitlistDeleteFails = true
+    await expect(deleteAccount()).rejects.toThrow('waitlist')
+    // The users row is still there to find on the second try.
+    expect(store.users).toEqual(usersBefore)
+
+    store.waitlistDeleteFails = false
+    await deleteAccount()
+    expect(store).toMatchObject({ ...othersOnly, users: [] })
   })
 })
