@@ -378,9 +378,10 @@ services, so replicas live under **Advanced → Cluster Settings** and the updat
 `stop-first` (required here) vs `start-first` (rolling). Looking for the phrase used earlier in
 this plan finds nothing, which reads as a missing setting rather than a naming mismatch.
 
-**Both defaults are already correct**: Swarm defaults `Order` to `stop-first`, and a Dokploy
-application defaults to 1 replica. So this is a confirmation, not a change — but confirm it, since
-the entire Step 6 recovery design is void if it is wrong.
+**Only the replica default is already correct.** A Dokploy application defaults to 1 replica, but
+Dokploy's docs give `start-first` as the default order, while Swarm's own default is `stop-first`.
+So `Order` has to be set to `stop-first` by hand, and then confirmed, since the entire Step 6
+recovery design is void if it is wrong. (Corrected in riverbed#126.)
 
 *Verify (4d, now):* the application exists with image `ghcr.io/nick-vogel/riverbed:latest` and its
 registry credentials set (username `nick-vogel`, password the 4a PAT), and the webhook URL is
@@ -826,8 +827,9 @@ Each sub-step has its own verify; do not batch them, because each fails differen
    ```
    docker service inspect <service> --format 'replicas={{.Spec.Mode.Replicated.Replicas}} order={{.Spec.UpdateConfig.Order}}'
    ```
-   **Required: `replicas=1 order=stop-first`.** Both are Swarm/Dokploy defaults, so this normally
-   passes untouched — but it is a correctness requirement, not a preference: two containers alive
+   **Required: `replicas=1 order=stop-first`.** Only the replica count is a Dokploy default: its
+   docs give `start-first` as the default order, so 4d sets it. This is a correctness requirement,
+   not a preference: two containers alive
    at once both run the same poll cycle, duplicating item writes and violating AC 14, and the whole
    Step 6 reclaim design assumes this posture. If it reads `start-first`, fix it before Step 11
    schedules the cron.

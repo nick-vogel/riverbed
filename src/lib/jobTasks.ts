@@ -3,6 +3,7 @@ import type { Payload, TaskHandlerArgs, TypedJobs } from 'payload'
 import type { User } from '../payload-types'
 
 import { relId } from './relId'
+import { trackRunningWork } from './runningWork'
 
 // Both ends of the jobs queue: `triggerJobNow`, which is how a request enqueues
 // a task and starts it, and the task HANDLERS that run on the other side.
@@ -59,8 +60,9 @@ export const triggerJobNow = async <TTask extends keyof TypedJobs['tasks']>(
   const jobId = String(job.id)
   await beforeRun?.(jobId)
   // Fire-and-forget: awaiting the run would hold the request open for the job,
-  // and a failed job must not fail the request that queued it.
-  void payload.jobs.runByID({ id: job.id, overrideAccess: true }).catch(() => {})
+  // and a failed job must not fail the request that queued it. Tracked, so a server
+  // that is told to stop lets it finish.
+  void trackRunningWork(payload.jobs.runByID({ id: job.id, overrideAccess: true })).catch(() => {})
   return jobId
 }
 
