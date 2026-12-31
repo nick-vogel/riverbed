@@ -24,6 +24,7 @@
 
 - Track confirmed removal state (`serverRemoved`) separately from confirmed read state (`server`) in `followMark`'s `lateMarksRef` entries, and record whether a held-back row was dropped by a refresh (`{ row, refresh }`) in `heldBackRef` only while a mark/save is still in flight (`waiting > 0`). This keeps read-count reconciliation (`read`) orthogonal to list-removal rollback (`removed`), fixes both the `early` and `late` failed-save races on already scroll-read articles, avoids resurrecting rows that a real Refresh legitimately cleared, and eliminates retaining settled marks in `heldBackRef`.
 - Mark rows removed by the scope-switch layout effect (`useIsomorphicLayoutEffect` on `listScopeKey`) as `removed: true` in `lateMarksRef` (mirroring `removeItems` at `reader.tsx:4511-4514`), rather than keeping `dropReadRef.current = true` across `.catch`, so a failed Refresh still does not unexpectedly clear dimmed scroll-read rows on retry while a failed scope switch keeps them out.
+- Remediation of Finding 1 (`eda6e9d`) replaces the first decision above. `readClearsRef` counts the times the articles read by scrolling left the list for good (a refresh, a change of scope, Mark all read, an unsubscribe), and a failed save compares it in `putRowBack`, as `genAtApply` and `listGenRef` already do. `serverRemoved` was rejected: a scroll mark answered while the save is in flight would record the save's removal as confirmed.
 
 ## Confirmed Issues
 
@@ -283,3 +284,12 @@ None.
 ## Verdict
 
 **Not ready to open PR as-is.** Fix **Finding 1 (MEDIUM)** before opening the PR (remediating **Finding 2 (LOW)** in the same pass is inexpensive and shares the same `lateMarksRef` mechanism, or it can ship as a follow-up ticket). Re-run `pnpm typecheck`, `pnpm lint`, `pnpm test`, the preserved repro (`docs/reviews/riverbed-125/repro/review-1.vitest.config.ts`), and the live reader gates (`gate-first-hundred`, `gate-cursor-clock`, `gate-kick-failure`) before merge.
+
+## Remediation: 2026-12-31
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `eda6e9d` riverbed#125 pre-PR review 1 finding 1 | red to green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx`, and both `Finding 1` cases of the repro | 4 lines (what the counter means, why `putRowBack` takes it, and the read order in one test) | proved by execution; 5 mutants of the fix each fail one test |
+| 2 (LOW) | not worked | the `Finding 2` repro case still fails | 0 | deferred: below MEDIUM, out of this pass |
+
+The repro command in Finding 1 therefore still exits 1, on the `Finding 2` case alone.
