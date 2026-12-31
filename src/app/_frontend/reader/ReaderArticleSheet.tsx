@@ -482,6 +482,7 @@ export function ReaderArticleSheet({
             publishedAt={openItem.publishedAt}
             sourceUrl={openItem.url}
             summary={openItem.summary}
+            summaryCut={openItem.summaryCut}
             bodyHtml={openContent.html ?? null}
             bodyStatus={openContent.status}
             // The reader has always rendered the meta row unconditionally, and

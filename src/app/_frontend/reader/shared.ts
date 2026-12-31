@@ -418,21 +418,3 @@ export const SWIPE_SETTLE_MS = 240
 // for the evening is not a fault. Short enough that a genuinely stuck capture surfaces the
 // next day rather than never.
 export const OUTBOX_STALLED_AFTER_MS = 24 * 60 * 60 * 1000
-
-// How long a River auto-read row waits, once it is fully above the viewport,
-// before retirement takes it off the list (AC 20). The dwell is measured from
-// the moment that auto mark SETTLED ok, never from its optimistic write
-// (clarification 1, 2026-08-26).
-//
-// ⚠ ONE VALUE, AND THE RETIREMENT GATE PARSES IT OUT OF THIS FILE rather than
-// restating `30000`. Lowering it for a gate run would prove the gate and not
-// the product, and it would also reach far outside this phase:
-// `gate-swipe-feedback.mjs` and `gate-keyboard.mjs` both produce River
-// auto-read rows and then interact with them within seconds, and this dwell is
-// the only thing keeping those rows on the list while they do.
-//
-// It lives here, in the shared module, rather than beside the predicate in
-// `readerRetirement.ts`: that module imports nothing at all so its arithmetic
-// can be unit-tested against small synthetic dwells, so the constant travels to
-// it as a parameter from the call site.
-export const READ_RETIRE_DWELL_MS = 30_000

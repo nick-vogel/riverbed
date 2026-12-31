@@ -9,12 +9,13 @@
 // ⚠ IT LIVES HERE, OUTSIDE `reader/`, DELIBERATELY. Everything in that directory
 // is shared by both routes and `scripts/gate-module-boundary.mjs` enforces it.
 // `/demo` keeps its own virtualizer, so this is `/reader`-only, for the same
-// reason `readerRetirement.ts` gives in its header.
+// reason `readerSelectionAdvance.ts` gives in its header.
 
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
-import React, { useEffect, useLayoutEffect } from 'react'
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
 
 import { ReaderItemList } from './reader/ReaderItemList'
+import { cardOf, contentBox, countAbove } from './readerListGeometry'
 
 // Avoid React's SSR `useLayoutEffect` warning during `/reader` server renders
 // while keeping synchronous layout-effect timing in the browser.
@@ -30,12 +31,26 @@ export type ReaderVirtualizer = Pick<
   'measurementsCache' | 'scrollToIndex' | 'scrollOffset'
 >
 
-export type SavedListOffset = { scope: string; offset: number }
+/**
+ * Where the list was when it last left the screen.
+ *
+ * `aboveCount` and `held` are for the grid, whose cards cannot be measured once it is
+ * gone: how many cards were above the screen, and the first one on it with its distance
+ * from the top. A reload that lands meanwhile sets `moved`, and the grid then opens at
+ * `held` rather than at the offset.
+ */
+export type SavedListPlace = {
+  scope: string
+  offset: number
+  aboveCount?: number
+  held?: { id: string; offset: number }
+  moved?: true
+}
 
 type ReaderVirtualListProps = Omit<React.ComponentProps<typeof ReaderItemList>, 'virtualizer'> & {
   /** Null whenever the list is not on screen: another view, or an empty state. */
   virtualizerRef: React.RefObject<ReaderVirtualizer | null>
-  /** Identifies the active reading scope so a saved offset is restored only for the same scope. */
+  /** Identifies the active reading scope so a saved place is restored only for the same scope. */
   scopeKey: string
   /**
    * Where the list was when it last left the screen, tagged with the scope it
@@ -50,25 +65,22 @@ type ReaderVirtualListProps = Omit<React.ComponentProps<typeof ReaderItemList>, 
    * The page clears it on every scope change, after the outgoing list has saved,
    * so a scope left part-way down reopens at the top.
    */
-  savedOffsetRef: React.RefObject<SavedListOffset>
-  /** Trigger 1 of the retirement pass. Has to be stable. */
-  onVisibleRangeChange: () => void
+  savedPlaceRef: React.RefObject<SavedListPlace>
 }
 
 export function ReaderVirtualList({
   virtualizerRef,
   scopeKey,
-  savedOffsetRef,
-  onVisibleRangeChange,
+  savedPlaceRef,
   ...listProps
 }: ReaderVirtualListProps) {
-  const { visibleItems, scrollRef, rowEstimate, layout, density } = listProps
+  const { visibleItems, scrollRef, rowEstimate, layout, density, isGrid } = listProps
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: visibleItems.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowEstimate,
     overscan: 6,
-    initialOffset: () => (savedOffsetRef.current.scope === scopeKey ? savedOffsetRef.current.offset : 0),
+    initialOffset: () => (savedPlaceRef.current.scope === scopeKey ? savedPlaceRef.current.offset : 0),
     // SSR/first paint: `getScrollElement` is null server-side (and on the very
     // first client render before refs attach), so without this the virtualizer
     // renders ZERO rows and the seeded item list stays blank until the client
@@ -79,15 +91,35 @@ export function ReaderVirtualList({
     initialRect: { width: 1280, height: 1400 },
   })
 
+  const rowsRef = useRef(visibleItems)
+  rowsRef.current = visibleItems
+
   // A LAYOUT effect in the browser, so the page's own passive effects and its
   // first frame callback already find the virtualizer there.
   useIsomorphicLayoutEffect(() => {
     virtualizerRef.current = virtualizer
-    return () => {
-      savedOffsetRef.current = { scope: scopeKey, offset: virtualizer.scrollOffset ?? 0 }
-      virtualizerRef.current = null
+    const list = scrollRef.current
+    const { scope, moved, held } = savedPlaceRef.current
+    if (list && isGrid && moved && held && scope === scopeKey) {
+      const el = cardOf(held.id)
+      if (el) list.scrollTop = contentBox(el, list, list.scrollTop).top - held.offset
     }
-  }, [virtualizer, virtualizerRef, savedOffsetRef, scopeKey])
+    return () => {
+      virtualizerRef.current = null
+      const offset = virtualizer.scrollOffset ?? 0
+      savedPlaceRef.current = { scope: scopeKey, offset }
+      if (!isGrid || !list || offset <= 0) return
+      const aboveCount = countAbove(list, rowsRef.current)
+      const first = rowsRef.current[aboveCount]
+      const el = first && cardOf(first.id)
+      savedPlaceRef.current = {
+        scope: scopeKey,
+        offset,
+        aboveCount,
+        held: el ? { id: first.id, offset: contentBox(el, list, list.scrollTop).top - list.scrollTop } : undefined,
+      }
+    }
+  }, [virtualizer, virtualizerRef, savedPlaceRef, scopeKey, scrollRef, isGrid])
 
   // Mandatory (verified against @tanstack/virtual-core@3.17.4): changing
   // estimateSize's return value alone does NOT invalidate the measurement cache
@@ -98,20 +130,6 @@ export function ReaderVirtualList({
   useEffect(() => {
     virtualizer.measure()
   }, [layout, density, virtualizer])
-
-  // Trigger 1 of the retirement pass: the visible range changed.
-  // `useVirtualizer` re-renders on every scroll frame, so the range is a
-  // render-time value and an effect keyed on it fires once per CHANGE rather than
-  // once per frame.
-  const rangeStart = virtualizer.range?.startIndex ?? -1
-  const rangeEnd = virtualizer.range?.endIndex ?? -1
-  useEffect(() => {
-    // Through a frame rather than straight out of the effect body, because the
-    // pass calls `flushSync`. Cancelled if the range moves again first, so a
-    // fling schedules one pass and not one per intermediate range.
-    const raf = requestAnimationFrame(onVisibleRangeChange)
-    return () => cancelAnimationFrame(raf)
-  }, [rangeStart, rangeEnd, onVisibleRangeChange])
 
   return <ReaderItemList {...listProps} virtualizer={virtualizer} />
 }
