@@ -69,7 +69,12 @@ const makeFeed = async (title) =>
   (
     await api('POST', '/feeds', {
       token: adminToken,
-      body: { canonicalUrl: `gate-manage-feeds-${stamp}-${title}.invalid/f`, url: `https://gate-manage-feeds-${stamp}-${title}.invalid/f`, title },
+      body: {
+        canonicalUrl: `gate-manage-feeds-${stamp}-${title}.invalid/f`,
+        url: `https://gate-manage-feeds-${stamp}-${title}.invalid/f`,
+        siteUrl: `https://gate-manage-feeds-${stamp}-${title}.invalid/home`,
+        title,
+      },
     })
   ).json?.doc?.id
 
@@ -216,7 +221,14 @@ await page.click('[data-testid="move-folder-trigger"]')
 await page.click('[data-testid="move-folder-new"]')
 await sleep(200)
 await page.fill('[data-testid="new-folder-input"]', 'Created via Menu')
-await page.click('[data-testid="confirm-new-folder"]')
+const fieldsOf = (docs) => [...new Set((docs ?? []).flatMap((d) => Object.keys(d ?? {})))].sort().join()
+const readerFolders = await waitForResponseOrNull(
+  (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/folders',
+  () => page.click('[data-testid="confirm-new-folder"]'),
+  'folder list after New folder',
+)
+const readerFolderFields = fieldsOf((await readerFolders?.json().catch(() => null))?.docs)
+assert(readerFolderFields === 'id,name', `sidebar: the reader's folder list comes with names alone (${readerFolderFields})`)
 await sleep(500)
 const subAAfterNewFolder = await ctx.request.get(`${BASE}/api/subscriptions/${subA.id}?depth=1`).then((r) => r.json())
 assert(
@@ -309,8 +321,41 @@ const subBGone = await ctx.request.get(`${BASE}/api/subscriptions/${subB.id}`)
 assert(subBGone.status() >= 400, `sidebar: subscription B actually deleted (${subBGone.status()})`)
 
 // Entry point 2: the Manage Feeds panel, at /feeds
+const panelReads = new Map()
+const notePanelRead = (r) => {
+  const url = new URL(r.url())
+  if (r.request().method() === 'GET') panelReads.set(url.pathname, { query: url.search, body: r.json().catch(() => null) })
+}
+page.on('response', notePanelRead)
 await page.goto(`${BASE}/feeds`, { waitUntil: 'networkidle' })
 await sleep(500)
+page.off('response', notePanelRead)
+
+// ---- the panel's reads carry what it shows and no more (riverbed#132) ----
+const readBody = async (path) => (await panelReads.get(path)?.body) ?? {}
+const { docs: subDocs } = await readBody('/api/subscriptions')
+const { docs: folderDocs } = await readBody('/api/folders')
+const countsRead = await readBody('/app-reader/unread')
+assert(fieldsOf(folderDocs) === 'id,name', `panel: a folder comes with its name alone (${fieldsOf(folderDocs)})`)
+assert(fieldsOf(subDocs) === 'feed,folder,id,title', `panel: a subscription comes with what its row shows (${fieldsOf(subDocs)})`)
+const subFolderFields = fieldsOf(subDocs?.map((s) => s.folder))
+assert(subFolderFields === 'id,name', `panel: a subscription's folder comes with its name alone (${subFolderFields})`)
+const feedFields = fieldsOf(subDocs?.map((s) => s.feed)).split(',')
+assert(
+  !['canonicalUrl', 'etag', 'nextDueAt', 'updatedAt'].some((f) => feedFields.includes(f)),
+  `panel: a feed comes without its poll record (${feedFields})`,
+)
+assert(
+  Array.isArray(countsRead.folders) && !('items' in countsRead),
+  `panel: the counts come without the articles (${panelReads.get('/app-reader/unread')?.query}, keys ${Object.keys(countsRead)})`,
+)
+const panelText = await page.locator(`[data-testid="sub-row"][data-feed-id="${feedC}"]`).innerText()
+assert(
+  panelText.startsWith('panel-rename-move\n') && panelText.includes(`gate-manage-feeds-${stamp}-panel-rename-move.invalid/home`),
+  `panel: a row shows the feed's own title and its site (${JSON.stringify(panelText.slice(0, 160))})`,
+)
+const panelCount = await page.locator(`[data-testid="sub-row"][data-feed-id="${feedC}"] [data-testid="feed-unread-count"]`).innerText()
+assert(panelCount === '2', `panel: a row shows its unread count (${panelCount})`)
 
 // ---- rename (AC 16) ----
 const panelRowC = `[data-testid="sub-row"][data-feed-id="${feedC}"]`
