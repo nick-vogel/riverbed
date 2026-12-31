@@ -1643,7 +1643,10 @@ function ReaderPage() {
   }
 
   // The sidebar counts alone, for a scoped view: its own list read carries none.
-  const loadCounts = async ({ guarded = false }: { guarded?: boolean } = {}) => {
+  const loadCounts = async ({
+    guarded = false,
+    dismissStaleNotices = true,
+  }: { guarded?: boolean; dismissStaleNotices?: boolean } = {}) => {
     const maxAttempts = guarded ? 3 : 1
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const serverGen = countsServerGenRef.current
@@ -1657,7 +1660,7 @@ function ReaderPage() {
       setFolders(sorted)
       foldersRef.current = sorted
       setTotalUnread(page.totalUnread ?? 0)
-      dismissStaleListNotices()
+      if (dismissStaleNotices) dismissStaleListNotices()
       return true
     }
     return false
@@ -3465,9 +3468,17 @@ function ReaderPage() {
     if (!placeNow || seq !== loadSeqRef.current || !swipeIsClean()) {
       const reload = loadUnreadQuietly({ restored: item.id })
       if (selectedFeedRef.current || selectedFolderRef.current) {
-        await loadCounts({ guarded: true }).catch((err) => console.error('loadCounts failed', err))
+        const [fresh, countsOk] = await Promise.all([
+          reload,
+          loadCounts({ guarded: true, dismissStaleNotices: false }).catch((err) => {
+            console.error('loadCounts failed', err)
+            return false
+          }),
+        ])
+        if (fresh !== null && countsOk) dismissStaleListNotices()
+      } else {
+        await reload
       }
-      await reload
     }
   }
 

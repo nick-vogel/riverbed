@@ -1263,6 +1263,46 @@ describe('Undo on a swipe', () => {
     expect(counts()).toEqual(FULL)
   })
 
+  describe('beside the notice that the list could not reload', () => {
+    const down = () => new Response('down', { status: 500 })
+    const isFeedRead = (url: URL) => url.searchParams.has('feed')
+    const noticeStands = () => document.body.textContent!.includes('and the list could not reload')
+
+    /** Mark all read fails in feed 1 with its reload, then an Undo in feed 2 reads the list and the counts. */
+    const undoUnderTheNotice = async (answerReads: typeof answerList) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      await mount()
+      await click(screen.getByTitle('Outlet 1'))
+      routes['/app-items/mark-all'] = down
+      answerList = down
+      await click(screen.getByTestId('mark-all-read'))
+      await advance(100)
+      answerList = null
+      await click(screen.getByTitle('Outlet 2'))
+      await swipeLeft('a1')
+      holdMarks()
+      await undo('a1')
+      await refresh()
+      expect(noticeStands()).toBe(true)
+      answerList = answerReads
+      await waiting[0].accept()
+      await advance(1_000)
+    }
+
+    it.each([
+      ['list', (url: URL) => (isFeedRead(url) ? down() : null)],
+      ['counts', (url: URL) => (isFeedRead(url) ? null : down())],
+    ])('leaves the notice when the %s did not arrive', async (_half, answerReads) => {
+      await undoUnderTheNotice(answerReads)
+      expect(noticeStands()).toBe(true)
+    })
+
+    it('takes the notice away when the list and the counts arrived', async () => {
+      await undoUnderTheNotice(null)
+      expect(noticeStands()).toBe(false)
+    })
+  })
+
   it('puts the article back at once after a list read that failed', async () => {
     await mount()
     await swipeThenHold('a2')
