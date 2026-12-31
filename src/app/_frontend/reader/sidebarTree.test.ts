@@ -21,7 +21,6 @@ import {
   withFeedMoved,
   withFeedTitle,
   withFolderName,
-  withoutFeed,
   type FeedRow,
   type FolderRow,
 } from './sidebarTree'
@@ -51,14 +50,6 @@ const namesIn = (folders: FolderRow[], folderId: string | null) =>
   folders.find((f) => f.folderId === folderId)?.feeds.map((s) => s.subscriptionId) ?? null
 
 const unreadIn = (folders: FolderRow[], folderId: string | null) => folders.find((f) => f.folderId === folderId)?.folderUnread
-
-describe('withoutFeed', () => {
-  it('takes the feed and its unread articles out of its folder, and nothing else', () => {
-    const next = withoutFeed(tree(), 's1')
-    expect(namesIn(next, 'alpha')).toEqual(['s2'])
-    expect(next.map((f) => [f.folderId, f.folderUnread])).toEqual([['alpha', 2], ['beta', 5], [null, 1]])
-  })
-})
 
 describe('sortFolders', () => {
   it('orders folders by name and each folder\'s feeds by display title, case-insensitively', () => {

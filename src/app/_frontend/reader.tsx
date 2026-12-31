@@ -123,7 +123,6 @@ import {
   withFeedMoved,
   withFeedTitle,
   withFolderName,
-  withoutFeed,
 } from './reader/sidebarTree'
 // The data seam's types. Every shape shared between this route and a module
 // under `reader/` is declared there, because AC 3 forbids a manifest module from
@@ -144,7 +143,7 @@ import type {
   UnreadItem,
 } from './reader/adapter'
 
-import { ManageFeedsPanel, type FeedEdit } from './ManageFeedsPanel'
+import { ManageFeedsPanel } from './ManageFeedsPanel'
 import { AccountPanel } from './AccountPanel'
 import { ADD_TOAST_CLASS, IMPORT_TOAST_CLASS, OUTBOX_TOAST_CLASS, READ_TOAST_CLASS } from '@/components/ui/sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -2423,32 +2422,6 @@ function ReaderPage() {
     // Same shape as `moveFeed`: the unsubscribe has happened, so a failed redraw
     // is not a failed unsubscribe.
     await loadUnread().catch(() => setManageNote('Unsubscribed. Refresh to update the list.'))
-  }
-
-  /**
-   * Show an edit that Manage Feeds saved in the sidebar.
-   *
-   * With a feed or folder selected the list read after it brings no sidebar, so the edit
-   * is painted from what was saved. Reading the counts for it instead would put back
-   * counts from before a mark the server does not have yet.
-   */
-  const showFeedEdit = (edit: FeedEdit) => {
-    const { subscriptionId } = edit
-    if ('leftFeedId' in edit) {
-      const leaving = foldersRef.current.flatMap((f) => f.feeds).find((x) => x.subscriptionId === subscriptionId)
-      if (leaving) setTotalUnread((t) => Math.max(0, t - leaving.unreadCount))
-      if (selectedFeedRef.current === edit.leftFeedId) setSelectedFeed(null)
-      removeFeedRows(edit.leftFeedId)
-    }
-    setFolders((prev) => {
-      if ('title' in edit) return withFeedTitle(prev, subscriptionId, edit.title)
-      const next =
-        'folder' in edit
-          ? withFeedMoved(prev, subscriptionId, edit.folder?.id ?? null, edit.folder?.name ?? '')
-          : withoutFeed(prev, subscriptionId)
-      // Unsorted is no folder of its own, so it goes with its last feed.
-      return next.filter((f) => f.folderId !== null || f.feeds.length > 0)
-    })
   }
 
   const refreshPasskeyCount = async () => {
@@ -5355,8 +5328,8 @@ function ReaderPage() {
         // so renames/moves/unsubscribes reflect in the sidebar immediately.
         <ManageFeedsPanel
           embedded
-          onChanged={(edit) => {
-            if (edit) showFeedEdit(edit)
+          onChanged={(leftFeedId) => {
+            if (leftFeedId) removeFeedRows(leftFeedId)
             fireLoadUnread()
             void loadFolders()
           }}

@@ -106,12 +106,5 @@ export const withFeedMoved = (
   )
 }
 
-export const withoutFeed = (folders: FolderRow[], subscriptionId: string): FolderRow[] =>
-  folders.map((f) => {
-    const leaving = f.feeds.find((s) => s.subscriptionId === subscriptionId)
-    if (!leaving) return f
-    return { ...f, feeds: f.feeds.filter((s) => s !== leaving), folderUnread: f.folderUnread - leaving.unreadCount }
-  })
-
 export const feedFolderOf = (folders: FolderRow[], subscriptionId: string): string | null =>
   folders.find((f) => f.feeds.some((s) => s.subscriptionId === subscriptionId))?.folderId ?? null

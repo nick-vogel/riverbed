@@ -41,9 +41,6 @@ type SubFeed = Pick<Feed, 'id' | Exclude<(typeof FEED_FIELDS)[number], 'domain'>
 }
 type Sub = Pick<Subscription, 'id' | 'title'> & { folder?: string | null | FolderOption; feed: SubFeed }
 
-/** An edit made here and saved, for the reader to show in its sidebar. */
-export type FeedEdit = { subscriptionId: string } & ({ title: string } | { folder: FolderOption | null } | { leftFeedId: string })
-
 type GroupBy = 'folder' | 'flat'
 
 const selectClass =
@@ -60,7 +57,7 @@ function faviconUrlOf(sub: Sub): string | null {
   return domain && typeof domain === 'object' ? (domain.url ?? null) : null
 }
 
-export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: (edit?: FeedEdit) => void }) {
+export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: (leftFeedId?: string) => void }) {
   const [subs, setSubs] = useState<Sub[]>([])
   const [folders, setFolders] = useState<FolderOption[]>([])
   const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number> | null>(null)
@@ -116,11 +113,12 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     void refresh()
   }, [])
 
-  // After any mutation, reload the panel AND let the host (the reader) show it. The
-  // host goes first, so two edits reach it in the order the server answered them.
-  const reload = async (edit?: FeedEdit) => {
-    onChanged?.(edit)
+  // After any mutation, reload the panel AND let the host (the reader) reconcile
+  // its sidebar tree, so a rename/move/unsubscribe shows there immediately.
+  // `leftFeedId` is the feed that was just unsubscribed from.
+  const reload = async (leftFeedId?: string) => {
     await refresh()
+    onChanged?.(leftFeedId)
   }
 
   // Each action starts by clearing what the last one said.
@@ -140,8 +138,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
       return
     }
     setRenamingId((open) => (open === subId ? null : open))
-    const sub = subs.find((s) => s.id === subId)
-    await reload(sub && { subscriptionId: subId, title: displayTitle({ ...sub, title: title.trim() }) })
+    await reload()
   }
 
   const latestMove = useRef(new Map<string, number>())
@@ -151,7 +148,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     latestMove.current.set(subId, nth)
     const ok = await moveSubscriptionFolder(subId, folderId).catch(() => false)
     if (!ok && latestMove.current.get(subId) === nth) setError('Move did not save. Try again.')
-    if (ok) await reload({ subscriptionId: subId, folder: folders.find((f) => f.id === folderId) ?? null })
+    if (ok) await reload()
   }
 
   const doRefresh = async (feedId: string) => {
@@ -185,7 +182,7 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     clearMessages()
     const feedId = subs.find((s) => s.id === id)?.feed?.id
     const ok = await unsubscribeFeed(id).catch(() => false)
-    if (ok) await reload(feedId === undefined ? undefined : { subscriptionId: id, leftFeedId: String(feedId) })
+    if (ok) await reload(feedId === undefined ? undefined : String(feedId))
     else {
       leaving.current.delete(id)
       setError('Unsubscribe did not complete. Try again.')
