@@ -15,7 +15,7 @@ vi.mock('./articleWorker.entry.ts?worker-source', () => ({
 const ANSWER = "require('node:worker_threads').parentPort.postMessage({ status: 'ok', output: job.html })"
 
 // The real `Worker`, counted, which a test can also make refuse to start.
-const threads = vi.hoisted(() => ({ started: 0, startError: '' }))
+const threads = vi.hoisted(() => ({ started: 0, stopped: 0, exited: 0, startError: '' }))
 vi.mock('node:worker_threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:worker_threads')>()
   class Worker extends actual.Worker {
@@ -23,6 +23,11 @@ vi.mock('node:worker_threads', async (importOriginal) => {
       if (threads.startError) throw new Error(threads.startError)
       super(...args)
       threads.started += 1
+      this.once('exit', () => (threads.exited += 1))
+    }
+    terminate() {
+      threads.stopped += 1
+      return super.terminate()
     }
   }
   return { ...actual, Worker }
@@ -181,5 +186,137 @@ describe('runArticleJob: the pool is shared between owners', () => {
     await slow
     expect(await next).toEqual({ status: 'ok', output: 'next' })
     expect(threads.started).toBe(2)
+  })
+})
+
+describe('warmArticleWorker', () => {
+  // A pool with no worker in it, and the counts from zero.
+  const freshPool = async () => {
+    vi.resetModules()
+    const pool = await import('./articleWorker')
+    Object.assign(threads, { started: 0, stopped: 0, exited: 0 })
+    const convert = (html: string, options: { owner?: string; budgetMs?: number } = {}) =>
+      pool.runArticleJob({ kind: 'convert', html }, { owner: 'a', budgetMs: 10_000, ...options })
+    return { warm: pool.warmArticleWorker, convert }
+  }
+  const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  // Says nothing to a warm-up, as the real worker does.
+  const ANSWER_JOBS = `if (job.kind === 'warm') return; if (job.html === 'slow') for (;;); ${ANSWER}`
+
+  afterEach(() => {
+    vi.useRealTimers()
+    threads.startError = ''
+  })
+
+  it('starts the worker that the next job then runs on', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm, convert } = await freshPool()
+    warm()
+    expect(threads.started).toBe(1)
+    expect(await convert('x')).toEqual({ status: 'ok', output: 'x' })
+    expect(threads.started).toBe(1)
+  })
+
+  it('starts one worker for two warm-ups at once', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm } = await freshPool()
+    warm()
+    warm()
+    expect(threads.started).toBe(1)
+  })
+
+  it('gives each of six jobs from two owners its own answer, on two workers at most', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm, convert } = await freshPool()
+    warm()
+    warm()
+    const answers = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => convert(`job ${n}`, { owner: n % 2 ? 'a' : 'b' })))
+    expect(answers).toEqual([1, 2, 3, 4, 5, 6].map((n) => ({ status: 'ok', output: `job ${n}` })))
+    expect(threads.started).toBe(2)
+  })
+
+  it('ends a worker whose page never came, 30 seconds after the warm-up', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm } = await freshPool()
+    fakeTimers()
+    warm()
+    vi.advanceTimersByTime(29_999)
+    expect(threads.stopped).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(threads.stopped).toBe(1)
+  })
+
+  it('renews the time of an idle worker, and starts no second one', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm, convert } = await freshPool()
+    fakeTimers()
+    await convert('x')
+    vi.advanceTimersByTime(20_000)
+    warm()
+    vi.advanceTimersByTime(29_999)
+    expect(threads).toMatchObject({ started: 1, stopped: 0 })
+    vi.advanceTimersByTime(1)
+    expect(threads.stopped).toBe(1)
+  })
+
+  it('leaves a busy worker alone', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm, convert } = await freshPool()
+    fakeTimers()
+    const slow = convert('slow', { budgetMs: 60_000 })
+    warm()
+    vi.advanceTimersByTime(59_999)
+    expect(threads).toMatchObject({ started: 1, stopped: 0 })
+    vi.advanceTimersByTime(1)
+    expect(await slow).toEqual({ status: 'failed', reason: 'timed out', retryable: false })
+  })
+
+  it('starts a new worker when the last one is on its way out', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm, convert } = await freshPool()
+    fakeTimers()
+    warm()
+    vi.advanceTimersByTime(30_000)
+    warm()
+    expect(threads).toMatchObject({ started: 2, stopped: 1 })
+    expect(await convert('x')).toEqual({ status: 'ok', output: 'x' })
+    expect(threads.started).toBe(2)
+  })
+
+  it('leaves the time limit of the job that follows as it is', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm, convert } = await freshPool()
+    warm()
+    expect(await convert('slow', { budgetMs: 200 })).toEqual({ status: 'failed', reason: 'timed out', retryable: false })
+    expect(await convert('next')).toEqual({ status: 'ok', output: 'next' })
+  })
+
+  it.each([
+    ['throws', "throw new Error('broken')"],
+    ['exits', 'process.exit(1)'],
+  ])('is over when the worker %s during it, and the next job gets a new worker', async (_how, crash) => {
+    script.onMessage = `if (job.kind === 'warm') { ${crash} } ${ANSWER}`
+    const { warm, convert } = await freshPool()
+    warm()
+    await vi.waitFor(() => expect(threads.exited).toBe(1), { timeout: 10_000 })
+    expect(await convert('x')).toEqual({ status: 'ok', output: 'x' })
+    expect(threads.started).toBe(2)
+  })
+
+  it('still answers a job that arrives before the worker crashes', async () => {
+    script.onMessage = `if (job.kind === 'warm') throw new Error('broken'); ${ANSWER}`
+    const { warm, convert } = await freshPool()
+    warm()
+    expect(await convert('x')).toEqual({ status: 'failed', reason: 'broken', retryable: true })
+    expect(await convert('next')).toEqual({ status: 'ok', output: 'next' })
+  })
+
+  it('does not throw when no worker can start', async () => {
+    script.onMessage = ANSWER_JOBS
+    const { warm, convert } = await freshPool()
+    threads.startError = 'no thread to be had'
+    expect(warm).not.toThrow()
+    threads.startError = ''
+    expect(await convert('x')).toEqual({ status: 'ok', output: 'x' })
   })
 })
