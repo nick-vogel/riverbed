@@ -90,16 +90,21 @@ describe('getReaderBootstrapFn', () => {
     expect(ran, axis).toEqual({ ...ONCE, 'list(5000)': 1 })
   })
 
-  it.each<[string, ReadScope, number, ReadScope]>([
-    ['no scope is the All river', {}, 500, {}],
-    ['a feed the user does not own falls back to All', { feed: new ObjectId().toHexString() }, 500, {}],
-    ['a folder the user does not own falls back to All', { folder: new ObjectId().toHexString() }, 500, {}],
+  it.each<[string, ReadScope, number, ReadScope, boolean?]>([
+    ['no scope is the All river', {}, 100, {}, true],
+    ['a feed the user does not own falls back to All', { feed: new ObjectId().toHexString() }, 100, {}, true],
+    ['a folder the user does not own falls back to All', { folder: new ObjectId().toHexString() }, 100, {}, true],
     ['an owned folder with no feeds is empty, not All', { folder: emptyFolder.toHexString() }, 0, { folder: emptyFolder.toHexString() }],
-    ['the ungrouped bucket is a folder', { folder: UNGROUPED_FOLDER }, 510, { folder: UNGROUPED_FOLDER }],
-  ])('%s', async (_name, scope, items, effective) => {
+    ['the ungrouped bucket is a folder', { folder: UNGROUPED_FOLDER }, 100, { folder: UNGROUPED_FOLDER }, true],
+  ])('%s', async (_name, scope, items, effective, cut = false) => {
     const { seed, ran } = await bootstrap(scope)
 
-    expect(seed.unread?.items).toHaveLength(items)
+    // The newest ones, and the sidebar, the cursor and the floor of the full list.
+    expect(seed.unread?.items.map((i) => i.title)).toEqual(Array.from({ length: items }, (_, i) => `busy ${509 - i}`))
+    expect(seed.unread?.cut).toBe(cut)
+    expect(seed.unread?.totalUnread).toBe(512)
+    expect(seed.cursor).toBe(at(609).toISOString())
+    expect(seed.windowFloor).toBe(at(110).toISOString())
     expect(seed.scope).toEqual({ feed: null, folder: null, ...effective })
     expect(seed.allFolders.map((f) => f.name).sort()).toEqual(['Quiet', 'Vacant'])
     expect(ran).toMatchObject(ONCE)
