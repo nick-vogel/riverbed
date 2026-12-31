@@ -1025,6 +1025,109 @@ describe('a page that carries only the start of the list', () => {
     expect(counts()).toEqual(before)
   })
 
+  describe('with an article read by scrolling whose save is on its way', () => {
+    let refuseSave: () => void
+    let marksWaiting: (() => void)[]
+    const answerMarks = async () => {
+      marksWaiting.splice(0).forEach((answer) => answer())
+      await settle()
+    }
+    const land = async (when: 'early' | 'late') => {
+      reads.at(-1)![when]()
+      await settle()
+    }
+    const failSave = async () => {
+      refuseSave()
+      await settle()
+    }
+    const readThree = async () => {
+      await open()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      expect(['a0', 'a1', 'a2', 'a3'].map(isDimmed)).toEqual([true, true, true, false])
+    }
+
+    beforeEach(() => {
+      routes['/app-save'] = () =>
+        new Promise((resolve) => (refuseSave = () => resolve(Response.json({ ok: false }, { status: 500 }))))
+      marksWaiting = []
+      answerMark = (itemId, action) =>
+        new Promise((resolve) => marksWaiting.push(() => resolve(applyMark(itemId, action))))
+    })
+
+    describe.each(['before the save', 'during the save', 'after the save failed'])('and its read mark answered %s', (answered) => {
+      it.each(['early', 'late'] as const)('puts it back dimmed when the save fails and the server read the list %s', async (when) => {
+        await readThree()
+        const before = counts()
+        if (answered === 'before the save') await answerMarks()
+        await save('a1')
+        if (answered === 'during the save') await answerMarks()
+        await land(when)
+        expect(mounted()).not.toContain('a1')
+        await failSave()
+        await answerMarks()
+        expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+        expect(isDimmed('a1')).toBe(true)
+        expect(counts()).toEqual(before)
+      })
+    })
+
+    it('puts it back above the screen without moving the articles on it', async () => {
+      await readThree()
+      await answerMarks()
+      await save('a1')
+      await scrollTo(1_010)
+      await land('late')
+      const at = () => onScreen().map((id) => [id, onScreenAt(id)])
+      const before = at()
+      await failSave()
+      expect(at()).toEqual(before)
+      await scrollTo(0)
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+    })
+
+    it.each<[string, () => Promise<void>]>([
+      ['a refresh', async () => {
+        await refresh()
+        await land('late')
+      }],
+      ['Mark all read', async () => {
+        routes['/app-items/mark-all'] = () => {
+          const markedIds = unreadOf(null).map((a) => a.id)
+          markedIds.forEach((id) => readOnServer.add(id))
+          return Response.json({ ok: true, markedIds })
+        }
+        await click(screen.getByText('Mark all read'))
+        await land('late')
+      }],
+      ['unsubscribing from its feed', async () => {
+        serveUnsubscribe()
+        // Manage feeds reads the counts when it opens and after the change, and then the list is read.
+        await click(screen.getByTestId('manage-feeds-link'))
+        await land('late')
+        await click(screen.getByTestId('unsubscribe'))
+        await land('late')
+        await land('late')
+        await click(screen.getByTestId('feed-row-all'))
+      }],
+      ['opening its feed, when the first answer fails', async () => {
+        await click(screen.getByTitle('Outlet 1'))
+        reads.at(-1)!.fail()
+        await advance(1_500)
+        await land('late')
+      }],
+    ])('leaves it out when the save fails after %s', async (_what, clear) => {
+      await readThree()
+      await answerMarks()
+      await save('a0')
+      const asked = reads.length
+      await clear()
+      expect(reads.length).toBeGreaterThan(asked)
+      await failSave()
+      expect(mounted()).not.toContain('a0')
+    })
+  })
+
   it.each(['early', 'late'] as const)('counts the articles read by scrolling once when the server read the list %s', async (when) => {
     await open()
     await scrollTo(4 * ROW + 20)

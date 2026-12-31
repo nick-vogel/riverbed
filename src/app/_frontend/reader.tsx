@@ -1031,6 +1031,8 @@ function ReaderPage() {
   // Whether the next list answer clears the articles read by scrolling: a refresh and
   // a change of scope ask for that. It outlives a read that a newer one overtakes.
   const dropReadRef = useRef(false)
+  // Counts the times the articles read by scrolling left the list for good.
+  const readClearsRef = useRef(0)
   // The marks and saves that the newest list read may have been answered without: those
   // still on their way when it was sent, and every one since. `settleAnswer` applies them
   // to the answer, and the rows it leaves out wait here in case their mark fails.
@@ -1282,6 +1284,7 @@ function ReaderPage() {
         const sent = j.folders ? sortFolders(j.folders) : null
         const refresh = dropReadRef.current
         dropReadRef.current = false
+        if (refresh) readClearsRef.current += 1
         listGenRef.current += 1
         listRetryRef.current.failures = 0
         answeredScopeRef.current = scopeKeyOf(feed, folder)
@@ -1755,6 +1758,7 @@ function ReaderPage() {
     const inScope = new Set(feedIds)
     // Optimistic clear: remove the scope's loaded items and zero its counts now.
     listGenRef.current += 1
+    readClearsRef.current += 1
     for (const [id, row] of heldBackRef.current) if (inScope.has(row.feedId)) heldBackRef.current.delete(id)
     // ⚠ THIS IS THE ONE REMOVAL ROUTE THAT CAN LEAVE NO SURVIVOR. The rendered list IS
     // the current scope, so the sweep empties it and there is no reading
@@ -2460,6 +2464,7 @@ function ReaderPage() {
 
   /** A feed the user left takes its rows with it, the read ones too. */
   const removeFeedRows = (feedId: string) => {
+    readClearsRef.current += 1
     for (const [id, row] of heldBackRef.current) if (row.feedId === feedId) heldBackRef.current.delete(id)
     const next = itemsRef.current.filter((i) => i.feedId !== feedId)
     if (next.length === itemsRef.current.length) return
@@ -3196,11 +3201,18 @@ function ReaderPage() {
    * Put a row back after its own request failed. `snapshot` is the list it was taken
    * from, and `genAtApply` the list's generation at that moment.
    *
+   * `clearsAtApply` is `readClearsRef` at that moment, for an article that was read by
+   * scrolling. No list answer brings such an article back, and only a clear takes it out.
+   *
    * `itemsRef` moves too, not only the state: another request that fails in the same
    * batch reaches `replaceItems`, which writes a whole list built from that ref.
    */
-  const putRowBack = (snapshot: UnreadItem[], itemId: string, genAtApply: number) => {
+  const putRowBack = (snapshot: UnreadItem[], itemId: string, genAtApply: number, clearsAtApply?: number) => {
     const listReplaced = listGenRef.current !== genAtApply
+    if (listReplaced && clearsAtApply === readClearsRef.current) {
+      replaceItems(restoreRemovedRow(itemsRef.current, snapshot, itemId, false), { refresh: false })
+      return
+    }
     const restore = (rows: UnreadItem[]) => restoreRemovedRow(rows, snapshot, itemId, listReplaced)
     itemsRef.current = restore(itemsRef.current)
     setItems(restore)
@@ -3626,6 +3638,7 @@ function ReaderPage() {
     let removedFrom: UnreadItem[] | null = null
     let deferredRemoval = false
     let genAtApply = 0
+    let clearsAtApply: number | undefined
     let priorReadAt: string | null = null
     let optimisticReadAt: string | null = null
     // AC 15. Minted in `apply` so the badge counts this save from the moment the
@@ -3692,6 +3705,7 @@ function ReaderPage() {
           // ROW — silently, and only on the failure path.
           removedFrom = itemsRef.current
           genAtApply = listGenRef.current
+          clearsAtApply = wasRead && justMarkedRef.current.has(itemId) ? readClearsRef.current : undefined
           removeItems([itemId])
         }
 
@@ -3713,7 +3727,7 @@ function ReaderPage() {
         // AC 9: reconciled against the CURRENT list, never a blind reinsert.
         // The rule lives in `restoreRemovedRow` and the order comes from
         // `compareUnreadOrder`, so neither is re-derived here.
-        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply)
+        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply, clearsAtApply)
 
         // AC 15: nothing is pending any more, and no refetch could ever account
         // for a save the server never took.
@@ -4171,6 +4185,7 @@ function ReaderPage() {
     if (shownScopeRef.current === listScopeKey) return
     shownScopeRef.current = listScopeKey
     putAboveRef.current.clear()
+    readClearsRef.current += 1
     setItems((prev) => prev.filter((i) => !staysWhenRead(i)))
   }, [listScopeKey])
 
