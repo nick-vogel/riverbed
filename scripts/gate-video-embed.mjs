@@ -29,7 +29,7 @@ const BASE = (await requireLane({ server: true })).base
 const MAX_BYTES = 8 * 1024 * 1024
 
 const THEMES = ['light', 'dark']
-const mp4For = (t) => `public/video/riverbed-walkthrough-${t}.mp4`
+const mp4For = (t) => `public/video/riverbed-walkthrough-2-${t}.mp4`
 
 // Per-file size budget and exact duration, for BOTH variants. The budget is per
 // file because a visitor fetches exactly one, which the network assertion below
@@ -93,7 +93,7 @@ const browser = await chromium.launch({ headless: true })
     .catch(() => false)
   assert(videoLoaded, 'hero video reaches readyState >= 2 (HAVE_CURRENT_DATA) — actually loaded, not just present in markup')
 
-  const videoRes = await ctx.request.get(`${BASE}/video/riverbed-walkthrough-light.mp4`)
+  const videoRes = await ctx.request.get(`${BASE}/video/riverbed-walkthrough-2-light.mp4`)
   assert(videoRes.status() === 200, `direct GET of the mp4 succeeds (${videoRes.status()})`)
   assert(Number(videoRes.headers()['content-length'] ?? 0) > 0, 'mp4 response has a non-zero Content-Length')
 
@@ -174,7 +174,7 @@ for (const theme of THEMES) {
 
   const src = await page.locator('[data-testid="hero-video"]').getAttribute('src')
   assert(
-    src === `/video/riverbed-walkthrough-${theme}.mp4`,
+    src === `/video/riverbed-walkthrough-2-${theme}.mp4`,
     `${theme}: video src is the ${theme} variant (got ${src})`,
   )
 
@@ -187,12 +187,12 @@ for (const theme of THEMES) {
     `${theme}: poster background-image is the ${theme} variant (got ${bg})`,
   )
 
-  const active = `riverbed-walkthrough-${theme}.mp4`
+  const active = `riverbed-walkthrough-2-${theme}.mp4`
   for (let i = 0; i < 40 && !requested.has(active); i++) await page.waitForTimeout(200)
   assert(requested.has(active), `${theme}: the ${theme} variant was fetched (fetched: ${[...requested].join(', ') || 'none'})`)
   const other = theme === 'light' ? 'dark' : 'light'
   assert(
-    !requested.has(`riverbed-walkthrough-${other}.mp4`),
+    !requested.has(`riverbed-walkthrough-2-${other}.mp4`),
     `${theme}: the ${other} variant was never fetched (fetched: ${[...requested].join(', ') || 'none'})`,
   )
 

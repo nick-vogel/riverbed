@@ -3,6 +3,7 @@ import type { PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 
 import { payloadStandIn, type Store } from './__fixtures__/payloadStandIn'
+import { UNGROUPED_FOLDER } from './ungroupedFolder'
 import { computeUnreadSummary } from './unreadSummary'
 
 // The unread counts come from one Mongo aggregation, and the lists from narrow
@@ -13,7 +14,9 @@ import { computeUnreadSummary } from './unreadSummary'
 // cannot prove how the server reads `{ publishedAt: null }`, that mongoose's
 // driver accepts the ids, that a projection reaches the wire, or that an index is
 // used. `node scripts/gate-reader-unread.mjs` and `node scripts/gate-post-limit.mjs`
-// drive the counts and the floors against a real Mongo.
+// drive the counts and the floors against a real Mongo, and one feed's list with
+// them. No gate checks a folder's order, or which index the state reads use: explain
+// the query on a seeded database for that.
 
 const USER = new ObjectId()
 const OTHER_USER = new ObjectId()
@@ -195,5 +198,158 @@ describe('computeUnreadSummary with a listScope', () => {
     expect(summary.listScopeItems).toBeUndefined()
     expect(ran()).toMatchObject({ aggregate: 1 })
     expect(ran()).not.toHaveProperty('list(5000)')
+  })
+})
+
+describe('computeUnreadSummary with a scope', () => {
+  // Every item here is in the store the tests above use, plus three in a second
+  // filed feed that share one date and differ only in when they arrived.
+  const twin = new ObjectId()
+  const tie = (title: string, arrived: number) => ({ ...item(twin, title, day(11)), createdAt: day(arrived) })
+  const scopedStore = (): Store => {
+    const base = store()
+    base.feeds.push({ _id: twin, title: 'twin', url: 'https://twin.test' })
+    base.subscriptions.push({ _id: new ObjectId(), user: USER, feed: twin, folder, createdAt: day(1) })
+    base.items.push(tie('tie-first', 21), tie('tie-last', 23), tie('tie-middle', 22))
+    return base
+  }
+
+  const read = async (scope: { feed?: string; folder?: string }, { mongo = true, base = scopedStore() } = {}) => {
+    const standIn = payloadStandIn(base, { mongo })
+    const summary = await computeUnreadSummary({
+      payload: standIn.payload,
+      req: {} as PayloadRequest,
+      user: { id: USER.toHexString() },
+      scope,
+    })
+    return { ...standIn, summary, titles: summary.items.map((i) => i.title) }
+  }
+
+  const FEED = ['above-floor', 'at-floor', 'undated-null', 'undated-missing']
+  const FOLDER = ['tie-last', 'tie-middle', 'tie-first', ...FEED]
+
+  it.each([
+    // Above the floor, at it, and undated. One was marked unread again, so its
+    // state row has no `readAt`, and one was read by somebody else only.
+    ['a feed', { feed: floored.toHexString() }, FEED, 1],
+    // Equal dates, newest arrival first.
+    ['a folder', { folder: folder.toHexString() }, FOLDER, 1],
+    ['the feeds in no folder', { folder: UNGROUPED_FOLDER }, ['old-but-unfloored'], 1],
+    ['a feed with no items', { feed: quiet.toHexString() }, [], 0],
+  ])('lists the unread items of %s from the states of its own items', async (_name, scope, expected, statesRead) => {
+    const { titles, ran, stateItemsRead } = await read(scope)
+
+    expect(titles).toEqual(expected)
+    // One read of the scope's ids, and states for those ids only.
+    expect(ran()).toEqual({ subscriptions: 1, cursor: 1, 'scope-ids': 1, 'item-states': 1, 'list(5000)': 1 })
+    expect(stateItemsRead).toHaveLength(statesRead)
+    // An adapter with no Mongoose model still excludes the history, to the same answer.
+    expect((await read(scope, { mongo: false })).titles).toEqual(expected)
+  })
+
+  it('reads the ids only when the scope is narrower than the feeds the reader follows', async () => {
+    // A feed the reader does not follow widens to every feed, where the id read is
+    // the slower one. So is the one folder that holds every feed.
+    const everything = [...FOLDER.slice(0, 5), 'old-but-unfloored', ...FOLDER.slice(5)]
+    const oneFolder = scopedStore()
+    for (const sub of oneFolder.subscriptions) if (sub.user === USER) sub.folder = folder
+
+    const notFollowed = await read({ feed: stranger.toHexString() })
+    const allInOne = await read({ folder: folder.toHexString() }, { base: oneFolder })
+    const narrower = await read({ folder: folder.toHexString() })
+
+    expect([notFollowed.titles, allInOne.titles]).toEqual([everything, everything])
+    expect([notFollowed, allInOne, narrower].map(({ ran }) => ran()['scope-ids'] ?? 0)).toEqual([0, 0, 1])
+  })
+
+  it('never issues a cursor ahead of an item the list missed', async () => {
+    // The item is stored as soon as the scope's ids are read, so this list cannot
+    // hold it. The cursor must then be older than it, or no probe announces it.
+    const base = scopedStore()
+    const late = { ...item(floored, 'late', day(30)), createdAt: day(30) }
+    const standIn = payloadStandIn(base, { mongo: true })
+    const { push } = standIn.events
+    standIn.events.push = (...labels: string[]) => {
+      if (labels[0] === 'end:scope-ids') base.items.push(late)
+      return push.apply(standIn.events, labels)
+    }
+    const summary = await computeUnreadSummary({
+      payload: standIn.payload,
+      req: {} as PayloadRequest,
+      user: { id: USER.toHexString() },
+      scope: { feed: floored.toHexString() },
+    })
+
+    expect(base.items).toContain(late)
+    expect(summary.items.map((i) => i.title)).toEqual(FEED)
+    expect(summary.cursor).toBe(day(20).toISOString())
+  })
+})
+
+describe('the read history of an unscoped summary', () => {
+  const run = async (scope: { feed?: string } | undefined, failing?: 'both' | 'history') => {
+    const { payload, events } = payloadStandIn(store(), { mongo: true })
+    if (failing) {
+      const refuse = (message: string, ms: number) => async () => {
+        events.push(`start:${message}`)
+        await new Promise((resolve) => setTimeout(resolve, ms))
+        throw new Error(message)
+      }
+      if (failing === 'both') {
+        // The subscriptions fail first, so nobody is waiting when the history fails.
+        Object.assign(payload, { find: refuse('subscriptions', 1) })
+        Object.assign(payload.db.collections['item-states'], { find: () => ({ lean: refuse('item-states', 10) }) })
+      } else {
+        const { find } = payload
+        Object.assign(payload, {
+          find: async (args: unknown) => {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+            return find(args as never)
+          },
+        })
+        Object.assign(payload.db.collections['item-states'], { find: () => ({ lean: refuse('item-states', 1) }) })
+      }
+    }
+    const summary = computeUnreadSummary({ payload, req: {} as PayloadRequest, user: { id: USER.toHexString() }, scope })
+    return { events, outcome: await summary.then(() => 'answered', (error: Error) => error.message) }
+  }
+
+  it('is read beside the subscriptions, and a scope still waits for them', async () => {
+    const startsEarly = ({ events }: { events: string[] }) =>
+      events.indexOf('start:item-states') < events.indexOf('end:subscriptions')
+
+    expect(startsEarly(await run(undefined))).toBe(true)
+    expect(startsEarly(await run({ feed: floored.toHexString() }))).toBe(false)
+  })
+
+  it('leaves no unhandled rejection when both reads fail', async () => {
+    const unhandled: unknown[] = []
+    const collect = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', collect)
+    try {
+      const { events, outcome } = await run(undefined, 'both')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+
+      expect(outcome).toBe('subscriptions')
+      expect(events).toContain('start:item-states')
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', collect)
+    }
+  })
+
+  it('still rejects with the history error when subscriptions succeed, with no unhandled rejection', async () => {
+    const unhandled: unknown[] = []
+    const collect = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', collect)
+    try {
+      const { outcome } = await run(undefined, 'history')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+
+      expect(outcome).toBe('item-states')
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', collect)
+    }
   })
 })

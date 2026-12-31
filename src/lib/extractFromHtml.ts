@@ -13,13 +13,14 @@ import { createRequire } from 'node:module'
 // first call, because the same worker also converts to markdown and jsdom is most
 // of its start time.
 const nativeRequire = createRequire(import.meta.url)
+export const loadJsdom = () => nativeRequire('jsdom') as typeof import('jsdom')
 
 export type ExtractResult = { status: 'ok'; html: string } | { status: 'failed' }
 
 // Parse already-fetched HTML into clean article HTML.
 export const extractFromHtml = (html: string, url: string): ExtractResult => {
   try {
-    const { JSDOM } = nativeRequire('jsdom') as typeof import('jsdom')
+    const { JSDOM } = loadJsdom()
     // jsdom disables script execution and remote resource fetching by
     // default (Readability's own docs: keep it that way). We already have
     // the HTML in hand, this is pure parsing, no second network surface.

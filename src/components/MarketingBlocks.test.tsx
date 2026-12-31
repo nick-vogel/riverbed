@@ -116,7 +116,7 @@ describe('the hero video for a visitor who asks for less motion', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play walkthrough video' }))
     await act(async () => applyThemePref('dark'))
     expect({ file: video.getAttribute('src'), plays: video.autoplay }).toEqual({
-      file: '/video/riverbed-walkthrough-dark.mp4',
+      file: '/video/riverbed-walkthrough-2-dark.mp4',
       plays: true,
     })
   })
