@@ -2,6 +2,7 @@ import type { Payload } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { triggerJobNow } from './jobTasks'
+import { finishRunningWork } from './runningWork'
 
 // `triggerJobNow`, the enqueue-then-start-this-one helper behind the three
 // request paths that must not do their work inline: feeds add, OPML import and
@@ -41,6 +42,8 @@ describe('triggerJobNow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     order.length = 0
+    // Another test here starts a job that never ends.
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for('riverbed.runningWork')]
     queue.mockImplementation(async () => {
       order.push('queue')
       return { id: 'job-1' }
@@ -104,5 +107,21 @@ describe('triggerJobNow', () => {
     })
 
     await expect(triggerJobNow(payload, 'pollFeeds', {} as never)).resolves.toBe('job-1')
+  })
+
+  it('makes a stopping server wait for the job, and not for one that has ended', async () => {
+    let finish!: () => void
+    runByID.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)))
+    const waitUntil = vi.fn()
+
+    await triggerJobNow(payload, 'pollFeeds', {} as never)
+    finishRunningWork(waitUntil)
+    expect(waitUntil).toHaveBeenCalledTimes(1)
+
+    finish()
+    await waitUntil.mock.calls[0][0]
+    waitUntil.mockClear()
+    finishRunningWork(waitUntil)
+    expect(waitUntil).not.toHaveBeenCalled()
   })
 })
