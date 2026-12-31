@@ -39,6 +39,8 @@ export const addFeedForUser = async (
   // convention the two route handlers happen to follow. A future caller cannot
   // pass 10000 and quietly restore the unbounded seed without a compile error.
   postLimit: PostLimit = DEFAULT_POST_LIMIT,
+  // `false` is for the OPML import, which looks up every icon after its last row.
+  { lookUpIcon = true }: { lookUpIcon?: boolean } = {},
 ): Promise<AddFeedResult> => {
   // AC 8. A subreddit listing is rewritten to its ONE canonical endpoint before
   // anything else touches the URL, so the fetch below, the `url` field and the
@@ -241,7 +243,7 @@ export const addFeedForUser = async (
   // for a feed whose domain isn't linked yet (new, or a prior resolution that
   // found nothing); a reused feed on an already-resolved domain is a no-op.
   // Never throws — a favicon result cannot fail the subscribe.
-  if (!feedDoc.domain) await resolveFeedFavicon(payload, feedDoc, 'interactive')
+  if (lookUpIcon && !feedDoc.domain) await resolveFeedFavicon(payload, feedDoc, 'interactive')
 
   // The subscriber's history floor, computed from what the feed ACTUALLY holds
   // now, not from what this add happened to ingest. That distinction is the
