@@ -75,6 +75,8 @@ const listSummary = (summary: string | null | undefined): Pick<SummaryItem, 'sum
   return { summary: `${start}…`, summaryCut: true }
 }
 
+type UnreadCounts = { ok: true; folders: SummaryFolder[]; totalUnread: number }
+
 // Every branch carries `cursor`, because a list read is the ONE seam that
 // advances the probe cursor. If a branch could omit it, a client refreshing into
 // that branch would have to keep its old cursor and would re-report an arrival
@@ -83,7 +85,6 @@ const listSummary = (summary: string | null | undefined): Pick<SummaryItem, 'sum
 // Every branch also carries `windowFloor` for the same reason: the cursor alone
 // does not tell the probe which items this read could actually SHOW. See
 // `listWindowFloor`.
-type UnreadCounts = { ok: true; folders: SummaryFolder[]; totalUnread: number }
 type UnreadSummary =
   | { ok: true; scoped: true; items: SummaryItem[]; cursor: string; windowFloor: string | null }
   | {
