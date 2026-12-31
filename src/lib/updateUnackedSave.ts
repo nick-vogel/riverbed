@@ -28,7 +28,7 @@ export const updateUnackedSave = async (
   if (!doc) return false
 
   if (!doc.ackedAt) {
-    await payload.update({ collection: 'saves', id: saveId, data: patch, overrideAccess: false, req })
+    await payload.update({ collection: 'saves', id: saveId, data: patch, depth: 0, overrideAccess: false, req })
   }
   return true
 }

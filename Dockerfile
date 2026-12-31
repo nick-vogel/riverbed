@@ -87,6 +87,9 @@ RUN pnpm install --ignore-workspace --frozen-lockfile --prod
 FROM base AS runner
 ENV NODE_ENV=production
 ENV PORT=3000
+# How long a stopping server waits for open requests and running jobs, in seconds. Nitro's
+# default is 5. Docker kills the container after 10, so this stays under that (riverbed#126).
+ENV SERVER_SHUTDOWN_TIMEOUT=8
 
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/.output ./.output

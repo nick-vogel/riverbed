@@ -1,6 +1,7 @@
 import type { Payload, PayloadRequest } from 'payload'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { countingPayload, FOLLOWER, oneItem, STRANGER } from '../test/countingPayload'
 import { updateUnackedSave } from './updateUnackedSave'
 
 // The write shared by POST /app-outbox/:id/ack and POST /app-outbox/:id/error.
@@ -79,5 +80,31 @@ describe('updateUnackedSave', () => {
     // save that plainly exists is a success, not a missing entry.
     expect(found).toBe(true)
     expect(update).not.toHaveBeenCalled()
+  })
+})
+
+// The real Payload over the in-memory database of `test/countingPayload.ts`, with the
+// real access rules of the saves.
+describe('what an acknowledged save reads', () => {
+  const ackedAt = '2026-01-01T00:00:00.000Z'
+  const pending = { id: 'save-1', user: 'follower', item: 'i1', why: 'worth keeping', suggestedFilename: 'a.md' }
+  const withSave = () => countingPayload({ ...oneItem(), saves: [pending] })
+
+  it('loads the save and no user, item or feed behind it', async () => {
+    const db = await withSave()
+
+    expect(await updateUnackedSave(db.payload, await db.as(FOLLOWER), 'save-1', { ackedAt })).toBe(true)
+
+    expect(db.rows.saves).toEqual([expect.objectContaining({ ...pending, ackedAt })])
+    // The read for `ackedAt`, and the one the update does itself.
+    expect(db.reads()).toEqual(['find saves', 'find saves'])
+  })
+
+  it('answers false for the save of another reader, and writes nothing', async () => {
+    const db = await withSave()
+
+    expect(await updateUnackedSave(db.payload, await db.as(STRANGER), 'save-1', { ackedAt })).toBe(false)
+
+    expect(db.rows.saves).toEqual([pending])
   })
 })
