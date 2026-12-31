@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 
+import { useShownArticle } from '../../../lib/articleMarkupLoader'
 import { decodeEntities } from '../../../lib/textDecode'
 import { ARTICLE_PROSE_CLASS, ARTICLE_TITLE_CLASS } from './shared'
 
@@ -46,9 +47,11 @@ interface ArticleViewProps {
   title: string
   publishedAt?: string | null
   sourceUrl?: string | null
-  /** Rendered article HTML; when absent, the fallback (summary + source) shows. */
+  /** The article as stored. Only the markup `cleanArticleHtml` keeps is shown. When absent, the fallback (summary + source) shows. */
   bodyHtml?: string | null
   summary?: string | null
+  /** `summary` is only the start of it, so the fallback says so. */
+  summaryCut?: boolean
 
   // --- slots, all optional; omitting every one gives the demo's shape ---
   above?: ReactNode
@@ -61,6 +64,7 @@ interface ArticleViewProps {
    */
   bodyStatus?: 'loading' | 'ok' | 'failed'
   loadingBody?: ReactNode
+  /** What follows the body. It waits for the body, so it never moves down the page. */
   below?: ReactNode
 }
 
@@ -71,6 +75,7 @@ export function ArticleView({
   sourceUrl,
   bodyHtml,
   summary,
+  summaryCut,
   above,
   titleWrapper,
   metaExtra,
@@ -97,9 +102,13 @@ export function ArticleView({
   // Keeping the object identity stable while the html is unchanged makes React
   // skip the prop entirely. gate-pwa-touch asserts zero child mutations inside
   // `article-content` while typing.
-  const bodyHtmlProp = useMemo(() => ({ __html: bodyHtml ?? '' }), [bodyHtml])
+  //
   // Absent `bodyStatus`, the presence of html decides — the demo's contract.
-  const status = bodyStatus ?? (bodyHtml ? 'ok' : 'failed')
+  const given = bodyStatus ?? (bodyHtml ? 'ok' : 'failed')
+  const shown = useShownArticle(given === 'ok' ? (bodyHtml ?? '') : null)
+  const status = shown?.status ?? given
+  const shownHtml = shown?.status === 'ok' ? shown.html : ''
+  const bodyHtmlProp = useMemo(() => ({ __html: shownHtml }), [shownHtml])
   const heading = <h1 className={ARTICLE_TITLE_CLASS}>{decodeEntities(title)}</h1>
   const showMeta = metaRow === 'always' || Boolean(sourceUrl || metaExtra)
   // `min-w-0` on the root below is #96's half of the containment, and it is
@@ -151,6 +160,11 @@ export function ArticleView({
       {status === 'failed' && (
         <div data-testid="article-fallback">
           {summary && <p className="wrap-anywhere leading-relaxed text-foreground">{decodeEntities(summary)}</p>}
+          {summaryCut && (
+            <p className="my-3 font-sans text-[0.82rem] text-muted-foreground">
+              This is only the start of the summary. The rest did not load.
+            </p>
+          )}
           {sourceUrl && (
             <a href={sourceUrl} target="_blank" rel="noreferrer" className="font-sans font-semibold text-ember-text">
               Read on the original site →
@@ -158,7 +172,7 @@ export function ArticleView({
           )}
         </div>
       )}
-      {below}
+      {status !== 'loading' && below}
     </div>
   )
 }

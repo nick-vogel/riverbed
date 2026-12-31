@@ -70,27 +70,20 @@ export const Route = createFileRoute('/app-items/mark-all')({
         const inScope = scopeFeedIds(body, feedFolder)
         if (inScope.length === 0) return Response.json({ ok: true, markedIds: [] })
 
-        // Every UNREAD item in scope = items in these feeds minus the ones the
-        // user has already acted on (readAt set), scoped by the SAME
-        // per-subscription history floor the reader list and sidebar counts use.
+        // Every UNREAD item in scope, by the rule the reader list uses
+        // (`unreadItemsWhere`), the per-subscription history floor included.
         // Without the floor "Mark all read" marks items the user was never
         // shown: a feed capped at 10 reports "Marked 10 items" from the floored
         // client-side count while the server marks the publisher's whole
         // backlog. That fills Recently Read with hundreds of articles they
         // explicitly declined and never saw, and leaves an item-states row per
         // item that every later unread query must exclude.
-        const { feedScopeWithFloors, floorsFromSubscriptions, readActedItemIds } = await import('../lib/unreadSummary')
-        const actedItemIds = await readActedItemIds({ payload, req, user })
+        const { floorsFromSubscriptions, unreadItemsWhere } = await import('../lib/unreadSummary')
         const floorByFeed = floorsFromSubscriptions(subs.docs)
 
         const unread = await payload.find({
           collection: 'items',
-          where: {
-            and: [
-              feedScopeWithFloors(inScope, floorByFeed),
-              ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
-            ],
-          },
+          where: await unreadItemsWhere({ payload, req, user, feedIds: inScope, floorByFeed }),
           depth: 0,
           pagination: false,
           limit: 5000,

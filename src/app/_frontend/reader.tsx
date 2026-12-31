@@ -13,6 +13,7 @@ import { flushSync } from 'react-dom'
 import { getReaderBootstrapFn } from '../../functions/readerBootstrap.functions'
 import { accelerateProbe, resetProbeAcceleration, useNewItemsProbe } from './useNewItemsProbe'
 import { authClient } from '../../lib/authClient'
+import { loadArticleMarkup } from '../../lib/articleMarkupLoader'
 import { REFRESH_REDDIT_NOTICE } from '../../lib/feedScheduleCopy'
 import { isRedditUrl } from '../../lib/redditHostClass'
 import { toast } from 'sonner'
@@ -983,6 +984,11 @@ function ReaderPage() {
   const [openContent, setOpenContent] = useState<{ status: 'loading' | 'ok' | 'failed'; html?: string }>({
     status: 'loading',
   })
+  // Ahead of the first article, so opening one waits only for its text. A failure is
+  // left to that article, which asks again and shows its summary if it still fails.
+  useEffect(() => {
+    loadArticleMarkup().catch(() => {})
+  }, [])
   // Counts article opens, so only the newest one may write `openContent`. An item
   // id is not enough: the same article can be closed and opened again while its
   // first request is still running.
@@ -3726,10 +3732,10 @@ function ReaderPage() {
     // request), so a failed save is not counted as one — and never at
     // optimistic-apply time. The reader and /demo share
     // `SavePrompt`, and the caller owning `onConfirm` is the only thing keeping
-    // these two events apart — see the matching note in `demo.tsx`'s `runSave`.
+    // these two events apart — see the matching note in `DemoPage.tsx`'s `runSave`.
     //
     // ⚠ THE PAIR IS CITED BY SYMBOL, NOT BY FILE ALONE. `demo.tsx` was a
-    // hand-built replica when this note was written and is the real reader now,
+    // hand-built replica when this note was written and shows the real reader now,
     // so "the matching note in demo.tsx" pointed at a file that had been
     // rewritten around it. A file reference still resolves after the thing it
     // described is gone, which is why the repo's rule is file AND symbol.
@@ -3801,6 +3807,13 @@ function ReaderPage() {
       return
     }
     if (seq !== openSeqRef.current) return
+    // The list sent only the start of this summary, and a failed answer carries all of
+    // it. Without one, `summaryCut` stays and the sheet says the rest is missing.
+    // `prev` is null when the sheet was closed while the answer was on its way.
+    const summary = json?.summary
+    if (item.summaryCut && summary) {
+      setOpenItem((prev) => (prev?.id === item.id ? { ...prev, summary, summaryCut: undefined } : prev))
+    }
     setOpenContent(json?.status === 'ok' ? { status: 'ok', html: String(json.html ?? '') } : { status: 'failed' })
   }
 

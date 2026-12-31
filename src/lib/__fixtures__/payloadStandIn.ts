@@ -97,10 +97,28 @@ const runPipeline = (docs: Doc[], pipeline: Record<string, unknown>[]): unknown[
 
 const project = (doc: Doc, projection: Record<string, 0 | 1>): Record<string, unknown> => {
   const { _id, ...fields } = projection
+  if (_id === 1 && Object.keys(fields).length === 0) return { _id: doc._id }
   if (_id !== 0 || Object.values(fields).some((v) => v !== 1)) {
     throw new Error(`unmodelled projection: ${JSON.stringify(projection)}`)
   }
   return Object.fromEntries(Object.keys(fields).filter((f) => f in doc).map((f) => [f, doc[f]]))
+}
+
+/** A Mongo sort where every key is descending. Ids and dates only, so their text sorts as they do. */
+const newestFirst = (order: Record<string, unknown>) => {
+  const entries = Object.entries(order)
+  if (entries.length === 0 || entries.some(([, dir]) => dir !== -1)) {
+    throw new Error(`unmodelled sort: ${JSON.stringify(order)}`)
+  }
+  const fields = entries.map(([field]) => field)
+  return (a: Doc, b: Doc) => {
+    for (const f of fields) {
+      const x = String(plain(a[f]) ?? '')
+      const y = String(plain(b[f]) ?? '')
+      if (x !== y) return x < y ? 1 : -1
+    }
+    return 0
+  }
 }
 
 // --- the stand-in ---------------------------------------------------------
@@ -120,6 +138,7 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
   const events: string[] = []
   /** Every `<collection>.<field>` a query handed back, populated documents included. */
   const loaded = new Set<string>()
+  const stateItemsRead: string[] = []
 
   const timed = async <T>(label: string, run: () => T): Promise<T> => {
     events.push(`start:${label}`)
@@ -176,16 +195,36 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
           collections: {
             items: {
               base: { Types: { ObjectId } },
+              find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => ({
+                lean: () =>
+                  timed('scope-ids', () =>
+                    (store.items ?? []).filter((d) => matchesMongo(d, filter)).map((d) => project(d, projection)),
+                  ),
+              }),
               aggregate: (pipeline: Record<string, unknown>[]) =>
                 timed('aggregate', () => runPipeline(store.items ?? [], pipeline)),
             },
             'item-states': {
               base: { Types: { ObjectId } },
               find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => ({
+                sort: (order: Record<string, unknown>) => ({
+                  limit: (limit: number) => ({
+                    lean: () =>
+                      timed(`newest-states(${limit})`, () =>
+                        (store['item-states'] ?? [])
+                          .filter((d) => matchesMongo(d, filter))
+                          .sort(newestFirst(order))
+                          .slice(0, limit)
+                          .map((d) => project(d, projection)),
+                      ),
+                  }),
+                }),
                 lean: () =>
-                  timed('item-states', () =>
-                    (store['item-states'] ?? []).filter((d) => matchesMongo(d, filter)).map((d) => project(d, projection)),
-                  ),
+                  timed('item-states', () => {
+                    const matched = (store['item-states'] ?? []).filter((d) => matchesMongo(d, filter))
+                    stateItemsRead.push(...matched.map((d) => String(d.item)))
+                    return matched.map((d) => project(d, projection))
+                  }),
               }),
             },
           },
@@ -197,6 +236,7 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
     payload: payload as unknown as Payload,
     events,
     loaded,
+    stateItemsRead,
     /** How many times each query ran. */
     ran: () => {
       const totals: Record<string, number> = {}

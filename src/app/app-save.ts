@@ -55,6 +55,8 @@ export const Route = createFileRoute('/app-save')({
           collection: 'capture-templates',
           where: { user: { equals: user.id } },
           limit: 1,
+          depth: 0,
+          pagination: false,
           overrideAccess: false,
           req,
         })
@@ -146,6 +148,8 @@ export const Route = createFileRoute('/app-save')({
           collection: 'saves',
           where: { and: [{ user: { equals: user.id } }, { item: { equals: itemId } }] },
           limit: 1,
+          depth: 0,
+          pagination: false,
           overrideAccess: false,
           req,
         })
@@ -203,7 +207,7 @@ export const Route = createFileRoute('/app-save')({
         let saveDoc
         if (existingSave.docs[0]) {
           try {
-            saveDoc = await payload.update({ collection: 'saves', id: existingSave.docs[0].id, data: patch, overrideAccess: false, req })
+            saveDoc = await payload.update({ collection: 'saves', id: existingSave.docs[0].id, data: patch, depth: 0, overrideAccess: false, req })
           } catch {
             // NOT a race recovery, and deliberately not routed through one: an
             // update cannot collide with the unique (user, item) index, so
@@ -220,6 +224,7 @@ export const Route = createFileRoute('/app-save')({
             collection: 'saves',
             where: { and: [{ user: { equals: user.id } }, { item: { equals: itemId } }] },
             create: { user: user.id, item: itemId, ...patch },
+            depth: 0,
             overrideAccess: false,
             req,
           })
@@ -232,6 +237,7 @@ export const Route = createFileRoute('/app-save')({
                 collection: 'saves',
                 id: attempt.doc.id,
                 data: keepFilename(attempt.doc),
+                depth: 0,
                 overrideAccess: false,
                 req,
               })

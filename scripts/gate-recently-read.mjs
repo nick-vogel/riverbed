@@ -1,7 +1,7 @@
 // Reader v3 Phase 1 gate — Recently Read cap + pager (AC 5-6).
 //   (5) Recently Read shows at most the 100 most-recently-read items (by readAt
-//       desc, id tiebreak); older reads age out of the VIEW but keep their
-//       item-states doc (still read in the API).
+//       desc, then item id desc), read from an index; older reads age out of
+//       the VIEW but keep their item-states doc (still read in the API).
 //   (6) reader-v4 item 4: opening an item from Recently Read IS pageable — it
 //       walks the history list, so the prev/next pager is present and
 //       ArrowLeft/Right navigate through it. Opening from an unread scope pages
@@ -177,27 +177,59 @@ assert(
   '(5) the aged-out item still has a read item-state in the API (nothing deleted)',
 )
 
-// (5b) tiebreak determinism: three items read at the EXACT same readAt (the
-// bulk-mark case the `-id` secondary sort exists for) must order by -id desc,
-// deterministically. Seed them NEWEST so they sit at the top of the view.
-const tiedAt = new Date(base + 500 * 60_000).toISOString()
-const tiedIds = []
-for (let t = 0; t < 3; t++) {
-  const id = (
-    await api('POST', '/items', {
+// (5b) a batch larger than the view, all read at the EXACT same readAt: the view is
+// its 100 newest articles, newest item id first. The states are stored newest
+// article first, so a sort by state id lists the batch the other way round and
+// keeps the wrong 100.
+const N_BATCH = 120
+const batchAt = new Date(base + 500 * 60_000).toISOString()
+const batchIds = await Promise.all(
+  Array.from({ length: N_BATCH }, (_, t) =>
+    api('POST', '/items', {
       token: adminToken,
-      body: { feed: feedRR, guidHash: `rr-tied-${stamp}-${t}`, title: `RRTied ${t}`, url: `https://rr-tied.invalid/${t}`, publishedAt: '2026-03-01T00:00:00.000Z' },
-    })
-  ).json?.doc?.id
-  tiedIds.push(id)
-  await api('POST', '/item-states', { token: adminToken, body: { user: userId, item: id, readAt: tiedAt } })
+      body: { feed: feedRR, guidHash: `rr-batch-${stamp}-${t}`, title: `RRBatch ${t}`, url: `https://rr-batch.invalid/${t}`, publishedAt: '2026-03-01T00:00:00.000Z' },
+    }).then((r) => r.json?.doc?.id),
+  ),
+)
+precondition(batchIds.every(Boolean), `${N_BATCH} batch items created (got ${batchIds.filter(Boolean).length})`)
+const newestFirst = [...batchIds].sort().reverse()
+const batchStateIds = []
+for (const item of newestFirst) {
+  const { json } = await api('POST', '/item-states', { token: adminToken, body: { user: userId, item, readAt: batchAt } })
+  batchStateIds.push(json?.doc?.id)
 }
-const rr2 = await ctx.request.get(`${BASE}/app-reader/recently-read`).then((r) => r.json())
-const tiedOrder = rr2.items.filter((i) => tiedIds.includes(i.id)).map((i) => i.id)
-const expected = [...tiedIds].sort((a, b) => String(b).localeCompare(String(a)))
+precondition(
+  batchStateIds.every((id, i) => id && (i === 0 || id > batchStateIds[i - 1])),
+  `${N_BATCH} batch states created, their ids running against the item ids`,
+)
+
+// The query the server really sends, from this database's own profiler.
+const mongo = await new MongoClient(MONGO).connect()
+const db = mongo.db()
+const { was: profileLevel } = await db.command({ profile: 2 })
+let rr2
+try {
+  rr2 = await ctx.request.get(`${BASE}/app-reader/recently-read`).then((r) => r.json())
+} finally {
+  await db.command({ profile: profileLevel })
+}
+const stateReads = await db
+  .collection('system.profile')
+  .find({ ns: `${db.databaseName}.item-states`, op: 'query', 'command.limit': 100 })
+  .toArray()
+// Left behind, it would answer for the next run too.
+if (profileLevel === 0) await db.collection('system.profile').drop()
+await mongo.close()
+
+const inBatch = rr2.items.map((i) => i.id)
 assert(
-  tiedOrder.length === 3 && tiedOrder.join(',') === expected.join(','),
-  '(5b) items with identical readAt order deterministically by -id desc (tiebreak exercised)',
+  inBatch.join(',') === newestFirst.slice(0, 100).join(','),
+  `(5b) a batch of ${N_BATCH} read at one moment shows its 100 newest articles, newest first`,
+)
+assert(
+  stateReads.length === 1 && stateReads[0].keysExamined <= 101 && !stateReads[0].hasSortStage,
+  `(5c) the read of ${N_READ + N_BATCH} states examines at most 101 index keys and sorts nothing ` +
+    `(${JSON.stringify(stateReads.map((o) => ({ plan: o.planSummary, keys: o.keysExamined, sorts: Boolean(o.hasSortStage) })))})`,
 )
 
 // ---------- AC 6 (reader-v4 item 4): Recently Read pages through the history

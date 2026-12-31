@@ -39,12 +39,13 @@
 // NOT a reader-suite member: `gate-reader-suite.mjs` enrols a `gate-*.mjs` only
 // where it navigates to `/reader` or names the reader source, and this does
 // neither. It runs from CI directly.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 
 import { requireLane } from './lib/lane.mjs'
 import { MARKETING_SLUGS, holdsPlaceholder, pageResponse } from './lib/marketing-copy.mjs'
 import { REPO_ROOT, runFromRepoRoot } from './lib/repo-root.mjs'
+import { runToExit } from './lib/run-child.mjs'
 
 runFromRepoRoot()
 
@@ -170,9 +171,9 @@ console.log(`before: ${describe(before)}`)
 const missing = MARKETING_SLUGS.filter((s) => !before.get(s))
 if (missing.length) {
   console.log(`bootstrapping the approved copy, absent: ${missing.join(', ')}`)
-  const seed = spawnSync('node', [SEED, ...MARKETING_SLUGS], { encoding: 'utf8', cwd: REPO_ROOT, env: process.env })
+  const seed = await runToExit('node', [SEED, ...MARKETING_SLUGS], { cwd: REPO_ROOT })
   if (seed.status !== 0) {
-    refuse(`seeding the approved copy failed (exit ${seed.status})`, `${seed.stdout ?? ''}${seed.stderr ?? ''}`)
+    refuse(`seeding the approved copy failed (exit ${seed.status})`, seed.output)
   }
   before = await snapshot()
   console.log(`before (seeded): ${describe(before)}`)
@@ -217,11 +218,11 @@ const compareAgainstBefore = async (leg) => {
 }
 
 console.log('\nleg 1: gate-content.mjs, normal run')
-const normal = spawnSync('node', [TARGET], { encoding: 'utf8', cwd: REPO_ROOT, env: process.env })
+const normal = await runToExit('node', [TARGET], { cwd: REPO_ROOT })
 assert(normal.status === 0, `leg 1: the child exits 0 (got ${normal.status})`)
 await compareAgainstBefore('leg 1')
 
-// Spawned asynchronously rather than with `spawnSync`, because the whole point of
+// Spawned here rather than through `runToExit`, because the whole point of
 // this leg is to READ THE DATABASE WHILE THE CHILD IS STILL ALIVE.
 console.log(`\nleg 2: gate-content.mjs, thrown once the rewrite is observed, or after ${PAUSE_MS}ms`)
 let sawPlaceholder = false

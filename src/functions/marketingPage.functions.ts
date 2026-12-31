@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 
 import { assertNever } from '@/lib/assertNever'
+import type { LucideIconShapes } from '@/lib/lucideIcon'
 
 import { pageMeta, resolveOgImage } from './pageMeta'
 
@@ -12,7 +13,7 @@ import { pageMeta, resolveOgImage } from './pageMeta'
 // existing pattern in src/app/reader.tsx's article view.
 export type RenderedBlock =
   | { blockType: 'heroWithVideo'; heading: string; subheading?: string | null; ctaLabel?: string | null; ctaHref?: string | null }
-  | { blockType: 'featureSection'; heading: string; bodyHtml: string; features: { label: string; icon?: string | null }[] }
+  | { blockType: 'featureSection'; heading: string; bodyHtml: string; features: { label: string; icon: LucideIconShapes | null }[] }
   | { blockType: 'richText'; bodyHtml: string }
   | { blockType: 'faqList'; items: { question: string; answerHtml: string }[] }
   | { blockType: 'waitlistCta'; heading: string; blurb?: string | null; buttonLabel?: string | null }
@@ -31,7 +32,7 @@ export type RenderedBlock =
       blockType: 'capabilityGrid'
       heading: string
       subheading?: string | null
-      items: { icon?: string | null; title: string; body?: string | null }[]
+      items: { icon: LucideIconShapes | null; title: string; body?: string | null }[]
     }
   | {
       blockType: 'featureCards'
@@ -77,6 +78,7 @@ export const getMarketingPageBySlugFn = createServerFn({ method: 'GET' })
     const config = (await import('@payload-config')).default
     const payload = await getPayload({ config })
     const { convertLexicalToHTMLAsync } = await import('@payloadcms/richtext-lexical/html-async')
+    const { resolveLucideIcon } = await import('@/lib/lucideIcon')
 
     const result = await payload.find({
       collection: 'marketing-pages',
@@ -107,7 +109,9 @@ export const getMarketingPageBySlugFn = createServerFn({ method: 'GET' })
               blockType: 'featureSection',
               heading: block.heading,
               bodyHtml: await toHtml(block.body),
-              features: (block.features ?? []).map((f) => ({ label: f.label, icon: f.icon })),
+              features: await Promise.all(
+                (block.features ?? []).map(async (f) => ({ label: f.label, icon: await resolveLucideIcon(f.icon) })),
+              ),
             }
           case 'richText':
             return { blockType: 'richText', bodyHtml: await toHtml(block.body) }
@@ -147,7 +151,13 @@ export const getMarketingPageBySlugFn = createServerFn({ method: 'GET' })
               blockType: 'capabilityGrid',
               heading: block.heading,
               subheading: block.subheading,
-              items: (block.items ?? []).map((it) => ({ icon: it.icon, title: it.title, body: it.body })),
+              items: await Promise.all(
+                (block.items ?? []).map(async (it) => ({
+                  icon: await resolveLucideIcon(it.icon),
+                  title: it.title,
+                  body: it.body,
+                })),
+              ),
             }
           case 'featureCards':
             return {

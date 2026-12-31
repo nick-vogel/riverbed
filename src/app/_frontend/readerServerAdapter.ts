@@ -416,10 +416,15 @@ export async function resaveFromOutbox(itemId: string | null, why: string): Prom
  *
  * The wrapper collapses both into one throw, which is why the call site needs
  * one catch and not two.
+ *
+ * `summary` comes with a `failed` answer and is the whole one, which the list may
+ * have cut.
  */
-export async function openItemContent(itemId: string): Promise<{ status?: string; html?: string } | null> {
+export async function openItemContent(
+  itemId: string,
+): Promise<{ status?: string; html?: string; summary?: string } | null> {
   const res = await fetch(`/app-items/${itemId}/open`, { method: 'POST', credentials: 'include' })
-  return jsonOrThrow<{ status?: string; html?: string }>(res)
+  return jsonOrThrow<{ status?: string; html?: string; summary?: string }>(res)
 }
 
 // The requests behind the four views RVBD #116 extracted: settings, account,

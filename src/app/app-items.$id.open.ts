@@ -22,11 +22,18 @@ export const Route = createFileRoute('/app-items/$id/open')({
         if (item.extractionStatus === 'ok' && item.extractedHtml) {
           return Response.json({ ok: true, status: 'ok', html: item.extractedHtml, cached: true })
         }
+        // The list may hold only the start of the summary (`unreadSummary.ts`), and a
+        // failed extraction shows the summary in place of the article.
+        const summary = item.summary ?? undefined
         if (!item.url) {
-          return Response.json({ ok: true, status: 'failed', cached: false })
+          return Response.json({ ok: true, status: 'failed', summary, cached: false })
         }
 
         const { extractArticle } = await import('../lib/extraction')
+        const { warmArticleWorker } = await import('../lib/articleWorker')
+        // Here and not in `extractArticle`: a save and an outbox poll call that too, and
+        // no reader waits there.
+        warmArticleWorker()
         const result = await extractArticle(item.url, String(user.id))
 
         // Routed through the shared helper rather than repeating the write
@@ -51,6 +58,7 @@ export const Route = createFileRoute('/app-items/$id/open')({
           // over-cap item disagree about what the article is. Clamping is
           // idempotent, so this is a no-op for everything under the cap.
           html: result.status === 'ok' ? clampExtractedHtml(result.html, item.url) : undefined,
+          summary: result.status === 'failed' ? summary : undefined,
           cached: false,
         })
       },

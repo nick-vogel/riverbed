@@ -33,7 +33,7 @@
 // directory (`scripts/lib/lane.mjs`), and `mongoUrl()` refuses a part-set
 // environment rather than falling back to a shared one, so a parallel lane's
 // fixtures are not in this database to tear out. Within one lane the suite runs
-// its gates sequentially (`gate-reader-suite.mjs` spawns each with `spawnSync`),
+// its gates sequentially (`gate-reader-suite.mjs` waits for each one to exit),
 // so there is no parallel run here either.
 //
 // The rule is kept anyway, because it still buys the other thing it always
