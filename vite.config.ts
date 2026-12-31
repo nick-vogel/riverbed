@@ -44,7 +44,16 @@ export default defineConfig(
           // halves on the theory that they cancelled each other out. They do not,
           // and the resulting tree returned 500 on every request. Read the ⚠ note
           // in `resolve.alias` before touching either half.
-          nitro({ traceDeps: ['tslib*'] }),
+          //
+          // `compressPublicAssets` writes a Brotli copy of each public text file of
+          // 1,024 bytes or more, and the server sends it to a client that accepts
+          // Brotli. Quality 11 is the smallest and slowest; Nitro's default is 10.
+          // It is Brotli only, so a client without it gets the plain file, which
+          // Cloudflare compresses. `gate-production-boot.mjs` checks the built server.
+          nitro({
+            traceDeps: ['tslib*'],
+            compressPublicAssets: { brotli: { quality: 11 } },
+          }),
           {
             // The lane guard for the dev server, and the only place a port can be
             // checked before anything binds it.

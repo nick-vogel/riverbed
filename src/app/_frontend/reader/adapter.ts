@@ -132,6 +132,8 @@ export type UnreadItem = {
   id: string
   title: string
   summary?: string | null
+  /** The list sent only the start of `summary`. */
+  summaryCut?: true
   url?: string | null
   publishedAt?: string | null
   // ARRIVAL time. Not rendered — it is what the probe cursor is derived from

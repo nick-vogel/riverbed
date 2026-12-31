@@ -80,8 +80,8 @@
 //
 // THE FAST SUBSET (--fast), and why it is derived rather than hand-picked
 //
-// The full suite takes roughly forty minutes. gate-retirement.mjs waits out windows
-// the app specifies in seconds, and a wait shortened on the gate's side alone
+// The full suite takes roughly forty minutes. Some gates wait out windows the app
+// specifies in seconds, and a wait shortened on the gate's side alone
 // produces failures that are pure artifacts and, worse, can manufacture a false PASS.
 // lib/page-clock.mjs is the safe way to make such a gate fast: it moves the page's
 // own clock, so the app's window and the gate's wait still agree. A suite nobody runs
@@ -369,8 +369,8 @@ for (const [i, m] of selected.entries()) {
   // could rescue the run would quietly convert real intermittent regressions
   // into green, which is the failure mode retries are notorious for. A red suite
   // stays red; the report just tells you which kind of red it is.
-  // Not retried above RETRY_MAX_MS: the retirement gate runs for minutes, so a genuine
-  // regression there would add a second multi-minute run to a 40-minute
+  // Not retried above RETRY_MAX_MS: a genuine regression in a gate that runs for
+  // minutes would add a second multi-minute run to a 40-minute
   // suite before reporting anything. The recorded timings are already loaded, so
   // the threshold costs nothing to apply.
   const RETRY_MAX_MS = Number(process.env.RETRY_MAX_MS || 120_000)
