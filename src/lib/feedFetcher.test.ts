@@ -674,6 +674,25 @@ describe('fetchFeed: an unparseable body keeps its real HTTP status', () => {
   })
 })
 
+describe('fetchFeed: a page where a feed was expected', () => {
+  it('gives the link it names only to a caller that asks, and never the page', async () => {
+    const deps = mkDeps({
+      fetchImpl: async () => okResponse('<html><link rel="alternate" type="application/rss+xml" href="/feed"><p>Hi</html>'),
+    })
+    const url = 'https://blog.example.com/'
+    const answer = {
+      status: 200,
+      notModified: false,
+      resolvedUrl: url,
+      error: 'Unexpected close tag\nLine: 0\nColumn: 80\nChar: >',
+    }
+    expect({
+      add: await fetchFeed({ url, scope: 'interactive', discover: true }, deps),
+      poll: await fetchFeed({ url, scope: 'background' }, deps),
+    }).toEqual({ add: { ...answer, discovered: { feedUrl: 'https://blog.example.com/feed' } }, poll: answer })
+  })
+})
+
 // One place for whole-feed fetches of a body the publisher got slightly wrong.
 const fetchBody = (body: BodyInit, headers: Record<string, string> = {}, url = 'https://odd.example/feeds/all.xml') =>
   fetchFeed(

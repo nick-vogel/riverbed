@@ -19,6 +19,9 @@ export type ArticleJob =
   /** Article HTML to markdown (turndown). */
   | { kind: 'convert'; html: string }
 
+/** What the worker is sent. A warm-up gets no answer: an answer names no job, so it would pass for a real one. */
+export type ArticleWorkerMessage = ArticleJob | { kind: 'warm' }
+
 /** What the worker itself says about a job. */
 export type ArticleJobAnswer = { status: 'ok'; output: string } | { status: 'failed'; reason: string }
 
@@ -63,6 +66,15 @@ const end = (slot: Slot): void => {
   void slot.worker.terminate() // the `exit` event below frees the slot, and this never rejects
 }
 
+/** Ends the slot's worker after `IDLE_MS` with no work, counted from now. */
+const startIdleTime = (slot: Slot): void => {
+  clearTimeout(slot.idle)
+  slot.idle = setTimeout(() => end(slot), IDLE_MS)
+  slot.idle.unref()
+}
+
+const send = (slot: Slot, message: ArticleWorkerMessage): void => slot.worker.postMessage(message)
+
 const openSlot = (): Slot => {
   const worker = new Worker(workerScript, {
     eval: true,
@@ -79,8 +91,7 @@ const openSlot = (): Slot => {
     if (!task || slot.ending) return
     slot.task = undefined
     slot.owner = undefined
-    slot.idle = setTimeout(() => end(slot), IDLE_MS)
-    slot.idle.unref()
+    startIdleTime(slot)
     task.settle(answer.status === 'ok' ? answer : failed(answer.reason, false))
     startWaiting()
   })
@@ -108,7 +119,7 @@ const start = (slot: Slot, task: Task): void => {
   // answer, and `setImmediate` lets that answer in first.
   clearTimeout(task.timer)
   task.timer = setTimeout(() => setImmediate(() => task.settle(failed('timed out', false))), task.budgetMs)
-  slot.worker.postMessage(task.job)
+  send(slot, task.job)
 }
 
 const startWaiting = (): void => {
@@ -123,6 +134,29 @@ const startWaiting = (): void => {
     } catch (err) {
       task.settle(failed(err instanceof Error ? err.message : String(err), true))
     }
+  }
+}
+
+/**
+ * Get a worker ready for a page that is still downloading, so that jsdom loads during
+ * the download and not after it. Never throws: the job that follows starts its own
+ * worker when this one is not there.
+ *
+ * It starts a worker only when none is running. An idle one gets its idle time again,
+ * and a busy one is left alone. The page may never come, so the idle time of a new
+ * worker starts here.
+ */
+export const warmArticleWorker = (): void => {
+  const running = [...slots].filter((slot) => !slot.ending)
+  const idle = running.find((slot) => !slot.task)
+  if (idle) startIdleTime(idle)
+  if (running.length > 0 || slots.size >= MAX_WORKERS) return
+  try {
+    const slot = openSlot()
+    startIdleTime(slot)
+    send(slot, { kind: 'warm' })
+  } catch {
+    // No thread to be had. The job meets the same error and reports it.
   }
 }
 
