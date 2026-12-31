@@ -127,12 +127,16 @@ them live.
    without an error surface. Check: gate case (bad id → All label, no error) +
    full-suite regression.
 5. Recently Read shows at most the 100 most recently read items, ordered by `readAt`
-   descending with `id` as a stable tiebreak (so a bulk mark-read that stamps many
-   items the same `readAt` still orders deterministically at the 100th position).
+   descending and then by item id descending: sorted by item id, newest id first. So
+   articles marked read at the same moment show the newest articles first, and a bulk
+   mark-read of more than 100 keeps its newest 100 (riverbed#136; the tiebreak was the
+   id of the read state before 2026-12-30). That order is the `user, readAt, item` index
+   read backwards, so the read does not grow with the history.
    Nothing is deleted: `ItemStates` keep `readAt`; the cap is a query limit. Check:
    `gate-recently-read.mjs` seeds >100 read items with DISTINCT `readAt` timestamps,
    asserts the view count is 100 and that the oldest (aged-out) item is absent from the
-   view but still returns read-state from the API.
+   view but still returns read-state from the API. The same gate seeds a batch of more
+   than 100 with ONE `readAt` and asserts its 100 newest articles, newest id first.
 6. Opening an item from Recently Read shows NO prev/next pager: the top pager buttons
    and the bottom Previous/Next are NOT RENDERED (node absent, not merely disabled),
    and ArrowLeft/Right do not navigate. Opening from any unread scope still pages

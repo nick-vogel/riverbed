@@ -46,7 +46,9 @@
 //   node scripts/gate-production-boot.mjs --s3
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { get } from 'node:http'
 import { join } from 'node:path'
+import { brotliDecompressSync } from 'node:zlib'
 
 import {
   describeHolder,
@@ -388,6 +390,84 @@ assert(rendered(root), 'the application root returns a rendered page')
 const admin = await probe('/admin')
 assert(admin.status === 200, `the admin panel answers 200 (got ${admin.status})`)
 assert(rendered(admin), 'the admin panel returns a rendered page')
+
+// --- the Brotli copies (riverbed#109) ----------------------------------------
+//
+// `compressPublicAssets` in `vite.config.ts` writes a `.br` file beside each public
+// text file, and the server sends it to a client that accepts Brotli. If the option
+// stops working, the build still exits 0 and every page still renders, only larger.
+// So the check is on the bytes this server sends, not on the config.
+//
+// `node:http` and not `fetch`: `fetch` decodes the body and hides its size.
+//
+// It never rejects. A throw here would end this process and leave the built server
+// running on the lane's port.
+const rawGet = (path, acceptEncoding) =>
+  new Promise((resolve) => {
+    const failed = (err) => resolve({ status: `no response (${err.message})`, headers: {}, body: Buffer.alloc(0) })
+    const req = get(`${origin}${path}`, { headers: { 'accept-encoding': acceptEncoding } }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
+      res.on('error', failed)
+    })
+    req.on('error', failed)
+  })
+
+const decoded = (body) => {
+  try {
+    return brotliDecompressSync(body)
+  } catch {
+    return Buffer.alloc(0)
+  }
+}
+
+// The largest file of each kind, because a file under 1,024 bytes gets no copy.
+const ASSETS = join(REPO_ROOT, '.output', 'public', 'assets')
+const assetNames = existsSync(ASSETS) ? readdirSync(ASSETS) : []
+const largest = (ext) =>
+  assetNames
+    .filter((name) => name.endsWith(ext))
+    .sort((a, b) => statSync(join(ASSETS, b)).size - statSync(join(ASSETS, a)).size)[0]
+
+for (const [ext, type] of [
+  ['.js', /^text\/javascript/],
+  ['.css', /^text\/css/],
+]) {
+  const name = largest(ext)
+  assert(name !== undefined, `the build has a ${ext} file to ask for`)
+  if (name === undefined) continue
+  const plain = readFileSync(join(ASSETS, name))
+
+  // What Chrome sends.
+  const br = await rawGet(`/assets/${name}`, 'gzip, deflate, br, zstd')
+  assert(
+    br.status === 200 && br.headers['content-encoding'] === 'br',
+    `${name} arrives as Brotli in a browser (got ${br.status}, ${br.headers['content-encoding'] ?? 'no encoding'})`,
+  )
+  assert(
+    br.body.length < plain.length && decoded(br.body).equals(plain),
+    `its Brotli copy is smaller and decodes to the same file (${br.body.length} of ${plain.length} bytes)`,
+  )
+  assert(type.test(br.headers['content-type'] ?? ''), `it keeps its type (got ${br.headers['content-type']})`)
+  assert(
+    /immutable/.test(br.headers['cache-control'] ?? ''),
+    `it keeps the long cache header (got ${br.headers['cache-control']})`,
+  )
+
+  // A shared cache that stored one answer must not give it to the other client.
+  const gzipOnly = await rawGet(`/assets/${name}`, 'gzip')
+  assert(
+    gzipOnly.headers['content-encoding'] === undefined && gzipOnly.body.equals(plain),
+    `a client without Brotli gets the plain file (got ${gzipOnly.headers['content-encoding'] ?? 'no encoding'})`,
+  )
+  for (const [who, res] of [['Brotli', br], ['plain', gzipOnly]]) {
+    assert(
+      /accept-encoding/i.test(res.headers.vary ?? ''),
+      `the ${who} answer says Vary: Accept-Encoding (got ${res.headers.vary ?? 'none'})`,
+    )
+  }
+}
 
 if (failures) dumpLog()
 await stop()

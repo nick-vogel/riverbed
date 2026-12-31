@@ -35,8 +35,8 @@ const codeOf = (source) =>
     .filter((line) => !line.trim().startsWith('//'))
     .join('\n')
 
-/** The child_process entry points that launch something. */
-const SPAWN_NAMES = ['execSync', 'execFileSync', 'spawnSync', 'execFile', 'spawn', 'exec', 'fork']
+/** The child_process entry points that launch something, and the shared helper over `spawn`. */
+const SPAWN_NAMES = ['execSync', 'execFileSync', 'spawnSync', 'execFile', 'spawn', 'exec', 'fork', 'runToExit']
 
 /**
  * Does this source spawn a child process, and where does it first do so?
@@ -58,15 +58,15 @@ const SPAWN_NAMES = ['execSync', 'execFileSync', 'spawnSync', 'execFile', 'spawn
  *      a bare `'child_process'`, `import * as cp`, and `require`.
  *
  * So it no longer tries to model HOW the module arrives. It asks two cheap
- * questions instead: does this file reference `child_process` at all, in any
+ * questions instead: does this file reference `child_process` or `run-child` at all, in any
  * spelling, and does it then CALL one of the launcher names as a bare identifier?
  * The negative lookbehind is what fixes version 1, and refusing to parse the import
  * is what fixes version 2.
  */
 const firstSpawnIndex = (code) => {
-  // A file that never names the module cannot spawn through it. This is what keeps
+  // A file that names neither module cannot spawn through either. This is what keeps
   // `re.exec(...)` in an unrelated script from being considered at all.
-  if (!code.includes('child_process')) return -1
+  if (!code.includes('child_process') && !code.includes('run-child')) return -1
 
   // Bare identifier only: `re.exec(` and `foo.spawn(` are excluded by the lookbehind.
   const call = new RegExp(String.raw`(?<![.\w$])(${SPAWN_NAMES.join('|')})\s*\(`)
@@ -110,6 +110,7 @@ describe('every script that spawns a child runs in its own checkout first', () =
       "const { execFileSync } = await import('node:child_process')\nexecFileSync('git', [])",
       "import * as cp from 'node:child_process'\nspawnSync('ls')",
       "const { spawn } = require('child_process')\nspawn('ls')",
+      "import { runToExit } from './lib/run-child.mjs'\nawait runToExit('ls', [])",
     ]
     for (const code of spellings) {
       expect(firstSpawnIndex(code), `missed: ${code.split('\n')[0]}`).toBeGreaterThan(-1)

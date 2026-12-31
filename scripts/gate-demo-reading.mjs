@@ -53,11 +53,11 @@ const BASE = (await requireLane({ server: true })).base
 const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 {
   const manifest = JSON.parse(readFileSync('src/app/_frontend/reader-modules.json', 'utf8'))
-  const scanned = [...manifest.modules.map((m) => m.path), 'src/app/_frontend/demo.tsx']
+  const scanned = [...manifest.modules.map((m) => m.path), 'src/app/_frontend/DemoPage.tsx']
   const hits = scanned.filter((path) => /\b104\b/.test(code(readFileSync(path, 'utf8'))))
   assert(
     hits.join() === 'src/app/_frontend/reader/shared.ts',
-    'AC 8: of the manifest modules and demo.tsx, only reader/shared.ts carries 104 in code',
+    'AC 8: of the manifest modules and DemoPage.tsx, only reader/shared.ts carries 104 in code',
     hits.join(', '),
   )
 }
@@ -78,20 +78,20 @@ const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g
 // renamed away. Source is the only place a citation exists.
 {
   const readerSrc = readFileSync('src/app/_frontend/reader.tsx', 'utf8')
-  const demoSrc = readFileSync('src/app/_frontend/demo.tsx', 'utf8')
+  const demoSrc = readFileSync('src/app/_frontend/DemoPage.tsx', 'utf8')
 
   assert(
-    /matching note in `demo\.tsx`'s `runSave`/.test(readerSrc),
-    "AC 3: reader.tsx's note cites demo.tsx BY SYMBOL",
+    /matching note in `DemoPage\.tsx`'s `runSave`/.test(readerSrc),
+    "AC 3: reader.tsx's note cites DemoPage.tsx BY SYMBOL",
   )
   assert(
     /matching note is in `reader\.tsx`'s `runSave`/.test(demoSrc),
-    "AC 3: demo.tsx's note cites reader.tsx BY SYMBOL, so the pair is two-way",
+    "AC 3: DemoPage.tsx's note cites reader.tsx BY SYMBOL, so the pair is two-way",
   )
   // The cited symbol has to be there. A citation that names a symbol which was
   // renamed away is the same dangling reference in a longer form.
   assert(/const runSave = /.test(readerSrc), 'AC 3: reader.tsx still declares the cited runSave')
-  assert(/const runSave = /.test(demoSrc), 'AC 3: demo.tsx still declares the cited runSave')
+  assert(/const runSave = /.test(demoSrc), 'AC 3: DemoPage.tsx still declares the cited runSave')
   // ⚠ THE EVENT BOUNDARY THE PAIR EXISTS TO HOLD IS OBSERVED, NOT GREPPED (RVBD
   // #106). Four assertions stood here searching both sources for `track(...)`
   // calls, which states where a call appears rather than which beacon the product
@@ -121,7 +121,7 @@ const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g
   }
   for (const [label, src] of [
     ['reader.tsx', readerSrc],
-    ['demo.tsx', demoSrc],
+    ['DemoPage.tsx', demoSrc],
   ]) {
     assert(code(src).includes('const rowRef ='), `AC 3: ${label} declares rowRef`)
     assert(
@@ -373,14 +373,14 @@ try {
   // here. `listUnread` supplies `folders` and `totalUnread` on an UNSCOPED read
   // only, exactly as the server's own list does, so at All scope the LIST refetch
   // repairs the badges whatever the route did. At a FEED scope that refetch
-  // carries neither key, so the badges move only because `demo.tsx`'s
+  // carries neither key, so the badges move only because `DemoPage.tsx`'s
   // `reconcileCounts` asks for them in a read of its own. Delete that call and
   // every badge keeps the value it had before the mark-all until the visitor
   // selects All again.
   //
   // ⚠ DO NOT READ THIS AS "THE ROUTE MUST DO THE ARITHMETIC ITSELF". It did,
   // for three review rounds, and a different inverse was wrong in each of them.
-  // `demo.tsx` does no count arithmetic at all now, and re-introducing some is
+  // `DemoPage.tsx` does no count arithmetic at all now, and re-introducing some is
   // the regression this block exists to catch.
   // ⚠ THE TWO BADGES ARE NOT GUARDED THE SAME WAY, so they are read differently.
   // `ReaderSidebar` guards `all-unread-count` with `totalUnread > 0`, so its
