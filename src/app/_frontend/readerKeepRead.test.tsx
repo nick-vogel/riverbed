@@ -792,6 +792,21 @@ describe('the articles read by scrolling', () => {
     expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
   })
 
+  it('are unread again when the server refused both the read and its Undo', async () => {
+    await mount()
+    const waiting: (() => void)[] = []
+    answerMark = () => new Promise((resolve) => waiting.push(() => resolve(Response.json({ ok: false }, { status: 500 }))))
+    await scrollTo(ROW + 20)
+    await scrollTo(0)
+    await press('a0', 'undo')
+    waiting[0]()
+    await advance(50)
+    waiting[1]()
+    await advance(50)
+    expect(isDimmed('a0')).toBe(false)
+    expect(within(card('a0')!).queryByTestId('undo')).toBeNull()
+  })
+
   it('stay on a refresh when they are marked unread before the server has the read', async () => {
     await mount()
     const waiting: (() => void)[] = []
@@ -1141,7 +1156,46 @@ describe('Undo on a swipe', () => {
     await waiting[0].refuse()
     await waiting[1].refuse()
     expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(isDimmed('a2')).toBe(false)
     expect(counts()).toEqual(FULL)
+  })
+
+  it('keeps the article unread when the server refused the swipe and the Undo, and the list read failed too', async () => {
+    await mount()
+    holdMarks()
+    await swipeLeft('a2')
+    await undo('a2')
+    answerList = () => new Response('down', { status: 500 })
+    await waiting[0].refuse()
+    await waiting[1].refuse()
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(isDimmed('a2')).toBe(false)
+    expect(counts()).toEqual(FULL)
+  })
+
+  it('counts right in one feed when the server refused the swipe and then the Undo', async () => {
+    await mount()
+    await click(screen.getByTitle('Outlet 1'))
+    holdMarks()
+    await swipeLeft('a2')
+    await undo('a2')
+    await waiting[0].refuse()
+    await waiting[1].refuse()
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a2', 'a4'])
+    expect(isDimmed('a2')).toBe(false)
+    expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
+  })
+
+  it('takes the article out when the server took the swipe and refused an Undo pressed before its answer', async () => {
+    await mount()
+    holdMarks()
+    await swipeLeft('a2')
+    await undo('a2')
+    await waiting[0].accept()
+    await waiting[1].refuse()
+    await advance(1_000)
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a3'])
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
   })
 
   it('does not bring back an article of a feed that was left since', async () => {

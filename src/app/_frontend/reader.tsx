@@ -3170,33 +3170,37 @@ function ReaderPage() {
 
     // Everything the rollback needs, captured by `apply` at CALL time rather
     // than read from a closure later.
-    let priorReadAt: string | null = null
+    let chain = null as { readAt: string | null } | null
     let optimisticReadAt: string | null = null
     let markedFeedId: string | undefined
-    let countDelta = 0
     let removedFrom: UnreadItem[] | null = null
     let deferredRemoval = false
     let genAtApply = 0
     let badgedJustMarked = false
     let unbadgedJustMarked = false
 
-    return await mutatorRef.current!.mutate({
+    const outcome = await mutatorRef.current!.mutate({
       key,
       intent,
+      snapshot: () => {
+        const confirmed = { readAt: stateByIdRef.current[itemId]?.readAt ?? null }
+        markChainRef.current.set(itemId, confirmed)
+        return confirmed
+      },
       apply: () => {
+        chain = markChainRef.current.get(itemId) ?? null
         // `wasRead` comes from the LIVE mirror, not from this render's closure.
         // That is the whole fix for the count bug: the old code read
         // `stateById[itemId]` inside an async body, so a second mark landing
         // while the first was in flight computed its delta from state as it was
         // before either applied, and the sidebar drifted.
         const wasRead = Boolean(stateByIdRef.current[itemId]?.readAt)
-        priorReadAt = stateByIdRef.current[itemId]?.readAt ?? null
         // The feed id is read before any list mutation below removes the row.
         markedFeedId =
           itemsRef.current.find((i) => i.id === itemId)?.feedId ??
           (openItem?.id === itemId ? openItem.feedId : feedId)
 
-        countDelta = markCountDelta(wasRead, action)
+        const countDelta = markCountDelta(wasRead, action)
         if (markedFeedId && countDelta !== 0) adjustUnreadCount(markedFeedId, countDelta)
 
         // Optimistic, so it cannot come from the response. The server's own
@@ -3286,14 +3290,15 @@ function ReaderPage() {
           })
         }
       },
-      rollback: () => {
-        if (markedFeedId && countDelta !== 0) adjustUnreadCount(markedFeedId, -countDelta)
+      rollback: (confirmed) => {
+        const countDelta = (optimisticReadAt ? 1 : 0) - (confirmed.readAt ? 1 : 0)
+        if (markedFeedId && countDelta !== 0) adjustUnreadCount(markedFeedId, countDelta)
 
         // Reconciled, not blind: only undo the read-state write if it is still
         // the value this call wrote. A refetch or another writer that has since
         // moved it owns it now.
         const putReadStateBack = (prev: typeof stateById) =>
-          prev[itemId]?.readAt === optimisticReadAt ? { ...prev, [itemId]: { readAt: priorReadAt } } : prev
+          prev[itemId]?.readAt === optimisticReadAt ? { ...prev, [itemId]: { readAt: confirmed.readAt } } : prev
         // The mirror moves too: a refused Undo reads it before the next render.
         stateByIdRef.current = putReadStateBack(stateByIdRef.current)
         setStateById(putReadStateBack)
@@ -3308,7 +3313,7 @@ function ReaderPage() {
         }
 
         // Still read, so it keeps its Undo and its place in the list.
-        if (unbadgedJustMarked) setJustMarked((prev) => new Set(prev).add(itemId))
+        if (unbadgedJustMarked && confirmed.readAt) setJustMarked((prev) => new Set(prev).add(itemId))
 
         // AC 9's shape A, and the reconciliation rule lives in
         // `restoreRemovedRow` so it can be unit-tested directly — the version
@@ -3350,6 +3355,11 @@ function ReaderPage() {
         })
       },
     })
+    if (chain) {
+      if (outcome.ok) chain.readAt = optimisticReadAt
+      if (mutatorRef.current!.pending(key) === 0 && markChainRef.current.get(itemId) === chain) markChainRef.current.delete(itemId)
+    }
+    return outcome
   }
 
   // One labeled read/unread toggle (AC 2), shared by the list row, the card,
@@ -4206,6 +4216,8 @@ function ReaderPage() {
   // be noticed.
   const mutatorRef = useRef<ReturnType<typeof createMutator> | null>(null)
   if (!mutatorRef.current) mutatorRef.current = createMutator()
+  /** Per article with marks on their way: the read state the server last accepted. */
+  const markChainRef = useRef(new Map<string, { readAt: string | null }>())
   // Bumped by every writer of `items` EXCEPT `mark`'s own single-row removal.
   // `mark`'s rollback compares it across the mutation to answer one question
   // exactly: did something else take ownership of this list while my request
