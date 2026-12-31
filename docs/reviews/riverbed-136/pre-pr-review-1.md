@@ -222,3 +222,17 @@ None.
 ## Verdict
 
 **Not ready to open a PR.** Gate: fix **Finding 1 (MEDIUM)** in `src/lib/__fixtures__/payloadStandIn.ts` so the stand-in rejects unmodelled sort directions and orders `null` after valid ObjectIds, verify `docs/reviews/riverbed-136/repro/review-1.repro.test.ts` turns red→green, confirm `node scripts/gate-recently-read.mjs` passes against live MongoDB, and include the before/after query timing and history size in the PR description (AC 6). Findings 2 and 3 are **LOW** and may be fixed in the same pass or tracked as follow-ups. Counts: **0 CRITICAL, 0 HIGH, 1 MEDIUM, 2 LOW**.
+
+## Remediation: 2026-12-30
+
+Scope: finding 1. Findings 2 and 3 are LOW and were deferred. The full suite (168 files, 2,376 tests), `pnpm typecheck` and `pnpm lint` passed on the fix. A three-line comment trim in the new test file followed, and the two affected test files and eslint on `src/lib/__fixtures__` passed again after it. `node scripts/gate-recently-read.mjs` was not run.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `095a5e2` | red then green: `pnpm exec vitest run src/lib/__fixtures__/payloadStandIn.test.ts` (6 tests), and the preserved repro (2 tests). With the route's sort changed to `{ readAt: 1, item: 1 }`, 6 of 11 tests in `src/app/app-reader.recently-read.test.ts` fail, where all 11 passed before | 2 lines, the `WHAT THIS CANNOT OBSERVE` note that `.claude/rules/no-test-database.md` requires | proved by execution |
+| 2, 3 (LOW) | not worked | | | deferred |
+
+The 5 route tests that still pass on the reversed sort are the `mongo: false` cases, which use the Local API fallback and its own sort.
+
+### Known regressions, deferred
+None introduced.
