@@ -4,26 +4,28 @@ import type { Payload } from 'payload'
 
 import type { User } from '../payload-types'
 
-// Account deletion, split into exactly three pieces so each can be audited on
-// its own (spec AC11a/AC11b):
+// Account deletion, split into pieces so each can be audited on its own (spec
+// AC11a/AC11b). deletePayloadData runs the first three from beforeDelete:
 //
 // 1. resolvePayloadUserForDeletion — the ONE bootstrap lookup, with a
 //    documented overrideAccess: true.
 // 2. cascadeDelete — every Payload call after resolution, all with the acting
 //    user threaded and overrideAccess written explicitly. The seven
 //    owner-deletable collections and the users doc carry overrideAccess:
-//    false; refresh-outcomes and feed-adds carry a documented overrideAccess:
-//    true, because both declare delete: () => false and this cascade is a
-//    system-mediated deletion path. Payload defaults overrideAccess to true
-//    when the option is absent
+//    false; refresh-outcomes, feed-adds and waitlist carry a documented
+//    overrideAccess: true, because no reader may delete from them and this
+//    cascade is a system-mediated deletion path. Payload defaults
+//    overrideAccess to true when the option is absent
 //    (node_modules/payload/dist/collections/operations/local/delete.js), so an
 //    omitted option would be a silent privilege escalation.
-// 3. sweepAuthArtifacts — the Mongo-layer afterDelete sweep over the Better
+// 3. deleteWaitlistSignup: the waitlist row, keyed by email. cascadeDelete
+//    calls it, and an account with no Payload users row goes straight to it.
+// 4. sweepAuthArtifacts: the Mongo-layer afterDelete sweep over the Better
 //    Auth artifact stores no Payload collection covers.
 //
-// The module's overrideAccess: true budget is exactly three code-line
-// occurrences: the bootstrap's one, plus the two cascade exceptions.
-// Anything beyond that fails the Step 3 structure checks.
+// The module's overrideAccess: true budget is exactly four code-line
+// occurrences: the bootstrap's one, the two cascade exceptions, and the
+// waitlist's one. Anything beyond that fails the Step 3 structure checks.
 //
 // Ordering across the whole operation is crash-biased and deliberate (spec
 // D2): owned collections first, the Payload users doc second, the Better Auth
@@ -53,7 +55,7 @@ const idMatchers = (id: string): (string | ObjectId)[] =>
 // this cascade no longer has a step for it. Waitlist is NOT here either: it is
 // keyed by email with no user field and its access is admin-only in every
 // operation, so a reader-as-acting-user delete against it would throw
-// Forbidden. It rides sweepAuthArtifacts instead.
+// Forbidden. deleteWaitlistSignup removes it instead.
 const OWNER_DELETABLE_COLLECTIONS = [
   'api-tokens',
   'capture-templates',
@@ -82,11 +84,31 @@ export const resolvePayloadUserForDeletion = async (payload: Payload, email: str
   return found.docs[0] ?? null
 }
 
+// The waitlist signup of the departing email, which the collection lowercases
+// on write. It goes through Payload and not straight to Mongo, because Payload
+// removes a row's version history only when Payload deletes the row, and that
+// history holds the email too (riverbed#151). waitlist is admin-only in every
+// operation, so overrideAccess: true is BY DESIGN here: this is a
+// system-mediated deletion path. `actingUser` is null for an account with no
+// Payload users row.
+const deleteWaitlistSignup = async (payload: Payload, email: string, actingUser: User | null): Promise<void> => {
+  const result = await payload.delete({
+    collection: 'waitlist',
+    where: { email: { equals: email.toLowerCase() } },
+    req: { user: actingUser },
+    user: actingUser,
+    overrideAccess: true,
+  })
+  if (result.errors.length > 0) {
+    throw new Error(`Account deletion failed while removing the waitlist row for user ${actingUser?.id ?? '(no users row)'}`)
+  }
+}
+
 // Every Payload call after resolution: the nine owner-scoped bulk deletes
 // (seven through the loop, refresh-outcomes and feed-adds through their
-// documented exception call sites), then the users doc itself, each with the
-// resolved user threaded and overrideAccess written explicitly. The users doc
-// goes through the where-form delete too, so a retry after a partial run
+// documented exception call sites), the waitlist signup, then the users doc
+// itself, each with the resolved user threaded and overrideAccess written
+// explicitly. The users doc goes through the where-form delete too, so a retry after a partial run
 // treats the already-gone doc as a zero-match success instead of throwing
 // NotFound.
 export const cascadeDelete = async (payload: Payload, actingUser: User): Promise<void> => {
@@ -122,6 +144,7 @@ export const cascadeDelete = async (payload: Payload, actingUser: User): Promise
   if (feedAddsResult.errors.length > 0) {
     throw new Error(`Account deletion failed while removing feed-adds rows for user ${actingUser.id}`)
   }
+  await deleteWaitlistSignup(payload, actingUser.email, actingUser)
   const userResult = await payload.delete({
     collection: 'users',
     where: { id: { equals: actingUser.id } },
@@ -133,10 +156,19 @@ export const cascadeDelete = async (payload: Payload, actingUser: User): Promise
   }
 }
 
+// Everything Payload holds for the departing account, run from Better Auth's
+// beforeDelete. An account can have no users row and still have a waitlist
+// signup, because Better Auth and Payload each write their own row at signup.
+export const deletePayloadData = async (payload: Payload, email: string): Promise<void> => {
+  const actingUser = await resolvePayloadUserForDeletion(payload, email)
+  if (actingUser) await cascadeDelete(payload, actingUser)
+  else await deleteWaitlistSignup(payload, email, null)
+}
+
 // The Mongo-layer afterDelete sweep. Better Auth has already deleted the
 // user, session and account rows by the time afterDelete fires, and the
-// cascade above handled every Payload collection, so this covers exactly the
-// four remaining stores and nothing else:
+// calls above handled every Payload collection, so this covers exactly the
+// three remaining stores and nothing else:
 //
 // - passkey: Better Auth's passkey plugin store, keyed by userId.
 // - verification: matched by value === user.id (the delete-account row shape,
@@ -149,9 +181,6 @@ export const cascadeDelete = async (payload: Payload, actingUser: User): Promise
 //   (AC11c) fails on.
 // - authOtpCounters: this app's per-account OTP throttle, keyed by lowercased
 //   email (src/lib/auth.ts).
-// - waitlists: the Payload `waitlist` slug's real Mongo collection (mongoose
-//   pluralizes it, same as dots-seen -> dots-seens), keyed by email, which
-//   the collection's beforeValidate hook lowercases on write.
 export const sweepAuthArtifacts = async (db: Db, user: { id: string; email: string }): Promise<void> => {
   const email = user.email.toLowerCase()
   await db.collection('passkey').deleteMany({ userId: { $in: idMatchers(user.id) } })
@@ -159,5 +188,4 @@ export const sweepAuthArtifacts = async (db: Db, user: { id: string; email: stri
     $or: [{ value: user.id }, { identifier: { $regex: `-otp-${escapeRegex(email)}$` } }],
   })
   await db.collection('authOtpCounters').deleteMany({ email })
-  await db.collection('waitlists').deleteMany({ email })
 }

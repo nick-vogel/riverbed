@@ -5,6 +5,7 @@
 //
 //   --case=confirm    AC14  the armed confirmation (built at Step 5)
 //   --case=cascade    AC12  owner-scoped cascade + waitlist    (Step 6)
+//   --case=no-users-row  AC12  the waitlist, for an account with no Payload users row
 //   --case=identity   AC13  Better Auth identity removed       (Step 6)
 //   --case=session    AC15  session ends, email freed          (Step 6)
 //   --case=isolation  AC11c two-user isolation, the proof      (Step 7)
@@ -25,7 +26,7 @@ import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { MongoClient } from 'mongodb'
 import { emptyCrossRunState, onExitCleanupFixtures } from './_fixture-cleanup.mjs'
-import { userOwnedCollections } from './lib/collection-taxonomy.mjs'
+import { userOwnedCollections, versionsCollectionForSlug } from './lib/collection-taxonomy.mjs'
 import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
@@ -41,6 +42,7 @@ const MONGO = mongoUrl()
 const CASES = {
   confirm: { criterion: 'AC14', run: runConfirm },
   cascade: { criterion: 'AC12', run: runCascade },
+  'no-users-row': { criterion: 'AC12', run: runNoUsersRow },
   identity: { criterion: 'AC13', run: runIdentity },
   session: { criterion: 'AC15', run: runSession },
   isolation: { criterion: 'AC11c', run: runIsolation },
@@ -135,6 +137,12 @@ const anyId = (id) => ({ $in: [id, String(id)] })
 const OWNED_MONGO = userOwnedCollections()
   .filter((c) => !c.legacy)
   .map((c) => c.name)
+
+// The waitlist's version history, which holds the email as well (riverbed#151).
+// Matched by that email and not by the parent row, because a history row whose
+// parent is gone is exactly what the after-counts look for.
+const WAITLIST_HISTORY = versionsCollectionForSlug('waitlist')
+const waitlistHistoryFor = (emailLc) => ({ 'version.email': emailLc })
 
 const ownedCounts = async (db, payloadUserId) => {
   const out = {}
@@ -528,6 +536,8 @@ async function runCascade() {
     }
     const wlBefore = await db.collection('waitlists').countDocuments({ email: emailLc })
     assert(wlBefore > 0, `before-count: waitlists holds ${wlBefore} row(s) for the lowercased fixture email`)
+    const wlHistoryBefore = await db.collection(WAITLIST_HISTORY).countDocuments(waitlistHistoryFor(emailLc))
+    assert(wlHistoryBefore > 0, `before-count: ${WAITLIST_HISTORY} holds ${wlHistoryBefore} row(s) for the lowercased fixture email`)
 
     // A PRECONDITION, not an assertion (RVBD #107, #109). "The armed confirm
     // reaches the check-your-email state" is the rule, and the section above
@@ -554,10 +564,62 @@ async function runCascade() {
     }
     const wlAfter = await db.collection('waitlists').countDocuments({ email: emailLc })
     assert(wlAfter === 0, `waitlists: ${wlBefore} row(s) before (matched by the deleted email), ${wlAfter} after`)
+    const wlHistoryAfter = await db.collection(WAITLIST_HISTORY).countDocuments(waitlistHistoryFor(emailLc))
+    assert(wlHistoryAfter === 0, `${WAITLIST_HISTORY}: ${wlHistoryBefore} row(s) before (matched by the deleted email), ${wlHistoryAfter} after`)
     for (const coll of ['feeds', 'items', 'domains']) {
       const now = await db.collection(coll).countDocuments({})
       assert(now === shared[coll], `shared data untouched: ${coll} count unchanged (${shared[coll]} before, ${now} after)`)
     }
+  } finally {
+    await browser.close()
+    await mc.close()
+  }
+}
+
+// An account can exist in Better Auth with no Payload users row, and it can have
+// a waitlist signup. Deleting it still removes the signup and its history. The
+// users row is taken out of Mongo by hand, since no real path leaves one missing
+// on demand, and the page is parked first so that nothing it asks for makes the
+// row again.
+async function runNoUsersRow() {
+  const assert = assertFor('AC12')
+  const EMAIL = `Gate-Account-Delete-${stamp}-No-Users-Row@Riverbed.test`
+  const emailLc = EMAIL.toLowerCase()
+
+  const mc = new MongoClient(MONGO)
+  await mc.connect()
+  const db = mc.db()
+  await preCleanThrottles(db)
+
+  const browser = await chromium.launch({ headless: true })
+  const ctx = await browser.newContext({ serviceWorkers: 'block' })
+  const page = await ctx.newPage()
+  try {
+    await otpLogin(page, EMAIL)
+    const seeded = await ctx.request.post(`${BASE}/app-waitlist`, { data: { email: EMAIL } })
+    assert(seeded.status() < 300, `seed via real path: POST /app-waitlist seeds a waitlist row for the same email (${seeded.status()})`)
+    precondition(await requestDeletionViaPanel(page), 'fixture: the deletion request is made through the panel')
+    const link = await deleteLinkFor(EMAIL)
+    assert(Boolean(link), 'the deletion email carries the callback link')
+    if (!link) return
+
+    await page.goto('about:blank')
+    await db.collection('users').deleteOne({ email: emailLc })
+    const counts = async () => ({
+      users: await db.collection('users').countDocuments({ email: emailLc }),
+      waitlists: await db.collection('waitlists').countDocuments({ email: emailLc }),
+      history: await db.collection(WAITLIST_HISTORY).countDocuments(waitlistHistoryFor(emailLc)),
+    })
+    const before = await counts()
+    assert(before.users === 0, 'before-count: the account has no Payload users row')
+    assert(before.waitlists > 0, `before-count: waitlists holds ${before.waitlists} row(s) for the lowercased fixture email`)
+    assert(before.history > 0, `before-count: ${WAITLIST_HISTORY} holds ${before.history} row(s) for the lowercased fixture email`)
+
+    await openDeleteLink(assert, page, link)
+
+    const after = await counts()
+    assert(after.waitlists === 0, `no users row: waitlists: ${before.waitlists} row(s) before, ${after.waitlists} after`)
+    assert(after.history === 0, `no users row: ${WAITLIST_HISTORY}: ${before.history} row(s) before, ${after.history} after`)
   } finally {
     await browser.close()
     await mc.close()
@@ -851,10 +913,10 @@ async function runIsolation() {
     precondition(await requestDeletionViaPanel(pageB), 'fixture: user B requests deletion through the panel, and never opens the link')
 
     // Everything the sweep and cascade touch, per user: the owner-scoped
-    // Payload collections in OWNED_MONGO (keyed by user), the Payload users doc (by _id), and
-    // the four sweep stores (passkey by userId; verification by the scoped
-    // matchable filter; authOtpCounters and waitlists by the lowercased
-    // email). BA's own user and session rows ride along so the wrong-user
+    // Payload collections in OWNED_MONGO (keyed by user), the Payload users doc (by _id),
+    // the three sweep stores (passkey by userId; verification by the scoped
+    // matchable filter; authOtpCounters by the lowercased email), and the
+    // waitlist row with its version history (by the same email). BA's own user and session rows ride along so the wrong-user
     // failure mode is visible at that layer too.
     const snapshot = async (u) => {
       const ownedIds = {}
@@ -868,6 +930,7 @@ async function runIsolation() {
         verification: await db.collection('verification').countDocuments(verificationFilterFor(String(u.baId), u.emailLc)),
         authOtp: await db.collection('authOtpCounters').countDocuments({ email: u.emailLc }),
         waitlists: await db.collection('waitlists').countDocuments({ email: u.emailLc }),
+        waitlistHistoryIds: await rowIdsIn(db, WAITLIST_HISTORY, waitlistHistoryFor(u.emailLc)),
       }
     }
 
@@ -884,6 +947,7 @@ async function runIsolation() {
       assert(s.verification >= 1, `before-count: user ${label}: verification holds ${s.verification} matchable row(s) (value === BA id, or the OTP identifier form)`)
       assert(s.authOtp >= 1, `before-count: user ${label}: authOtpCounters holds ${s.authOtp} row(s) (keyed by the lowercased email)`)
       assert(s.waitlists >= 1, `before-count: user ${label}: waitlists holds ${s.waitlists} row(s) (keyed by the lowercased email)`)
+      assert(s.waitlistHistoryIds.length >= 1, `before-count: user ${label}: ${WAITLIST_HISTORY} holds ${s.waitlistHistoryIds.length} row(s) (keyed by the lowercased email)`)
     }
     const beforeA = await snapshot(A)
     const beforeB = await snapshot(B)
@@ -919,6 +983,10 @@ async function runIsolation() {
     )
     assert(afterA.authOtp === 0, `gone: user A: authOtpCounters: ${beforeA.authOtp} row(s) before, ${afterA.authOtp} after (keyed by the lowercased email)`)
     assert(afterA.waitlists === 0, `gone: user A: waitlists: ${beforeA.waitlists} row(s) before, ${afterA.waitlists} after (keyed by the lowercased email)`)
+    assert(
+      afterA.waitlistHistoryIds.length === 0,
+      `gone: user A: ${WAITLIST_HISTORY}: ${beforeA.waitlistHistoryIds.length} row(s) before, ${afterA.waitlistHistoryIds.length} after (keyed by the lowercased email)`,
+    )
 
     // The intact half: every row of B's is still there, by count and by
     // identity.
@@ -943,15 +1011,20 @@ async function runIsolation() {
     )
     assert(afterB.authOtp === beforeB.authOtp, `intact: user B: authOtpCounters: ${beforeB.authOtp} row(s) before, ${afterB.authOtp} after (keyed by the lowercased email)`)
     assert(afterB.waitlists === beforeB.waitlists, `intact: user B: waitlists: ${beforeB.waitlists} row(s) before, ${afterB.waitlists} after (keyed by the lowercased email)`)
+    assert(
+      afterB.waitlistHistoryIds.join(',') === beforeB.waitlistHistoryIds.join(','),
+      `intact: user B: ${WAITLIST_HISTORY}: ${beforeB.waitlistHistoryIds.length} row(s) before, ${afterB.waitlistHistoryIds.length} after, same row ids (keyed by the lowercased email)`,
+    )
   } finally {
     await browser.close()
     // This case's own residue sits outside onExitCleanupFixtures' scope (that
-    // helper walks users/feeds only): B's surviving waitlist row, both users'
+    // helper walks users/feeds only): B's surviving waitlist row and its history, both users'
     // leftover verification rows, and the authOtpCounters rows (TTL'd, but be
     // tidy). Scoped to this run's two emails and BA ids, and running on the
     // throw path too, this being a finally.
     const emails = [EMAIL_A.toLowerCase(), EMAIL_B.toLowerCase()]
     await db.collection('waitlists').deleteMany({ email: { $in: emails } }).catch(() => {})
+    await db.collection(WAITLIST_HISTORY).deleteMany(waitlistHistoryFor({ $in: emails })).catch(() => {})
     await db.collection('authOtpCounters').deleteMany({ email: { $in: emails } }).catch(() => {})
     await db
       .collection('verification')

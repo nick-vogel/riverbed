@@ -7,7 +7,7 @@ import { tanstackStartCookies } from 'better-auth/tanstack-start'
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 
-import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
+import { deletePayloadData, sweepAuthArtifacts } from './accountDelete'
 import { sendAuthEmail } from './authEmail'
 import { CLIENT_IP_HEADER, setClientIpHeader } from './clientIp'
 import { createOrRecoverFromRace } from './createOrRecoverFromRace'
@@ -108,8 +108,7 @@ const betterAuthServer = betterAuth({
         const { getPayload } = await import('payload')
         const config = (await import('@payload-config')).default
         const payload = await getPayload({ config })
-        const actingUser = await resolvePayloadUserForDeletion(payload, user.email)
-        if (actingUser) await cascadeDelete(payload, actingUser)
+        await deletePayloadData(payload, user.email)
       },
       // The BA user row is already gone when this fires, so the sweep takes
       // the callback's user object whole (it still carries id and email).
