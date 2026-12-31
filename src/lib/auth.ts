@@ -8,9 +8,10 @@ import { z } from 'zod'
 
 import { cascadeDelete, resolvePayloadUserForDeletion, sweepAuthArtifacts } from './accountDelete'
 import { sendAuthEmail } from './authEmail'
+import { CLIENT_IP_HEADER, setClientIpHeader } from './clientIp'
 import { createOrRecoverFromRace } from './createOrRecoverFromRace'
 import { devTrustedOrigins } from './devTrustedOrigins'
-import { appDb, countInWindow } from './ttlWindow'
+import { appDb, countInWindow, ensureUniqueKeyIndex } from './ttlWindow'
 
 // Better Auth is the credential + session layer ONLY. The Payload `users` doc
 // stays the single identity record (phase-2 identity invariant): every Better
@@ -73,7 +74,11 @@ export const ensurePayloadUser = async (user: { email: string; name?: string | n
   }
 }
 
-export const auth = betterAuth({
+// Better Auth deletes a rate-limit row once it is older than `rateLimit.window`, whatever
+// window the row's own rule has. So that setting is the longest window of any rule here.
+const LONGEST_LIMIT_WINDOW = 3600
+
+const betterAuthServer = betterAuth({
   database: mongodbAdapter(appDb),
   baseURL: process.env.APP_URL || 'http://localhost:3000',
   trustedOrigins: devTrustedOrigins(),
@@ -122,16 +127,27 @@ export const auth = betterAuth({
   rateLimit: {
     enabled: true,
     storage: 'database',
+    window: LONGEST_LIMIT_WINDOW,
     customRules: {
       '/sign-in/magic-link': { window: 3600, max: 5 },
       '/email-otp/send-verification-otp': { window: 900, max: 15 },
       '/sign-in/email-otp': { window: 3600, max: 5 },
+      // THIS ONE STAYS LAST: the first rule that matches a path is the one used. A route with
+      // no rule of its own arrives here with the window above, and gets Better Auth's default
+      // of 100 requests in 10 seconds. A route with a rule from Better Auth or a plugin keeps it.
+      '/**': (_request, rule) => (rule.window === LONGEST_LIMIT_WINDOW ? { window: 10, max: 100 } : rule),
     },
   },
+  // The one header an address is read from, for the limits above and for `session.ipAddress`.
+  // The handler at the end of this file sets it for the limits, which are checked before the
+  // hook below runs. The hook sets it for a call to `auth.api`, which skips the handler.
+  advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
   // Better Auth logs an error thrown by `sendVerificationOTP` and answers 200, so
   // the sign-in page only hears about the limit when it is checked here.
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
+      const headers = ctx.headers ?? ctx.request?.headers
+      if (headers) setClientIpHeader(headers)
       if (ctx.path !== SEND_CODE_PATH) return
       const email: unknown = ctx.body?.email
       if (typeof email !== 'string') return
@@ -174,3 +190,12 @@ export const auth = betterAuth({
     },
   },
 })
+
+export const auth = {
+  ...betterAuthServer,
+  handler: async (request: Request): Promise<Response> => {
+    setClientIpHeader(request.headers)
+    await ensureUniqueKeyIndex(appDb.collection('rateLimit'), 'key')
+    return betterAuthServer.handler(request)
+  },
+}
