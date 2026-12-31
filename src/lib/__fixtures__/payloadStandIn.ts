@@ -104,6 +104,23 @@ const project = (doc: Doc, projection: Record<string, 0 | 1>): Record<string, un
   return Object.fromEntries(Object.keys(fields).filter((f) => f in doc).map((f) => [f, doc[f]]))
 }
 
+/** A Mongo sort where every key is descending. Ids and dates only, so their text sorts as they do. */
+const newestFirst = (order: Record<string, unknown>) => {
+  const entries = Object.entries(order)
+  if (entries.length === 0 || entries.some(([, dir]) => dir !== -1)) {
+    throw new Error(`unmodelled sort: ${JSON.stringify(order)}`)
+  }
+  const fields = entries.map(([field]) => field)
+  return (a: Doc, b: Doc) => {
+    for (const f of fields) {
+      const x = String(plain(a[f]) ?? '')
+      const y = String(plain(b[f]) ?? '')
+      if (x !== y) return x < y ? 1 : -1
+    }
+    return 0
+  }
+}
+
 // --- the stand-in ---------------------------------------------------------
 
 type FindArgs = {
@@ -190,6 +207,18 @@ export const payloadStandIn = (store: Store, { mongo }: { mongo: boolean }) => {
             'item-states': {
               base: { Types: { ObjectId } },
               find: (filter: Record<string, unknown>, projection: Record<string, 0 | 1>) => ({
+                sort: (order: Record<string, unknown>) => ({
+                  limit: (limit: number) => ({
+                    lean: () =>
+                      timed(`newest-states(${limit})`, () =>
+                        (store['item-states'] ?? [])
+                          .filter((d) => matchesMongo(d, filter))
+                          .sort(newestFirst(order))
+                          .slice(0, limit)
+                          .map((d) => project(d, projection)),
+                      ),
+                  }),
+                }),
                 lean: () =>
                   timed('item-states', () => {
                     const matched = (store['item-states'] ?? []).filter((d) => matchesMongo(d, filter))
