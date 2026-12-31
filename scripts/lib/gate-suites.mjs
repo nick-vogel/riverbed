@@ -42,6 +42,7 @@ export const REQUEST_GATES = [
   'gate-waitlist.mjs',
   'gate-probe.mjs',
   'gate-session-renewal.mjs',
+  'gate-visitor-limits.mjs',
   'gate-c-limits.mjs',
 ]
 
