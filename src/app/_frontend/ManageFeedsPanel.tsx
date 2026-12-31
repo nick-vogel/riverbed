@@ -32,7 +32,8 @@ const SUBS_READ =
   only('select', SUB_FIELDS) +
   only('populate[feeds]', FEED_FIELDS) +
   only('populate[folders]', ['name']) +
-  only('populate[domains]', ['url'])
+  // Payload builds `url` from `filename`, and answers null when that was not read.
+  only('populate[domains]', ['url', 'filename'])
 const FOLDERS_READ = `/api/folders?limit=0&depth=0&sort=name${only('select', ['name'])}`
 
 type SubFeed = Pick<Feed, 'id' | Exclude<(typeof FEED_FIELDS)[number], 'domain'>> & {

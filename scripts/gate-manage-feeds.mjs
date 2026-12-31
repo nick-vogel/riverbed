@@ -343,7 +343,7 @@ assert(
 )
 const panelText = await page.locator(`[data-testid="sub-row"][data-feed-id="${feedC}"]`).innerText()
 assert(
-  panelText.includes('panel-rename-move') && panelText.includes(`gate-manage-feeds-${stamp}-panel-rename-move.invalid/home`),
+  panelText.startsWith('panel-rename-move\n') && panelText.includes(`gate-manage-feeds-${stamp}-panel-rename-move.invalid/home`),
   `panel: a row shows the feed's own title and its site (${JSON.stringify(panelText.slice(0, 160))})`,
 )
 const panelCount = await page.locator(`[data-testid="sub-row"][data-feed-id="${feedC}"] [data-testid="feed-unread-count"]`).innerText()

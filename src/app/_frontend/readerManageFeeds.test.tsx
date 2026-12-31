@@ -26,6 +26,8 @@ const FOLDERS = [
   { id: 'tech', name: 'Tech' },
 ]
 let subs: Sub[]
+/** Holds the panel's own reads back while it is set. */
+let panelWaits: Promise<void> | null
 /** The scope of every list read, `all` for the one with no scope. */
 let listReads: string[]
 
@@ -74,10 +76,14 @@ beforeEach(() => {
     { id: 's3', feedId: 'f3', own: 'Gamma', title: null, folder: 'tech', unread: 7 },
   ]
   listReads = []
+  panelWaits = null
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) =>
-    Response.json(answer(new URL(input instanceof Request ? input.url : String(input), 'http://localhost'), init)),
-  )
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+    const body = answer(url, init)
+    if (url.pathname === '/api/subscriptions') await panelWaits
+    return Response.json(body)
+  })
   vi.spyOn(Route, 'useNavigate').mockReturnValue((async () => {}) as never)
 })
 
@@ -157,6 +163,21 @@ it('shows no empty Unsorted group once its last feed has moved to a folder', asy
   expect(sidebar().folders).toEqual({ News: ['Beta'], Tech: ['Gamma'], Unsorted: ['Alpha'] })
   fireEvent.change(inPanel('f1', 'move-folder-select'), { target: { value: 'news' } })
   await waitFor(() => expect(sidebar().folders).toEqual({ News: ['Alpha', 'Beta'], Tech: ['Gamma'] }))
+})
+
+it('ends on the last of two edits when the panel reads after the first come in late', async () => {
+  await openOver({ feed: 'f3', folder: null })
+  const move = (to: string) => fireEvent.change(inPanel('f1', 'move-folder-select'), { target: { value: to } })
+  let release = () => {}
+  panelWaits = new Promise((resolve) => (release = resolve))
+  move('tech')
+  await waitFor(() => expect(subs[0]!.folder).toBe('tech'))
+  panelWaits = null
+  move('')
+  await waitFor(() => expect(sidebar().folders.Unsorted).toEqual(['Alpha']))
+  release()
+  await new Promise((done) => setTimeout(done, 50))
+  expect(sidebar().folders).toEqual({ News: ['Beta'], Tech: ['Gamma'], Unsorted: ['Alpha'] })
 })
 
 it('goes back to All when the selected feed is the one that was left', async () => {
