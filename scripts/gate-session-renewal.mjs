@@ -20,7 +20,7 @@ import { assert, clearLoginLimits, failures, gateSetup } from './lib/gate-setup.
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
-const { mailSignIn } = gateSetup({ base: BASE, mailpit: MAILPIT })
+const { adminLogin, mailSignIn } = gateSetup({ base: BASE, mailpit: MAILPIT })
 /** The origin the server believes it has. It decides the `Secure` flag and the origin check. */
 const ORIGIN = process.env.APP_URL || BASE
 
@@ -47,7 +47,7 @@ const sessions = db.collection('session')
 await clearLoginLimits(mongoUrl())
 
 const stamp = Date.now()
-const cleanupRun = onExitCleanupFixtures({ users: new RegExp(`^gate-renewal-[ab]-${stamp}@`) })
+const cleanupRun = onExitCleanupFixtures({ users: new RegExp(`^gate-renewal-[abc]-${stamp}@`) })
 
 const get = (path, cookie) =>
   fetch(`${BASE}${path}`, { headers: cookie ? { Cookie: cookie } : {}, redirect: 'manual' })
@@ -184,6 +184,31 @@ const [outTogether] = await Promise.all([
 ])
 assert(outTogether.ok, 'a sign-out among 10 renewing requests succeeds', String(outTogether.status))
 await assertDead(second.cookie.pair, second.row, 'after a sign-out among 10 renewing requests')
+
+// "Log out" in the admin panel, which is Payload's own route.
+const adminLogOut = (cookie) => fetch(`${BASE}/api/users/logout`, { method: 'POST', headers: { Cookie: cookie } })
+const third = await signIn(`gate-renewal-c-${stamp}@riverbed.test`)
+await age(third.row, 2 * DAY)
+const adminOut = await adminLogOut(third.cookie.pair)
+assert(
+  adminOut.ok && sessionCookies(adminOut).length === 1 && sessionCookies(adminOut)[0].attributes.includes('max-age=0'),
+  'the admin panel log out clears the cookie of a session that is due, and renews none',
+  `${adminOut.status}, ${sessionCookies(adminOut).map((c) => c.attributes).join(' | ') || 'no session cookie'}`,
+)
+await assertDead(third.cookie.pair, third.row, 'after the admin panel log out')
+
+const password = await adminLogin({
+  email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
+  password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
+})
+assert(Boolean(password), 'the admin signs in with a password')
+const passwordOut = await adminLogOut(`payload-token=${password}`)
+const passwordCookies = passwordOut.headers.getSetCookie()
+assert(
+  passwordOut.ok && passwordCookies.length === 1 && passwordCookies[0].startsWith('payload-token=;'),
+  'the log out of a password sign-in clears the password cookie and sets no other',
+  `${passwordOut.status}, ${passwordCookies.map((c) => c.split('=')[0]).join(',')}`,
+)
 
 await cleanupRun()
 await mongo.close()
