@@ -1,6 +1,6 @@
 // The outbox refetch's concurrency rule (RVBD-31), and the in-flight badge
 // arithmetic that hangs off it, kept free of React so both have an oracle.
-// `readerRetirement.ts` and `readerSelectionAdvance.ts` exist for the same
+// `readerReload.ts` and `readerSelectionAdvance.ts` exist for the same
 // reason and their headers state it: the rule is small and it is a race, so a
 // deterministic test is worth more here than any number of samples.
 //
@@ -10,7 +10,7 @@
 // module: AC 1(b) wants a manifest entry for every non-test file under `reader/`,
 // and AC 26(a) wants every manifest module to be reachable from `demo.tsx`.
 // `/demo` runs its own outbox load off an in-memory fixture, so it does not
-// import this. See `readerRetirement.ts` for the same decision in full.
+// import this. See `readerSelectionAdvance.ts` for the same decision in full.
 //
 // `reader.tsx` owns the state, the refs and the call sites; this owns the two
 // decisions: which response may write the list, and which may clear a badge

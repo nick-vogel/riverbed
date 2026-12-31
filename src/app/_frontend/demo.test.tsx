@@ -60,7 +60,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 
 import { renderDom } from '../../test/renderDom'
-import { DemoBody } from './demo'
+import { DemoBody } from './DemoPage'
 
 /**
  * ⚠ EVERY ASYNCHRONOUS READ STALLS, not just the four `list*` members. The point

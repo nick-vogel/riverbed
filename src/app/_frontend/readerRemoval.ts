@@ -1,10 +1,10 @@
 // The decision half of the reader's ONE removal rule, kept free of React and
-// the DOM so it has an oracle. `readerRetirement.ts`, `readerSelectionAdvance.ts`
+// the DOM so it has an oracle. `readerReload.ts`, `readerSelectionAdvance.ts`
 // and `reader/swipeExit.ts` exist for the same reason and say so in their own
 // headers.
 //
 // ⚠ IT LIVES HERE, OUTSIDE `reader/`, DELIBERATELY, and for exactly the reason
-// `readerRetirement.ts` gives at length: that directory's contract is that
+// `readerSelectionAdvance.ts` gives at length: that directory's contract is that
 // everything in it is SHARED BY BOTH ROUTES, and `reader-modules.json` enforces
 // it through two clauses that cannot both hold for a reader-only module. `/demo`
 // holds its own copy of the reader's mutation machinery and compensates nothing,
@@ -55,10 +55,7 @@ export type RemovedBox = {
  * THE RULE. Both boundaries are decided here rather than at any call site.
  *
  * The bottom edge is INCLUSIVE: a box whose bottom is exactly `viewportTop`
- * occupies no visible pixel, so it is fully above. `isRetirable` in
- * `readerRetirement.ts` reads `bottom <= viewportTop` for the same reason, and
- * the two must not disagree at a pixel: a row that pass judged fully above is
- * handed straight to this one.
+ * occupies no visible pixel, so it is fully above.
  *
  * The top edge is therefore EXCLUSIVE by the same sentence: a box whose top is
  * exactly `viewportTop` has its whole height on screen.
