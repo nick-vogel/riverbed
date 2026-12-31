@@ -1025,6 +1025,69 @@ describe('a page that carries only the start of the list', () => {
     expect(counts()).toEqual(before)
   })
 
+  describe('with a request that failed while the rest was on its way', () => {
+    const refuse = () => Response.json({ ok: false }, { status: 500 })
+
+    it.each([byHand[0], byHand[2]])('believes the server about an article that was %s here and read on another device', async (_how, handle) => {
+      answerMark = refuse
+      routes['/app-save'] = refuse
+      await open()
+      readOnServer.add('a1')
+      await handle('a1')
+      reads[0].late()
+      await settle()
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a2', 'a3'])
+      expect(counts()).toEqual(LESS_ONE)
+    })
+
+    it.each<[string, () => Promise<void>]>([
+      ['before the list was asked for again', async () => {
+        await advance(1_500)
+        answerMark = (itemId) => {
+          readOnServer.delete(itemId)
+          return refuse()
+        }
+        await press('a1', 'mark-unread')
+      }],
+      ['while Mark unread was on its way', async () => {
+        let fail = () => {}
+        answerMark = (itemId) => {
+          readOnServer.delete(itemId)
+          return new Promise((resolve) => (fail = () => resolve(refuse())))
+        }
+        await press('a1', 'mark-unread')
+        await advance(1_500)
+        fail()
+      }],
+    ])('counts an article as unread when Mark unread reached the server and its answer did not, %s', async (_when, markUnread) => {
+      await open()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      expect(counts().all).toBe('57')
+      reads[0].fail()
+      await settle()
+      await markUnread()
+      expect(reads).toHaveLength(2)
+      reads[1].late()
+      await settle()
+      expect(counts()).toEqual({ all: '58', title: '(58)', feeds: ['28', '30'] })
+    })
+
+    it('keeps the read that worked before it', async () => {
+      await open()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      const before = counts()
+      expect(before.all).toBe('57')
+      answerMark = refuse
+      await press('a1', 'mark-unread')
+      reads[0].early()
+      await settle()
+      expect(isDimmed('a1')).toBe(true)
+      expect(counts()).toEqual(before)
+    })
+  })
+
   describe('with an article read by scrolling whose save is on its way', () => {
     let refuseSave: () => void
     let marksWaiting: (() => void)[]

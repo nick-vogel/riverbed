@@ -1036,9 +1036,9 @@ function ReaderPage() {
   // The marks and saves that the newest list read may have been answered without: those
   // still on their way when it was sent, and every one since. `settleAnswer` applies them
   // to the answer, and the rows it leaves out wait here in case their mark fails.
-  // `waiting` counts the requests with no answer, and `server` is what the last one that
-  // worked left behind.
-  const lateMarksRef = useRef(new Map<string, LateMark & { waiting: number; server: boolean }>())
+  // `waiting` counts the requests with no answer, `server` is what the last one that
+  // worked left behind, and `changed` says that one worked since that read was sent.
+  const lateMarksRef = useRef(new Map<string, LateMark & { waiting: number; server: boolean; changed: boolean }>())
   const heldBackRef = useRef(new Map<string, UnreadItem>())
   // The newest Mark all read. A list read that overlapped one cannot be used at all.
   const markAllRef = useRef<{ running: boolean; settled: Promise<unknown> }>({ running: false, settled: Promise.resolve() })
@@ -1257,7 +1257,10 @@ function ReaderPage() {
     const feed = selectedFeedRef.current
     const folder = selectedFolderRef.current
     if (dropRead) dropReadRef.current = true
-    for (const [id, late] of lateMarksRef.current) if (late.waiting === 0) lateMarksRef.current.delete(id)
+    for (const [id, late] of lateMarksRef.current) {
+      if (late.waiting === 0) lateMarksRef.current.delete(id)
+      late.changed = false
+    }
     clearTimeout(listRetryRef.current.timer)
     const markAll = markAllRef.current
     const overlapsMarkAll = markAll.running
@@ -3230,6 +3233,7 @@ function ReaderPage() {
       removed: false,
       waiting: 0,
       server: Boolean(stateByIdRef.current[itemId]?.readAt),
+      changed: false,
     }
     const intend = (next: boolean) => {
       late.read = next
@@ -3240,9 +3244,13 @@ function ReaderPage() {
     lateMarksRef.current.set(itemId, late)
     const outcome = await send()
     late.waiting -= 1
-    if (outcome.ok) late.server = read
+    if (outcome.ok) {
+      late.server = read
+      late.changed = true
+    }
     if (late.waiting > 0) return outcome
     intend(late.server)
+    if (!late.changed) lateMarksRef.current.delete(itemId)
     const row = heldBackRef.current.get(itemId)
     heldBackRef.current.delete(itemId)
     if (row && !late.read) replaceItems(restoreRemovedRow(itemsRef.current, [row], itemId, false), { refresh: false })
