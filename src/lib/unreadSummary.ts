@@ -75,6 +75,8 @@ const listSummary = (summary: string | null | undefined): Pick<SummaryItem, 'sum
   return { summary: `${start}…`, summaryCut: true }
 }
 
+type UnreadCounts = { ok: true; folders: SummaryFolder[]; totalUnread: number }
+
 // Every branch carries `cursor`, because a list read is the ONE seam that
 // advances the probe cursor. If a branch could omit it, a client refreshing into
 // that branch would have to keep its old cursor and would re-report an arrival
@@ -474,7 +476,7 @@ export function listWindowFloor(docs: { publishedAt?: string | null }[], limit: 
   return typeof oldest === 'string' && oldest.length > 0 ? oldest : null
 }
 
-export async function computeUnreadSummary(opts: {
+type SummaryRequest = {
   payload: Payload
   req: PayloadRequest
   user: { id: string | number }
@@ -486,7 +488,18 @@ export async function computeUnreadSummary(opts: {
    * the cursor. Ignored when `scope` is set.
    */
   listScope?: ReadScope
-}): Promise<UnreadSummary> {
+}
+
+/**
+ * `countsOnly` is the sidebar's folders and counts with no list, and it ignores both
+ * scopes. It issues no cursor and no window, because it showed no article: a client
+ * that took either from it would call an arrival seen that it never listed.
+ */
+export async function computeUnreadSummary(opts: SummaryRequest & { countsOnly: true }): Promise<UnreadCounts>
+export async function computeUnreadSummary(opts: SummaryRequest): Promise<UnreadSummary>
+export async function computeUnreadSummary(
+  opts: SummaryRequest & { countsOnly?: boolean },
+): Promise<UnreadSummary | UnreadCounts> {
   const { payload, req, user } = opts
   const { feed: scopeFeed = null, folder: scopeFolder = null } = opts.scope ?? {}
   const isScoped = Boolean(scopeFeed || scopeFolder)
@@ -555,6 +568,38 @@ export async function computeUnreadSummary(opts: {
   const floorByFeed = floorsFromSubscriptions(subs.docs)
 
   const feedIds = [...feedById.keys()]
+
+  const sidebarOf = (countByFeed: Map<string, number>): Omit<UnreadCounts, 'ok'> => {
+    // Ungrouped feeds (folderId null) all key to the same '' bucket.
+    const folderMap = new Map<string, SummaryFolder>()
+    for (const feed of feedById.values()) {
+      const key = feed.folderId ?? ''
+      if (!folderMap.has(key)) folderMap.set(key, { folderId: feed.folderId, folderName: feed.folderName ?? '', feeds: [], folderUnread: 0 })
+      const unreadCount = countByFeed.get(feed.id) ?? 0
+      folderMap.get(key)!.feeds.push({
+        feedId: feed.id,
+        subscriptionId: feed.subscriptionId,
+        feedTitle: feed.title,
+        feedUrl: feed.url,
+        unreadCount,
+        faviconUrl: feed.faviconUrl,
+        subscribedAt: feed.subscribedAt,
+        failing: feed.failing,
+      })
+    }
+    const folders: SummaryFolder[] = [...folderMap.values()].map((f) => ({
+      ...f,
+      folderUnread: f.feeds.reduce((sum, x) => sum + x.unreadCount, 0),
+    }))
+    return { folders, totalUnread: [...countByFeed.values()].reduce((sum, x) => sum + x, 0) }
+  }
+
+  if (opts.countsOnly) {
+    if (feedIds.length === 0) return { ok: true, folders: [], totalUnread: 0 }
+    const actedItemIds = await (history ?? readActedItemIds({ payload, req, user }))
+    return { ok: true, ...sidebarOf(await unreadCountsByFeed({ payload, req, feedIds, floorByFeed, actedItemIds })) }
+  }
+
   if (feedIds.length === 0) {
     // No subscriptions: nothing can be outside a window that holds nothing, so
     // the floor is null rather than "now".
@@ -672,34 +717,10 @@ export async function computeUnreadSummary(opts: {
     listScopeFeedIds ? readList(listScopeFeedIds, SCOPE_LIMIT) : null,
   ])
 
-  // Ungrouped feeds (folderId null) all key to the same '' bucket.
-  const folderMap = new Map<string, SummaryFolder>()
-  for (const feed of feedById.values()) {
-    const key = feed.folderId ?? ''
-    if (!folderMap.has(key)) folderMap.set(key, { folderId: feed.folderId, folderName: feed.folderName ?? '', feeds: [], folderUnread: 0 })
-    const unreadCount = countByFeed.get(feed.id) ?? 0
-    folderMap.get(key)!.feeds.push({
-      feedId: feed.id,
-      subscriptionId: feed.subscriptionId,
-      feedTitle: feed.title,
-      feedUrl: feed.url,
-      unreadCount,
-      faviconUrl: feed.faviconUrl,
-      subscribedAt: feed.subscribedAt,
-      failing: feed.failing,
-    })
-  }
-  const folders: SummaryFolder[] = [...folderMap.values()].map((f) => ({
-    ...f,
-    folderUnread: f.feeds.reduce((sum, x) => sum + x.unreadCount, 0),
-  }))
-  const totalUnread = [...countByFeed.values()].reduce((sum, x) => sum + x, 0)
-
   return {
     ok: true,
-    folders,
+    ...sidebarOf(countByFeed),
     items,
-    totalUnread,
     cursor,
     windowFloor,
     ...(listScopeRead ? { listScopeItems: listScopeRead.items } : {}),

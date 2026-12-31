@@ -327,7 +327,7 @@ export async function fetchOutbox(): Promise<{ items?: OutboxSave[] }> {
  * `fetchAllFolders` call site covers every one of them.
  */
 export async function fetchAllFolders(): Promise<{ docs?: unknown[] } | null> {
-  const res = await fetch('/api/folders?limit=200&sort=name', { credentials: 'include' })
+  const res = await fetch('/api/folders?limit=200&sort=name&depth=0&select[name]=true', { credentials: 'include' })
   return jsonOrThrow<{ docs?: unknown[] }>(res)
 }
 
