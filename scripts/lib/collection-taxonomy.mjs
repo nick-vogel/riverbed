@@ -144,7 +144,7 @@ export const COLLECTIONS = Object.freeze({
     betterAuth: true,
     citation: {
       module: 'node_modules/better-auth/dist/api/rate-limiter/index.mjs',
-      window: 'The row is RESET once `now - lastRequest` passes the rule window, and `deleteExpiredRows` prunes every row older than the LONGEST configured window. Our windows are 3600s (magic-link send, OTP sign-in) and 900s (OTP send), set in src/lib/auth.ts, so the longest is one hour.',
+      window: 'The row is RESET once `now - lastRequest` passes the rule window, and `deleteExpiredRows` prunes every row older than `rateLimit.window`. src/lib/auth.ts sets that to 3600s, the longest of our rules (magic-link send and OTP sign-in; OTP send is 900s), so a row is kept for one hour.',
     },
   },
   verification: {
@@ -182,7 +182,7 @@ export const COLLECTIONS = Object.freeze({
     createdBy: 'src/lib/ttlWindow.ts',
     crossRun: true,
     crossRunNote:
-      'FIVE submits per IP per hour, and the counter is pinned at the first insert rather than rolling, so the TTL is an hour whatever the traffic. The IP resolves to the literal `unknown` for every local run (src/lib/waitlistLimit.ts takes it from the forwarding headers, which nothing sets on loopback), so every run on this machine shares ONE key. gate-analytics spends two of the five on every run, so the third run inside an hour is refused, the form shows an error instead of the already-joined state, and the gate reports a product failure that is not real.',
+      'FIVE submits per IP per hour, and the counter is pinned at the first insert rather than rolling, so the TTL is an hour whatever the traffic. The IP resolves to the literal `unknown` for every local run (src/lib/clientIp.ts takes it from the forwarding headers, which nothing sets on loopback), so every run on this machine shares ONE key. gate-analytics spends two of the five on every run, so the third run inside an hour is refused, the form shows an error instead of the already-joined state, and the gate reports a product failure that is not real.',
   },
 
   // --- content that a cleanup must not touch --------------------------------

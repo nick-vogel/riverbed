@@ -3,7 +3,10 @@
 //   (a) extracted headings (h1-h6) render as heading elements in the sheet;
 //   (b) an extraction failure shows the fallback notice + a prominent source link;
 //   (c) the sheet body text computes to >= 17px;
-//   (d) a source link sits in the TOP region of the sheet (above the fold).
+//   (d) a source link sits in the TOP region of the sheet (above the fold);
+//   (e) the list sends only the start of a long summary, and the fallback shows all
+//       of it, with and without a URL (riverbed#95);
+//   (f) when the open request itself fails, the fallback says the rest is missing.
 //
 // Precondition (recorded 2026-07-20): Mozilla Readability PRESERVES h2-h6 and
 // strips h1 (it folds the top h1 into the article title, rendered separately as
@@ -97,6 +100,10 @@ const headingItem = (
   })
 ).json?.doc?.id
 
+// 6,000 characters that differ all the way along, with a marker only the end carries.
+const SUMMARY_END = 'the-last-words-of-the-summary'
+const longSummary = Array.from({ length: 600 }, (_, i) => `word-${String(i).padStart(4, '0')}`).join(' ') + ` ${SUMMARY_END}`
+
 // Failure fixture: an unreachable URL so extraction fails → fallback renders.
 const failItem = (
   await api('POST', '/items', {
@@ -106,13 +113,26 @@ const failItem = (
       guidHash: `gate-article-fail-${stamp}`,
       title: 'The Unextractable Article',
       url: `https://gate-article-fail-${stamp}.invalid/x`,
-      summary: 'This article cannot be extracted, so the reader falls back to this summary.',
+      summary: longSummary,
       publishedAt: '2026-01-03T00:00:00.000Z',
       extractionStatus: 'none',
     },
   })
 ).json?.doc?.id
-assert(Boolean(feedId) && Boolean(headingItem) && Boolean(failItem), 'admin fixture feed + items created (heading seeded, failure pending)')
+const noUrlItem = (
+  await api('POST', '/items', {
+    token: adminToken,
+    body: {
+      feed: feedId,
+      guidHash: `gate-article-nourl-${stamp}`,
+      title: 'The Article With No Address',
+      summary: longSummary,
+      publishedAt: '2026-01-04T00:00:00.000Z',
+      extractionStatus: 'none',
+    },
+  })
+).json?.doc?.id
+assert(Boolean(feedId) && Boolean(headingItem) && Boolean(failItem) && Boolean(noUrlItem), 'admin fixture feed + items created (heading seeded, failure pending)')
 
 const otpLogin = async (page, email) => {
   await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' })
@@ -182,6 +202,56 @@ const fallbackVisible = await page
 assert(fallbackVisible, '(b) extraction failure renders the fallback notice')
 const fbSrc = await page.locator('[data-testid="article-sheet"] [data-testid="source-link"]').count()
 assert(fbSrc >= 1, '(b) the source link is still present (prominent) on an extraction failure')
+
+// ---- (e) the list sends the start of a long summary, the sheet shows all of it ----
+const { items: listed } = await (await ctx.request.get(`${BASE}/app-reader/unread?feed=${feedId}`)).json()
+const inList = listed.find((i) => i.id === failItem)?.summary ?? ''
+assert(
+  inList.length === 1501 && inList === `${longSummary.slice(0, 1500)}…`,
+  `(e) the list sends the first 1,500 characters and an ellipsis (${inList.length} characters)`,
+)
+const fallback = page.locator('[data-testid="article-sheet"] [data-testid="article-fallback"]')
+const fallbackText = async () => ((await fallback.count()) ? await fallback.innerText() : '')
+const closeSheet = async () => {
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-testid="article-sheet"]', { state: 'detached' })
+}
+const openNoUrl = async () => {
+  await page.locator(`[data-testid="unread-item"][data-item-id="${noUrlItem}"]`).click({ position: { x: 14, y: 14 } })
+  await fallback.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+}
+assert((await fallbackText()).includes(longSummary), '(e) the fallback shows the whole summary when extraction failed')
+await closeSheet()
+await openNoUrl()
+assert((await fallbackText()).includes(longSummary), '(e) the fallback shows the whole summary of an item with no URL')
+await closeSheet()
+
+// ---- (f) the open request itself fails ----
+// A context of its own: the reader's service worker sends the POST from its own
+// thread, where `route` never sees it.
+await page.close()
+const offline = await browser.newContext({
+  viewport: { width: 1100, height: 900 },
+  serviceWorkers: 'block',
+  storageState: await ctx.storageState(),
+})
+const offlinePage = await offline.newPage()
+let refused = 0
+await offlinePage.route('**/app-items/*/open', (route) => {
+  refused += 1
+  return route.abort()
+})
+await offlinePage.goto(`${BASE}/reader?feed=${feedId}`, { waitUntil: 'networkidle' })
+await offlinePage.locator(`[data-testid="unread-item"][data-item-id="${noUrlItem}"]`).click({ position: { x: 14, y: 14 } })
+const cut = offlinePage.locator('[data-testid="article-sheet"] [data-testid="article-fallback"]')
+await cut.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+const cutText = (await cut.count()) ? await cut.innerText() : ''
+assert(refused === 1, `(f) the open request was refused (${refused})`)
+assert(
+  cutText.includes(`${longSummary.slice(0, 1500)}…`) && !cutText.includes(SUMMARY_END),
+  '(f) a failed open request shows the start of the summary, ending in an ellipsis',
+)
+assert(cutText.includes('The rest did not load.'), '(f) and says that the rest did not load')
 
 await browser.close()
 if (failures > 0) {

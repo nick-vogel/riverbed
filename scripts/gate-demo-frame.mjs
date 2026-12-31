@@ -46,7 +46,7 @@
 //      → the sheet-descendant and sheet-geometry assertions fail by name.
 //   2. drop `container` from `Sidebar`'s mobile `SheetContent`
 //      → the drawer-descendant assertion fails by name.
-//   3. delete `containment: 'framed'` from `demo.tsx`'s capability object
+//   3. delete `containment: 'framed'` from `DemoPage.tsx`'s capability object
 //      → the rail-POSITION assertion fails first (it computes `fixed`), and the
 //      rail-geometry assertion fails with it. The position one is the primary
 //      killer and names the cause; the geometry one names the consequence.

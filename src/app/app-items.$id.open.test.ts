@@ -41,4 +41,25 @@ describe('POST /app-items/:id/open: an extraction that failed', () => {
     expect(await open()).toMatchObject({ ok: true, status: 'failed' })
     expect(updateOne.mock.calls[0][0].data.extractionStatus).toBe('failed')
   })
+
+  // The list holds only the start of a long summary, so this answer is where the
+  // sheet gets the rest.
+  describe('answers with the whole summary', () => {
+    const summary = 'word '.repeat(4000) + 'THE END'
+
+    it.each([
+      ['the page cannot be extracted', { status: 'failed', reason: 'timed out', retryable: false }],
+      ['the server was busy', { status: 'failed', reason: 'busy', retryable: true }],
+    ] as const)('when %s', async (_name, result) => {
+      findByID.mockResolvedValue({ id: 'i1', url: 'https://example.com/a', extractionStatus: 'none', summary })
+      vi.mocked(extractArticle).mockResolvedValue(result)
+      expect(await open()).toMatchObject({ ok: true, status: 'failed', summary })
+    })
+
+    it('when the item has no URL to extract', async () => {
+      findByID.mockResolvedValue({ id: 'i1', url: null, extractionStatus: 'none', summary })
+      expect(await open()).toMatchObject({ ok: true, status: 'failed', summary })
+      expect(extractArticle).not.toHaveBeenCalled()
+    })
+  })
 })

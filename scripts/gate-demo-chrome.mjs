@@ -47,7 +47,7 @@ const BASE = (await requireLane({ server: true })).base
 // frame's geometry, not a maintenance edit. See the header.
 const EXPECTED_BREAKPOINT_MD = '48rem'
 
-// Direction B's two branches, as `layout.sizing` declares them in `demo.tsx`.
+// Direction B's two branches, as `layout.sizing` declares them in `DemoPage.tsx`.
 const HEIGHT_BELOW_MD = 540
 const HEIGHT_AT_MD = 520
 

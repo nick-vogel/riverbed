@@ -162,7 +162,7 @@ export const DEMO_CAPABILITIES: ReaderCapabilities = {
  * invented.
  *
  * ⚠ THE SAVE PROMPT IS NOT ON THAT LIST. `reader.tsx`'s `doSave` closes the
- * prompt BEFORE awaiting the mutation, under AC 11, and `demo.tsx`'s does the
+ * prompt BEFORE awaiting the mutation, under AC 11, and `DemoPage.tsx`'s does the
  * same, so holding it open for the whole window would be a divergence rather
  * than a fixture artefact.
  *

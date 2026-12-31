@@ -372,8 +372,7 @@ await sleep(500)
 const riverListedAfter = await page.$$eval('[data-testid="unread-item"]', (els) => els.map((el) => el.getAttribute('data-item-id')))
 const riverRowsKept = riverTopIds.every((id) => riverListedAfter.includes(id))
 // A row auto-read stays in place, DIMMED, which its toggle reports by flipping
-// to `mark-unread`. Sampled seconds after the mark and therefore far inside the
-// 30 second retirement dwell, so a later phase's retirement cannot reach it.
+// to `mark-unread`.
 const riverDimmedInPlace = await page.locator('[data-testid="unread-item"] [data-testid="mark-unread"]').count()
 assert(riverDimmedInPlace >= 1, `AC 16 precondition: an auto-read row is still rendered and reads as read (${riverDimmedInPlace})`)
 const selAfterScroll = await selDesc()
