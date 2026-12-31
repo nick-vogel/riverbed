@@ -3793,6 +3793,13 @@ function ReaderPage() {
       return
     }
     if (seq !== openSeqRef.current) return
+    // The list sent only the start of this summary, and a failed answer carries all of
+    // it. Without one, `summaryCut` stays and the sheet says the rest is missing.
+    // `prev` is null when the sheet was closed while the answer was on its way.
+    const summary = json?.summary
+    if (item.summaryCut && summary) {
+      setOpenItem((prev) => (prev?.id === item.id ? { ...prev, summary, summaryCut: undefined } : prev))
+    }
     setOpenContent(json?.status === 'ok' ? { status: 'ok', html: String(json.html ?? '') } : { status: 'failed' })
   }
 

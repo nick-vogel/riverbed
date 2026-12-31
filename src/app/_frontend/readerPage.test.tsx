@@ -228,6 +228,52 @@ describe('an article answer that arrives late', () => {
   })
 })
 
+describe('an article that could not be extracted, with a long summary', () => {
+  const NOTE = 'This is only the start of the summary. The rest did not load.'
+  const START = 'The start of a long summary…'
+  const WHOLE = 'The start of a long summary, and the end of it.'
+  let answer: (res: Response) => Promise<void>
+
+  const openCut = async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    routes['/app-items/item-0/open'] = () =>
+      new Promise<Response>((resolve) => {
+        answer = async (res) => {
+          resolve(res)
+          await advance(50)
+        }
+      })
+    const items = unreadItems().map((item, i) => (i === 0 ? { ...item, url: null, summary: START, summaryCut: true } : item))
+    routes['/app-reader/unread'] = () => Response.json({ ...unreadPage(), items })
+    await mountReader(undefined, { unread: { ...unreadPage(), items } })
+    await press('j')
+    await press('Enter')
+  }
+  const fallback = () => screen.queryByTestId('article-fallback')?.textContent
+
+  it('shows the whole summary from the answer, and does not call it cut', async () => {
+    await openCut()
+    await answer(Response.json({ ok: true, status: 'failed', summary: WHOLE }))
+    expect(fallback()).toBe(WHOLE)
+  })
+
+  it.each([
+    ['fails', () => new Response('<html>Error</html>', { status: 500 })],
+    ['answers without a summary', () => Response.json({ ok: true, status: 'failed' })],
+  ])('shows the start and says the rest did not load when the request %s', async (_name, response) => {
+    await openCut()
+    await answer(response())
+    expect(fallback()).toBe(START + NOTE)
+  })
+
+  it('stays closed when the answer comes after the sheet was closed', async () => {
+    await openCut()
+    await press('Escape')
+    await answer(Response.json({ ok: true, status: 'failed', summary: WHOLE }))
+    expect(sheet()).toBeNull()
+  })
+})
+
 describe('a shortcut key held with another key', () => {
   it.each([['Cmd', { metaKey: true }], ['Ctrl', { ctrlKey: true }], ['Alt', { altKey: true }]])(
     'is left to the browser with %s, in the list and in an open article',
