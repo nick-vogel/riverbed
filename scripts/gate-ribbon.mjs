@@ -342,10 +342,8 @@ try {
   //     single row has: the swipe's Undo lives in a toast whose handler refetches
   //     the scope, and a refetch restores the count whether or not anything
   //     optimistic ever happened, so it cannot prove this AC.
-  //   * Phase 6's retirement pass removes an auto-read row after a 30 second
-  //     dwell, and only once its bottom edge is above the viewport top. Neither
-  //     condition is reached inside leg 2, and retirement moves no count in any
-  //     case.
+  //   * The auto-read row stays on the list until a refresh, which leg 2 does not
+  //     do.
   //
   // "OPTIMISTICALLY" IS MEASURED, NOT ASSERTED BY ADJECTIVE. Leg 1 holds the mark
   // POST open on the wire and requires the count to have already moved. Without

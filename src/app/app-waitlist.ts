@@ -28,9 +28,9 @@ export const Route = createFileRoute('/app-waitlist')({
           return Response.json({ ok: false, error: 'A valid email address is required' }, { status: 400 })
         }
 
-        const { trustedClientIp, assertWaitlistAllowance } = await import('../lib/waitlistLimit')
-        const clientIp = trustedClientIp(request.headers)
-        const allowed = await assertWaitlistAllowance(clientIp)
+        const { clientIp } = await import('../lib/clientIp')
+        const { assertWaitlistAllowance } = await import('../lib/waitlistLimit')
+        const allowed = await assertWaitlistAllowance(clientIp(request.headers))
         if (!allowed) return Response.json({ ok: false, error: 'Too many submissions, try again later' }, { status: 429 })
 
         const { getPayload } = await import('payload')

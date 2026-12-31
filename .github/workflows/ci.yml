@@ -179,6 +179,11 @@ jobs:
         run: node scripts/gate-analytics-inlined.mjs
       - name: Remotion stays out of the bundle
         run: node scripts/gate-video-shared-fixture.mjs
+      # Reads the start manifest and the route heads of the build above. It fails when a
+      # side-effect CSS import, or a stylesheet that a public route links from its `head()`,
+      # puts Payload's admin sheet back on a public page.
+      - name: Admin stylesheet stays off the public pages
+        run: node scripts/gate-public-css.mjs
       # The reader's module boundary (AC 1, AC 3, AC 4(a), AC 26(a), AC 27).
       # Browserless, database-free and server-free: it shells out to
       # measure-module-graph.mjs and asserts the manifest against the measured
@@ -186,6 +191,9 @@ jobs:
       # a manifest module.
       - name: Reader module boundary
         run: node scripts/gate-module-boundary.mjs
+      # Reads the build above: fails when a page with no reader loads the reader's code.
+      - name: Reader code stays off the other pages
+        run: node scripts/gate-reader-chunk.mjs
       # The em-dash oracle, proven by being MADE TO ANSWER WRONG. AC 22 of
       # `gate-optimistic-sources.mjs` asks whether this branch added a string
       # literal carrying an em-dash, and an empty diff used to fail flat, which

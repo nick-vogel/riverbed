@@ -17,6 +17,9 @@ happened ON HIS PHONE AS HE SCROLLED. That is primary evidence, it is not contra
 measured here, and it lands precisely in the one gap section 6 named as undetermined. The defect is
 real, it is a DISPLACEMENT, and it is specific to a real device under momentum scrolling.
 
+**CLOSED 2026-12-30 by riverbed#87.** Section 8 has the measurement on iOS. The timed removal that this
+whole document is about is gone.
+
 The frame-cost finding survives as a SEPARATE defect on the same path. It is no longer offered as an
 explanation of what the reporter saw.
 
@@ -406,3 +409,44 @@ Two defects, one path, and they want different fixes:
    reader's scrolling cadence rather than the dwell's.** Measured, reproducible, desktop-visible, and
    with a build-independent observable already stated in section 5. It is a separate ticket under
    epic 66, not part of #90, and it should be opened deliberately rather than ride inside #90.
+
+---
+
+## 8. What iOS does with the correction (2026-12-30, riverbed#87)
+
+Section 7 could not measure the phone. This does, on a **simulated iPhone 18 Pro with iOS 27.2, in
+Safari, with a small standalone page** that lays its rows out as the reader's list does (104 px rows,
+positioned by `transform`), removes 10 rows above the screen (1,040 px) and writes the corrected
+`scrollTop` in the same task. It is not the reader itself, and it is not a real phone.
+
+| What the page did | Rows removed | Jumps |
+|---|---|---|
+| One removal during a glide, 150 ms and 600 ms after the finger lifted (one run each) | once in each run | 1 in each run, of 1,110 and 1,060 px in one frame |
+| Removals all through a session of flicks, with no wait (one run) | 20 times | 19, of 1,043 to 1,105 px |
+| Removals after 150 ms without a scroll event (two runs) | 1 and 4 times | 1 (1,045 px), then 0 |
+| Removals after one second without a scroll event (two runs) | 6 and 6 times | 0 and 0 |
+| The same, with a finger resting on the list (two runs) | 5 and 5 times | 1 in each run, of 2,080 px |
+| Rows removed, their space left empty, no scroll write (one run) | 20 times | 0 |
+
+A jump's size includes the glide's own movement in that frame.
+
+- **The write reads back correct and is lost later.** It was right on the next frame and gone about
+  50 ms after the write. The reader's own trace looked one frame after the write, so it reported no
+  error for a list that then jumped. The trace is deleted.
+- **A finger on a gliding list is invisible to the page.** Six flicks in a row sent one `touchstart`.
+  The touch pause of #128 waited for an event that does not come.
+- **Waiting for the list to stop is not enough**, as the fifth row shows.
+- Safari 27's own scroll anchoring did not help, with positioned rows or with rows in normal flow.
+
+WebKit changed how a scroll write acts during a glide in https://bugs.webkit.org/show_bug.cgi?id=187449.
+That this change is what undid the earlier fix is likely, not proved.
+
+**What was decided.** Nothing removes rows above the screen while somebody reads. Articles read by
+scrolling stay, dimmed, until the reader refreshes, picks another feed or folder, or opens the reader
+again (AC 20 in `docs/specs/riverbed-reading-experience.md`). That also ends the frame cost of
+section 2c.
+
+**What is left.** A removal by hand still corrects the position, and so does a list that changed above
+the screen after an add or an import. Each of those is one write that follows something the reader did.
+If it lands during a glide on iOS 27, the page measured here says the list can jump by the height that
+changed. That was not measured in the reader.
