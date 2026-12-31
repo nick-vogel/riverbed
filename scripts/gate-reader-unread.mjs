@@ -1,6 +1,8 @@
 // Phase 4 Step 2 gate: folder/feed grouping with server-computed unread
 // counts (AC 15's unread-list half), the item-states exclusion query, and
 // layout persistence across reload AND across devices (AC 34).
+import { isDeepStrictEqual } from 'node:util'
+
 import { chromium } from 'playwright'
 import { MongoClient, ObjectId } from 'mongodb'
 import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
@@ -209,6 +211,15 @@ assert(feedCountText === String(totalItems - 1), `sidebar count matches server c
   assert(
     bulkSummary.totalUnread >= BULK_COUNT,
     `totalUnread reflects the real sum across feeds, not the capped list length (${bulkSummary.totalUnread} >= ${BULK_COUNT})`,
+  )
+
+  // Manage Feeds asks for the counts alone (riverbed#132), and they have to be the
+  // same ones: a badge and a row that disagree are the bug this gate exists for.
+  const { ok, folders, totalUnread } = bulkSummary
+  const countsAnswer = await ctxA.request.get(`${BASE}/app-reader/unread?counts=only`).then((r) => r.json())
+  assert(
+    isDeepStrictEqual(countsAnswer, { ok, folders, totalUnread }),
+    `the counts-only answer is the whole answer without its list (keys ${Object.keys(countsAnswer)}, total ${countsAnswer.totalUnread})`,
   )
 
   // Reader v2 Phase 2 (scoped fetch): requesting a single feed returns ALL of
