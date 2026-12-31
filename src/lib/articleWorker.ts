@@ -18,6 +18,10 @@ export type ArticleJob =
   | { kind: 'extract'; html: string; url: string }
   /** Article HTML to markdown (turndown). */
   | { kind: 'convert'; html: string }
+  /** Article HTML to markdown with no code in it (turndown). */
+  | { kind: 'words'; html: string }
+  /** What a reader may find live in a finished note, as JSON (micromark). */
+  | { kind: 'check'; note: string }
 
 /** What the worker is sent. A warm-up gets no answer: an answer names no job, so it would pass for a real one. */
 export type ArticleWorkerMessage = ArticleJob | { kind: 'warm' }

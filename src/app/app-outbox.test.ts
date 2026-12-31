@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { runArticleJob } from '../lib/articleWorker'
+import { type ArticleJob, runArticleJob } from '../lib/articleWorker'
 import { EXTRACTION_BUDGET_MS } from '../lib/boundedExtraction'
 import { fetchPageHtml } from '../lib/feedFetcher'
 import { FEED_URL_MAX } from '../lib/feedUrlLimit'
@@ -37,6 +37,8 @@ const save = (n: number) => ({
   suggestedFilename: `file-${n}.md`,
   createdAt: '2026-01-02T00:00:00.000Z',
 })
+const htmlOf = (job: ArticleJob) => ('html' in job ? job.html : '')
+
 const item = (n: number) => ({
   id: `item-${n}`,
   title: `Article ${n}`,
@@ -67,9 +69,9 @@ describe('GET /app-outbox: a conversion that is stopped', () => {
 
   it('serves the stored snapshot for that entry, and renders the others in order', async () => {
     vi.mocked(runArticleJob).mockImplementation(async (job) =>
-      job.html.includes('Body 2')
+      htmlOf(job).includes('Body 2')
         ? { status: 'failed', reason: 'timed out', retryable: false }
-        : { status: 'ok', output: job.html.replace(/<\/?p>/g, '') },
+        : { status: 'ok', output: htmlOf(job).replace(/<\/?p>/g, '') },
     )
     const { status, items } = await poll()
 
@@ -83,9 +85,9 @@ describe('GET /app-outbox: a conversion that is stopped', () => {
   it('leaves an entry out while no worker is free, and delivers it with its article on the next poll', async () => {
     let busy = true
     vi.mocked(runArticleJob).mockImplementation(async (job) =>
-      busy && job.html.includes('Body 2')
+      busy && htmlOf(job).includes('Body 2')
         ? { status: 'failed', reason: 'no worker was free in time', retryable: true }
-        : { status: 'ok', output: job.html.replace(/<\/?p>/g, '') },
+        : { status: 'ok', output: htmlOf(job).replace(/<\/?p>/g, '') },
     )
     const first = await poll()
     busy = false
@@ -122,6 +124,77 @@ describe('GET /app-outbox: a conversion that is stopped', () => {
   })
 })
 
+describe('GET /app-outbox: code that a reader of the note may not take as code', () => {
+  type Rows = { saves: object[]; items: object[]; template?: string }
+  const serve = ({ saves, items, template = '{{content}}' }: Rows) =>
+    find.mockImplementation(async ({ collection }: { collection: string }) => {
+      if (collection === 'saves') return { docs: saves }
+      if (collection === 'items') return { docs: items }
+      return { docs: collection === 'capture-templates' ? [{ body: template }] : [] }
+    })
+  const notes = async () => (await poll()).items.map((entry) => entry.renderedMarkdown)
+  const HTML = '<p>b <code>c* &lt;i&gt;</code></p>'
+
+  beforeEach(async () => {
+    vi.resetModules()
+    const { runArticleJob: run } = await vi.importActual<typeof import('../lib/articleWorker')>('../lib/articleWorker')
+    vi.mocked(runArticleJob).mockReset().mockImplementation(run)
+  })
+
+  it('goes out as code, or as words where the template leaves something open', async () => {
+    serve({ saves: [save(1)], items: [{ ...item(1), extractedHtml: HTML }] })
+    expect(await notes()).toEqual(['b `c* <i>`'])
+    serve({ saves: [save(1)], items: [{ ...item(1), extractedHtml: HTML }], template: '*a {{content}}' })
+    expect(await notes()).toEqual(['*a b c\\* &lt;i>'])
+  })
+
+  it('leaves a tag of the template as it is', async () => {
+    serve({ saves: [save(1)], items: [{ ...item(1), extractedHtml: HTML }], template: '<b>x</b>\n\n{{content}}' })
+    expect(await notes()).toEqual(['<b>x</b>\n\nb `c* <i>`'])
+  })
+
+  it('reads a snapshot from an earlier release before it goes out', async () => {
+    const old = { ...save(1), renderedMarkdown: '<b>x</b>\n\nhttps://example.com/`<i>`' }
+    serve({ saves: [old], items: [] })
+    expect(await notes()).toEqual(['&lt;b>x&lt;/b>\n\nhttps://example.com/`&lt;i>`'])
+    serve({ saves: [{ ...old, renderedMarkdown: '<b>x</b>\n\nb `<i>`' }], items: [], template: '<b>x</b>\n\n{{content}}' })
+    expect(await notes()).toEqual(['<b>x</b>\n\nb `<i>`'])
+  })
+
+  it('reads the copy of an article that a save kept before it goes out', async () => {
+    const kept = { ...save(1), articleMarkdown: 'b `c* <i>`' }
+    const bare = { ...item(1), extractionStatus: 'none', extractedHtml: null }
+    serve({ saves: [kept], items: [bare] })
+    expect(await notes()).toEqual(['b `c* <i>`'])
+    serve({ saves: [kept], items: [bare], template: '*a {{content}}' })
+    expect(await notes()).toEqual(['*a b `c* &lt;i>`'])
+  })
+
+  it('goes out from the snapshot or the kept copy, made safe, when its conversion was stopped', async () => {
+    const { runArticleJob: run } = await vi.importActual<typeof import('../lib/articleWorker')>('../lib/articleWorker')
+    vi.mocked(runArticleJob).mockImplementation(async (job, options) =>
+      job.kind === 'convert' ? { status: 'failed', reason: 'timed out', retryable: false } : run(job, options),
+    )
+    const old = { ...save(1), renderedMarkdown: 'old <i>' }
+    serve({ saves: [old], items: [{ ...item(1), extractedHtml: HTML }] })
+    expect(await notes()).toEqual(['old &lt;i>'])
+    serve({ saves: [{ ...old, articleMarkdown: 'kept `c* <i>`' }], items: [{ ...item(1), extractedHtml: HTML }], template: '*a {{content}}' })
+    expect(await notes()).toEqual(['*a kept `c* &lt;i>`'])
+  })
+
+  it('waits while no worker is free to look, and goes out as words when the look cannot finish', async () => {
+    const { runArticleJob: run } = await vi.importActual<typeof import('../lib/articleWorker')>('../lib/articleWorker')
+    let retryable = true
+    vi.mocked(runArticleJob).mockImplementation(async (job, options) =>
+      job.kind === 'check' ? { status: 'failed', reason: 'no', retryable } : run(job, options),
+    )
+    serve({ saves: [save(1)], items: [{ ...item(1), extractedHtml: HTML }] })
+    expect(await notes()).toEqual([])
+    retryable = false
+    expect(await notes()).toEqual(['b c\\* &lt;i>'])
+  })
+})
+
 describe('GET /app-outbox: a save that still waits for its article', () => {
   type Row = Record<string, unknown> & { id: string }
   const rows: { saves: Row[]; items: Row[] } = { saves: [], items: [] }
@@ -131,7 +204,7 @@ describe('GET /app-outbox: a save that still waits for its article', () => {
   /** Extraction answers `extracted`, and a conversion always works. */
   const extractionAnswers = (extracted: Awaited<ReturnType<typeof runArticleJob>>) =>
     vi.mocked(runArticleJob).mockImplementation(async (job) =>
-      job.kind === 'extract' ? extracted : { status: 'ok', output: job.html.replace(/<\/?p>/g, '') },
+      job.kind === 'extract' ? extracted : { status: 'ok', output: htmlOf(job).replace(/<\/?p>/g, '') },
     )
 
   beforeEach(() => {

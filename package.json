@@ -56,6 +56,8 @@
     "graphql": "^16.8.2",
     "jsdom": "^29.1.1",
     "lucide-react": "0.563.0",
+    "micromark": "4.0.2",
+    "micromark-util-decode-string": "2.0.1",
     "mongodb": "^7.9.1",
     "nitro": "3.0.26122300",
     "nodemailer": "^9.0.3",
