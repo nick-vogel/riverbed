@@ -20,11 +20,11 @@
 // Content/testid presence is checked on the raw SSR response with JS
 // `.includes()` (NOT shell grep — the RSC flight payload trips grep's binary
 // detection); interaction (nav active state, mobile drawer) uses Playwright.
-import { execSync } from 'node:child_process'
 import { chromium } from 'playwright'
 import { assert, failures, gateSetup } from './lib/gate-setup.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { requireLane } from './lib/lane.mjs'
+import { runToExit } from './lib/run-child.mjs'
 
 // Run in THIS checkout, whatever directory the caller is standing in. Must come
 // before any relative path or spawned child. See lib/repo-root.mjs.
@@ -61,7 +61,14 @@ const featuresDoc = async () => {
 let doc = await featuresDoc()
 if (!doc) {
   console.log('gate-features: features entry missing, running seed-marketing-copy.mjs')
-  execSync(`BASE_URL=${BASE} node scripts/seed-marketing-copy.mjs`, { stdio: 'inherit' })
+  const seed = await runToExit('node', ['scripts/seed-marketing-copy.mjs'], {
+    env: { ...process.env, BASE_URL: BASE },
+    stdio: 'inherit',
+  })
+  if (seed.status !== 0) {
+    console.error(`gate-features: seed-marketing-copy.mjs failed (exit ${seed.status})`)
+    process.exit(1)
+  }
   doc = await featuresDoc()
 }
 assert(Boolean(doc), 'features entry exists in the marketing-pages collection')

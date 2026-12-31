@@ -39,7 +39,11 @@ const fullLayout = [
     blockType: 'featureSection',
     heading: `Feature heading ${stamp}`,
     body: richTextBody(`feature body ${stamp}`),
-    features: [{ label: `Feature label ${stamp}`, icon: 'Rss' }],
+    // An icon, an alias, a name that is nothing, and an export of the library that is no icon.
+    features: ['Rss', 'AlertTriangle', 'NoSuchIcon', 'createLucideIcon'].map((icon) => ({
+      label: `Feature label ${stamp} ${icon}`,
+      icon,
+    })),
   },
   { blockType: 'richText', body: richTextBody(`homepage fixture body ${stamp}`) },
   { blockType: 'faqList', items: [{ question: `FAQ question ${stamp}`, answer: richTextBody(`FAQ answer ${stamp}`) }] },
@@ -131,6 +135,9 @@ assert(homeHtml.includes('gate-pages-render fixture description'), 'homepage met
 assert(homeHtml.includes(`Hero heading ${stamp}`) && homeHtml.includes('Join now'), 'heroWithVideo block renders (heading + CTA)')
 assert(homeHtml.includes(`Feature heading ${stamp}`) && homeHtml.includes(`Feature label ${stamp}`), 'featureSection block renders (heading + feature label)')
 assert(/<svg[^>]*class="lucide lucide-rss"/i.test(homeHtml), 'featureSection icon lookup renders a real lucide-react <svg> for a known icon name')
+assert(/<svg[^>]*class="lucide lucide-triangle-alert"/i.test(homeHtml), 'an alias (AlertTriangle) renders the icon it stands for')
+const featureText = (icon) => homeHtml.includes(`<span class="text-lg font-medium">Feature label ${stamp} ${icon}</span>`)
+assert(featureText('NoSuchIcon') && featureText('createLucideIcon'), 'a name that is no icon leaves its feature on the page')
 assert(homeHtml.includes(`FAQ question ${stamp}`) && homeHtml.includes(`FAQ answer ${stamp}`), 'faqList block renders (question + answer)')
 assert(homeHtml.includes(`Waitlist heading ${stamp}`) && homeHtml.includes(`Waitlist button ${stamp}`), 'waitlistCta block renders (heading + button label)')
 
