@@ -2,7 +2,8 @@
 //
 // Preserved repros for riverbed#111 pre-PR review 2 (re-check of review 1 fixes).
 // Complements the Open 1–4 cases already preserved in review-1.repro.test.tsx.
-// Both tests below PASS on 67de42d^ (759dac3) and FAIL on HEAD (0658497).
+// Both Finding tests below PASS on 67de42d^ (759dac3) and FAIL on HEAD (0658497).
+// The Open cases came from the check of the fixes for this review and FAIL at 9f2b4be.
 //
 // WHAT THIS CANNOT OBSERVE. `fetch` is a stub, so nothing here says what the real
 // routes answer or that a read lasts, and no browser scrolls or paints.
@@ -318,5 +319,121 @@ describe('riverbed#111 pre-PR review 2 regression repros', () => {
     await waiting[0].accept()
     await advance(1_000)
     expect(staleNotice()).toBeDefined()
+  })
+
+  const holdLists = (held: (url: URL) => boolean) => {
+    const answers: (() => Promise<void>)[] = []
+    answerList = (url) => {
+      if (!held(url)) return null
+      const answer = Response.json(page(url.searchParams.get('feed')))
+      return new Promise((resolve) =>
+        answers.push(async () => {
+          resolve(answer)
+          await advance(50)
+        }),
+      )
+    }
+    return answers
+  }
+  const isCountsRead = (url: URL) => !url.searchParams.get('feed')
+  const saveTheOpenArticle = async () => {
+    await click(screen.getByTestId('save-top'))
+    fireEvent.change(screen.getAllByTestId('why-input').at(-1)!, { target: { value: 'because' } })
+    await click(screen.getAllByTestId('confirm-save').at(-1)!)
+  }
+  const pressM = async () => {
+    fireEvent.keyDown(document.body, { key: 'm' })
+    await advance(50)
+  }
+
+  it('Open 1: two Undos in one feed count right when the first counts arrive first', async () => {
+    await mount()
+    await swipeLeft('a2')
+    await swipeLeft('a4')
+    holdMarks()
+    await undo('a2')
+    await undo('a4')
+    await click(screen.getByTitle('Outlet 1'))
+    const reads = holdLists(isCountsRead)
+    await waiting[0].accept()
+    await waiting[1].accept()
+    await reads[0]()
+    await reads[1]()
+    expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
+  })
+
+  it('Open 2: a swipe stays counted when the counts are read again before the server has it', async () => {
+    await mount()
+    await swipeLeft('a2')
+    holdMarks()
+    await undo('a2')
+    await click(screen.getByTitle('Outlet 1'))
+    const reads = holdLists(isCountsRead)
+    await waiting[0].accept()
+    await swipeLeft('a4')
+    answerList = null
+    await reads[0]()
+    await waiting[1].accept()
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 17 })
+  })
+
+  it('Open 3: the stale-list notice goes when a Refresh overtakes the reload of an Undo and all of it arrives', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount()
+    await click(screen.getByTitle('Outlet 1'))
+    routes['/app-items/mark-all'] = () => Response.json({ ok: false }, { status: 500 })
+    answerList = () => new Response('down', { status: 500 })
+    await click(screen.getByTestId('mark-all-read'))
+    await advance(100)
+    answerList = null
+    await click(screen.getByTitle('Outlet 2'))
+    await swipeLeft('a1')
+    holdMarks()
+    await undo('a1')
+    await click(screen.getByTestId('refresh-scope'))
+    expect(document.body.textContent).toContain('the list could not reload')
+    const reads = holdLists(() => true)
+    await waiting[0].accept()
+    await click(screen.getByTestId('refresh-scope'))
+    for (const answer of reads) await answer()
+    await advance(1_000)
+    expect(document.body.textContent).not.toContain('the list could not reload')
+  })
+
+  it('Open 4: a saved article leaves the list with its sheet when the mark before the save was refused', async () => {
+    routes['/app-save'] = () => {
+      readOnServer.add('a2')
+      return Response.json({ ok: true, save: { id: 's1' }, state: { readAt: new Date().toISOString() } })
+    }
+    await mount()
+    await click(card('a2')!.querySelector<HTMLElement>('[data-testid="open-item"]')!)
+    holdMarks()
+    await pressM()
+    await saveTheOpenArticle()
+    await waiting[0].refuse()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await advance(1_000)
+    expect(card('a2')).toBeUndefined()
+  })
+
+  it('Open 5: a refused mark goes back to an accepted Mark unread that is newer than the save', async () => {
+    let answerSave = () => {}
+    routes['/app-save'] = () => {
+      readOnServer.add('a2')
+      const answer = Response.json({ ok: true, save: { id: 's1' }, state: { readAt: new Date().toISOString() } })
+      return new Promise((resolve) => (answerSave = () => resolve(answer)))
+    }
+    await mount()
+    await click(card('a2')!.querySelector<HTMLElement>('[data-testid="open-item"]')!)
+    await saveTheOpenArticle()
+    holdMarks()
+    await pressM()
+    await pressM()
+    await waiting[0].accept()
+    answerSave()
+    await advance(50)
+    await waiting[1].refuse()
+    expect(readOnServer.has('a2')).toBe(false)
+    expect(counts().all).toBe(36)
   })
 })

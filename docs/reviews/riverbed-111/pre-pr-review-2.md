@@ -329,3 +329,43 @@ None beyond the `LOW [outside re-check]` items above.
 **Merge gate:**
 - **Must fix before PR:** Findings **1 (MEDIUM)**, **2 (MEDIUM)**, and **3 (MEDIUM)** (all proved regressions of the review 1 fix commits), plus re-running the live lane browser gates after those fixes land.
 - **Optional / follow-up:** Findings **4–7 (LOW [outside re-check])**.
+
+## Remediation — 2026-12-31
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `efd37b7` late counts after Undo replaced newer ones | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx` (5 new tests), repro 1 `-t "Open [123]"`, repro 2 `-t "Finding 1"` | 1, in a test | half-fixed (Open 2 below); introduced: Open 1 |
+| 2 (MEDIUM) | `a063a66` Undo took away the "could not reload" notice too early | red→green: same file (3 new tests, 1 of them red before), repro 2 `-t "Finding 2"` | 1, in a test | half-fixed (a notice raised after the list landed); introduced: Open 3 |
+| 3 (MEDIUM) | `9f2b4be` a saved article was counted as unread after a refused mark | red→green: same file (2 new tests), repro 1 `-t "Open 4"` | 0 | half-fixed (Open 4 below); introduced: Open 5 |
+| 4 to 7 (LOW) | skipped | none | none | deferred: outside this pass |
+
+Checks at `9f2b4be`: all 13 cases in `repro/review-1.repro.test.tsx`, both Finding cases in `repro/review-2.repro.test.tsx`, the full unit suite (166 files, 2,400 tests), `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. So do `gate-swipe-feedback`, `gate-refresh-read`, `gate-retirement`, `gate-optimistic-mark`, `gate-optimistic-feeds`, `gate-manage-feeds` and `gate-fetch-status`, run in this lane.
+
+The verify pass reported 3 introduced defects, one per fix. That is more than 2, so the round stopped there with no rework.
+
+### Known regressions, deferred
+
+The Open cases below are in `repro/review-2.repro.test.tsx`, run with `pnpm exec vitest run --config docs/reviews/riverbed-111/repro/review-2.vitest.config.ts --root . -t "Open"`. They are other cases than Open 1 to 4 of review 1. All 5 fail at `9f2b4be`. Each was also run at `75edcfa`, `efd37b7` and `a063a66`. All are left because of the tripwire.
+
+- **Open 1 (MEDIUM):** two Undos in one feed or folder, both with a reload: the first counts arrive, and the second, newer counts are dropped. The counts stay one too low until the next All read. Introduced by `efd37b7`, verdict "an older counts answer makes the newer one drop". It passes at `75edcfa`. The verifier ran the same loss with the counts read of a failed Mark all read in place of the first Undo.
+- **Open 3 (LOW to MEDIUM):** a Refresh overtakes the reload of an Undo and everything arrives, but the "could not reload" notice stays. Introduced by `a063a66`, verdict "the notice stays after everything has reloaded". It passes at `efd37b7`.
+- **Open 5 (LOW):** a save answers late, after a newer Mark unread was accepted, and the next mark is refused: the article is counted as read while the server has it unread. Introduced by `9f2b4be`, verdict "a late save answer overwrites a newer accepted 'unread'". It passes at `a063a66`.
+
+### Open, not regressions
+
+- **Open 2 (MEDIUM):** the half of finding 1 that is left. The counts are read again after a swipe, but the server answers before it has the swipe's mark, so the counts end one too high. It also fails at `75edcfa`. The brief's fix does not cover it. A swipe made just before the first counts read, with its mark still on its way, ends the same (run in a temporary probe).
+- **Open 4 (LOW to MEDIUM):** the half of finding 3 that is left. The refused mark's rollback still cancels the removal, so the saved article stays on the list after its sheet closes. It also fails at `75edcfa`.
+- Run by the verifier, no case here: a "could not reload" notice raised after Undo's list read landed is still taken away by the counts. A refused save under an open Mark unread counts one too many. Both were wrong before this pass.
+- Read from the code only: late counts can put back an old feed or folder name or place, because a rename and a move change neither counter. That was so before this pass.
+
+### Rework briefs
+
+None: no rework was done. The verifier's suggestions, none of them tried:
+
+- **Open 1:** number each tree read when it starts, and drop an answer only when a read that started later has been applied.
+- **Open 2:** treat an answer as old when a mark, save or mark-all was open as its read started or landed, and wait for those before reading again.
+- **Open 3:** follow the newest list read, as `reloadListAndCounts` does with `newestReadRef`.
+- **Open 4:** in `mark`'s `rollback`, keep the pending removal and leave the row out when `confirmed.readAt` is set.
+- **Open 5:** move the chain's read state only when no mark on that article was accepted since the save was sent.
+
+The approach for each fix is the one in this doc's Approach decisions. Open 1 is a fault in the server counter as recorded there: it says that a tree landed, not when its read started.
