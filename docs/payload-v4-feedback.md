@@ -1421,7 +1421,32 @@ is open upstream (payloadcms/payload#19296).
 **In this app:** nothing changed. Media is under the "Folders" sidebar tab, not to be confused with
 the reader's own Folders collection, which stays in the nav under "Riverbed".
 
-### 26. Selecting an upload's `url` without its `filename` answers `url: null`, with no warning
+### 26. The TanStack Start template's admin CSS imports load on every page of the app
+
+**Versions:** `@payloadcms/ui@4.0.0-beta.15`, `@payloadcms/tanstack-start@4.0.0-beta.15`,
+`@tanstack/react-start@1.169.2`, Vite 8.
+**Found:** 2026-12-30, riverbed#98.
+
+**Expected:** a page outside `/admin` does not load the admin stylesheet. The adapter already
+lazy-loads the admin JavaScript for that reason.
+
+**Actual:** the scaffold imports the admin sheets as side effects in `src/app/_payload.tsx`
+(`import '@payloadcms/ui/css/app.css'`). TanStack Start keeps the route files in the client's entry
+chunk, so the build puts the CSS there too and its start manifest lists it under `__root__`. Every
+page then blocks its first paint on it: 415 KB raw, 58 KB gzipped on our build.
+
+**Repro:** build an app from the template with one page outside `/admin`, start it, and read the
+stylesheet links of that page. Or read `routes.__root__.css` in
+`.output/server/_tanstack-start-manifest_v-*.mjs`.
+
+**Workaround:** import each sheet with `?url` and return it from the `/_payload` route's `head()`.
+
+**A second, smaller gap:** `app.css` holds about 60 lines of global element rules and also imports the
+whole component bundle, and `preflight.css` is not in the package's `exports`. An app that wants
+Payload's base styles without its components has to copy the first and reach into `dist` for the
+second. An exported base sheet would remove both.
+
+### 27. Selecting an upload's `url` without its `filename` answers `url: null`, with no warning
 
 Seen on `payload@4.0.0-beta.15`, MongoDB 7, over REST, on 2026-12-31.
 

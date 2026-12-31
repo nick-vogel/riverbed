@@ -64,16 +64,28 @@ const bulkWrite = vi.fn(async (_operations: Operation[], _options: unknown) => (
 const applyItemStateAction = vi.fn(async (..._args: unknown[]) => ({ ok: true }))
 const find = vi.fn()
 let payload: Record<string, unknown>
+let ran: () => Record<string, number>
+let stateItemsRead: string[]
 
-const usePayload = ({ mongo }: { mongo: boolean }) => {
-  const standIn = payloadStandIn(store(), { mongo }).payload
+const usePayload = ({
+  mongo,
+  data = store(),
+  readableFeeds = [floored, filed],
+}: {
+  mongo: boolean
+  data?: Store
+  readableFeeds?: ObjectId[]
+}) => {
+  const { payload: standIn, ran: queries, stateItemsRead: statesRead } = payloadStandIn(data, { mongo })
+  ran = queries
+  stateItemsRead = statesRead
   const states = standIn.db.collections?.['item-states']
   if (states) Object.assign(states, { bulkWrite })
   find.mockImplementation((args: { collection: string; where: Where; overrideAccess?: boolean; req?: unknown }) => {
     if (args.overrideAccess !== false) return standIn.find(args as never)
     // Payload takes the user from `req`, so without it the read is anonymous.
     if (args.req !== req) return { docs: [] }
-    const readable: Where[] = args.collection === 'items' ? [{ feed: { in: [floored, filed].map(String) } }] : []
+    const readable: Where[] = args.collection === 'items' ? [{ feed: { in: readableFeeds.map(String) } }] : []
     return standIn.find({ ...args, where: { and: [args.where, ...readable] } } as never)
   })
   payload = { db: standIn.db, find, logger: { error: vi.fn() } }
@@ -117,6 +129,42 @@ describe('POST /app-items/mark-all', () => {
     expect(writes().every((filter) => filter.user.equals(USER))).toBe(true)
     expect(bulkWrite).toHaveBeenCalledTimes(1)
     expect(applyItemStateAction).not.toHaveBeenCalled()
+  })
+
+  it('reads the states of the scope’s own items, and the whole history only for All', async () => {
+    const queries = async (scope: object) => {
+      usePayload({ mongo: true })
+      await post({ action: 'read', ...scope })
+      return { scopeIds: ran()['scope-ids'] ?? 0, states: stateItemsRead }
+    }
+    expect([
+      await queries({ feed: floored.toHexString() }),
+      await queries({ folder: folder.toHexString() }),
+      await queries({}),
+      // Not followed, so it widens to every feed.
+      await queries({ feed: stranger.toHexString() }),
+    ]).toEqual([
+      { scopeIds: 1, states: [id('alreadyRead')] },
+      { scopeIds: 1, states: [] },
+      { scopeIds: 0, states: [id('alreadyRead')] },
+      { scopeIds: 0, states: [id('alreadyRead')] },
+    ])
+  })
+
+  it('writes at most 5,000 items of a scope, and none the access-checked read left out', async () => {
+    const backlog = Array.from({ length: 5001 }, (_, n) => item(floored, new Date(day(20).getTime() - n)))
+    const data = { ...store(), items: backlog }
+    usePayload({ mongo: true, data })
+    const { markedIds } = await post({ action: 'read', feed: floored.toHexString() })
+    expect(markedIds).toEqual(backlog.slice(0, 5000).map((i) => i._id.toHexString()))
+    expect(ran()['scope-ids']).toBe(1)
+
+    // The ids are read with no access control, so the read after them decides.
+    vi.clearAllMocks()
+    usePayload({ mongo: true, data, readableFeeds: [filed] })
+    expect(await post({ action: 'read', feed: floored.toHexString() })).toEqual({ ok: true, markedIds: [] })
+    expect(ran()['scope-ids']).toBe(1)
+    expect(bulkWrite).not.toHaveBeenCalled()
   })
 
   it('reports only the ids that were written when part of the batch fails', async () => {

@@ -117,4 +117,17 @@ describe('createOrRecoverFromRace', () => {
 
     expect(create.mock.calls[0][0]).toMatchObject({ overrideAccess: false, req: REQ })
   })
+
+  it('passes a depth to both calls, and none when the caller names none', async () => {
+    // The default is Payload's, because feeds, sign-up and the waitlist share this helper.
+    create.mockRejectedValue(new Error('E11000 duplicate key'))
+    find.mockResolvedValue({ docs: [{ id: 'state-winner' }] })
+    const args = { collection: 'item-states' as const, where: WHERE, create: {} as never, overrideAccess: false }
+
+    await createOrRecoverFromRace(payload, { ...args, depth: 0 })
+    await createOrRecoverFromRace(payload, args)
+
+    expect(create.mock.calls.map(([call]) => call.depth)).toEqual([0, undefined])
+    expect(find.mock.calls.map(([call]) => call.depth)).toEqual([0, undefined])
+  })
 })

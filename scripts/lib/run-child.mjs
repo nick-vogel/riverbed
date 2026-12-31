@@ -1,6 +1,6 @@
-// Run one child with inherited stdio, pass Ctrl-C on, and leave with the child's
-// own exit status (eng-pipeline#53). The env wrapper and the dev launcher both
-// do exactly this, so they share it.
+// `runChild` runs one child with inherited stdio, passes Ctrl-C on, and leaves with
+// the child's own exit status (eng-pipeline#53). The env wrapper and the dev launcher
+// both do exactly this, so they share it.
 import { spawn } from 'node:child_process'
 
 const FORWARDED = ['SIGINT', 'SIGTERM']
@@ -40,4 +40,29 @@ export function runChild({ command, args, cwd, env, name, hint = '' }) {
     process.exit(code ?? 0)
   })
   return child
+}
+
+// Not `spawnSync`. That stops this process, so it does not see the server close its idle
+// connection after about six seconds, and the next read then fails with "other side closed".
+export function runToExit(command, args, { cwd, env = process.env, stdio = 'pipe' } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      stdio: stdio === 'inherit' ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let output = ''
+    child.stdout?.setEncoding('utf8').on('data', (chunk) => {
+      stdout += chunk
+      output += chunk
+    })
+    child.stderr?.setEncoding('utf8').on('data', (chunk) => {
+      stderr += chunk
+      output += chunk
+    })
+    child.on('error', reject)
+    child.on('close', (status) => resolve({ status, stdout, stderr, output }))
+  })
 }

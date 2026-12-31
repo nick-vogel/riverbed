@@ -21,7 +21,7 @@
 //
 // ⚠ WHAT THIS GATE PROVES ABOUT THOSE TWO MEMBERS IS `portalContainer` ONLY, and
 // saying otherwise would be a claim it cannot support. Deleting
-// `containment: 'framed'` from `demo.tsx` leaves EVERY assertion here green:
+// `containment: 'framed'` from `DemoPage.tsx` leaves EVERY assertion here green:
 // `contain: paint` on the frame already makes it a containing block for `fixed`
 // descendants, so a drawer portalled into the frame is contained whether or not
 // the `fixed`-to-`absolute` swap reaches it. The member is proven by the DESKTOP

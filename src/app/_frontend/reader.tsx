@@ -2596,11 +2596,25 @@ function ReaderPage() {
   // Poll the outbox while it's open so a bridge client's sync (an item leaving
   // the pending queue) or an error report surfaces live, without a manual
   // reload. Only while viewing it — the sidebar count stays fresh enough from
-  // the on-mount + on-mark loads.
+  // the on-mount + on-mark loads. And only while the tab is visible: coming back
+  // reads at once, and the next poll is four seconds after that (riverbed#133).
   useEffect(() => {
     if (view !== 'outbox') return
-    const t = setInterval(() => void loadOutbox(), 4000)
-    return () => clearInterval(t)
+    let t: ReturnType<typeof setInterval> | undefined
+    const poll = () => {
+      clearInterval(t)
+      if (!document.hidden) t = setInterval(() => void loadOutbox(), 4000) // never rejects
+    }
+    const onVisibility = () => {
+      if (!document.hidden) void loadOutbox() // never rejects
+      poll()
+    }
+    poll()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [view])
 
   // Persist the current view so a browser refresh lands you back where you were
@@ -3745,10 +3759,10 @@ function ReaderPage() {
     // request), so a failed save is not counted as one — and never at
     // optimistic-apply time. The reader and /demo share
     // `SavePrompt`, and the caller owning `onConfirm` is the only thing keeping
-    // these two events apart — see the matching note in `demo.tsx`'s `runSave`.
+    // these two events apart — see the matching note in `DemoPage.tsx`'s `runSave`.
     //
     // ⚠ THE PAIR IS CITED BY SYMBOL, NOT BY FILE ALONE. `demo.tsx` was a
-    // hand-built replica when this note was written and is the real reader now,
+    // hand-built replica when this note was written and shows the real reader now,
     // so "the matching note in demo.tsx" pointed at a file that had been
     // rewritten around it. A file reference still resolves after the thing it
     // described is gone, which is why the repo's rule is file AND symbol.

@@ -16,7 +16,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 // chosen from `data-theme`, so the AC 13 size budget is per file rather than
 // across the set.
 const THEMES = ['light', 'dark']
-const outFor = (theme) => resolve(__dirname, `../public/video/riverbed-walkthrough-${theme}.mp4`)
+// ⚠ GIVE A CHANGED VIDEO A NEW NUMBER, here and wherever else the name is written, and
+// remove the old files. Browsers keep a video for hours under its name, and one that
+// holds half of the old file joins it to the new one and stops with a decode error.
+const outFor = (theme) => resolve(__dirname, `../public/video/riverbed-walkthrough-2-${theme}.mp4`)
 const posterFor = (theme) => resolve(__dirname, `../public/video/riverbed-walkthrough-${theme}-poster.jpg`)
 // Poster = the opening list frame: the branded, at-rest state the hero shows
 // before playback (and the reduced-motion fallback).
@@ -52,6 +55,10 @@ for (const theme of THEMES) {
     composition,
     serveUrl: bundled,
     outputLocation: outFor(theme),
+    // The video is silent, but it needs its audio track: without one, WebKit on a slow
+    // connection waits for almost the whole file. The default of 320k is a third of the file.
+    enforceAudioTrack: true,
+    audioBitrate: '8k',
   })
   console.log(`Rendered ${outFor(theme)}`)
 

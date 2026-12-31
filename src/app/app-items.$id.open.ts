@@ -30,6 +30,10 @@ export const Route = createFileRoute('/app-items/$id/open')({
         }
 
         const { extractArticle } = await import('../lib/extraction')
+        const { warmArticleWorker } = await import('../lib/articleWorker')
+        // Here and not in `extractArticle`: a save and an outbox poll call that too, and
+        // no reader waits there.
+        warmArticleWorker()
         const result = await extractArticle(item.url, String(user.id))
 
         // Routed through the shared helper rather than repeating the write

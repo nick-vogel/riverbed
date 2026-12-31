@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import path from 'node:path'
 import postcss from 'postcss'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 // The CHEAP half of the admin font guard. The authority is
 // `scripts/gate-admin-fonts.mjs`, which loads /admin in a browser and measures
@@ -33,33 +33,42 @@ import { describe, expect, it } from 'vitest'
 const root = path.resolve(__dirname, '../..')
 
 const OVERRIDES = 'src/payload-overrides.css'
-const ADMIN_ROUTE = 'src/app/_payload.tsx'
 
 const sheet = postcss.parse(readFileSync(path.join(root, OVERRIDES), 'utf8'), { from: OVERRIDES })
 
-// The ordered list of side-effect imports in the admin route. Parsed as import
-// statements rather than searched for as substrings: an `indexOf` over raw text
-// passed when the import was merely commented out.
-const sideEffectImports = readFileSync(path.join(root, ADMIN_ROUTE), 'utf8')
-  .replace(/\/\*[\s\S]*?\*\//g, '')
-  .split('\n')
-  .map((line) => line.match(/^\s*import\s+['"]([^'"]+)['"]\s*;?/))
-  .filter((match): match is RegExpMatchArray => match !== null)
-  .map((match) => match[1])
+// The stylesheets the admin route puts in the document head, in order. Read off the
+// route's own `head()`, so a commented-out or unused import cannot pass for a link.
+// The server functions are stubbed because they reach the Payload config, and no
+// link depends on them.
+vi.mock('@/app/_payload/server.functions.js', () => ({
+  getLayoutDataFn: vi.fn(),
+  serverFunctionHandler: vi.fn(),
+}))
+
+// Vitest answers every stylesheet import with an empty string, so each one is named
+// here by the path the route imports. A path the route stops using stays empty.
+vi.mock('@/payload-foundation.css?url', () => ({ default: 'payload-foundation.css' }))
+vi.mock('@payloadcms/ui/css/app.css?url', () => ({ default: '@payloadcms/ui/css/app.css' }))
+vi.mock('@/payload-overrides.css?url', () => ({ default: 'payload-overrides.css' }))
+
+const adminStylesheets = async () => {
+  const { Route } = await import('@/app/_payload')
+  const head = await Route.options.head?.({} as never)
+  return (head?.links ?? [])
+    .filter((link) => link?.rel === 'stylesheet')
+    .map((link) => link?.href)
+}
 
 describe('admin panel fonts (static half)', () => {
-  it('loads the override stylesheet into the admin route, after Payload own', () => {
-    // A file nothing imports cannot style anything, and this is the one part of
-    // the delivery chain a unit test can check without a browser.
-    const ours = sideEffectImports.indexOf('@/payload-overrides.css')
-    const payloadOwn = sideEffectImports.indexOf('@payloadcms/ui/css/app.css')
-
-    expect(ours, `${ADMIN_ROUTE} no longer imports @/payload-overrides.css`).toBeGreaterThan(-1)
-    expect(
-      payloadOwn,
-      `${ADMIN_ROUTE} no longer imports @payloadcms/ui/css/app.css`,
-    ).toBeGreaterThan(-1)
-    expect(ours, 'the override sheet must be imported after Payload own').toBeGreaterThan(payloadOwn)
+  it('links the admin sheets from the admin route, with the overrides last', async () => {
+    // The order the panel is built on: the tokens and resets, then Payload's own
+    // components and globals, then ours. A link is what makes the sheets load on
+    // /admin and nowhere else (riverbed#98).
+    expect(await adminStylesheets()).toEqual([
+      'payload-foundation.css',
+      '@payloadcms/ui/css/app.css',
+      'payload-overrides.css',
+    ])
   })
 
   it('points both font tokens at Geist', () => {

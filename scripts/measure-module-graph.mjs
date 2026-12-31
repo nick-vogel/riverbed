@@ -269,8 +269,9 @@ for (const f of files) {
     fetch: (stripped.match(/\bfetch\s*\(/g) || []).length,
     useQuery: (stripped.match(/\buseQuery\s*\(/g) || []).length,
     axios: (stripped.match(/\baxios\b/g) || []).length,
-    // AC 3's mechanical definition of a route file.
-    route: /createFileRoute\s*\(/.test(stripped),
+    // AC 3's mechanical definition of a route file. `DemoPage.tsx` is `/demo`'s half of the
+    // route in a file of its own (riverbed#99), so it counts: it holds that route's copy.
+    route: /createFileRoute\s*\(/.test(stripped) || f === 'src/app/_frontend/DemoPage.tsx',
     // AC 4(a)'s residual hole: route identity arriving as a value. (Was labelled
     // AC 4(b) until 2026-08-10, when the spec moved the environment check into
     // clause (a), which is the clause every sentence describing it already named.)
