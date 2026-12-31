@@ -172,7 +172,7 @@ for (const allowed of ALLOWED) {
 
   // Every function declared as `const NAME = (…) => …` or `function NAME(…)`,
   // anywhere in the file. Scoped to reader.tsx deliberately: `setTheme` also
-  // exists in `demo.tsx` and `providers/Theme/index.tsx`, and a repo-wide symbol
+  // exists in `DemoPage.tsx` and `providers/Theme/index.tsx`, and a repo-wide symbol
   // search would grade the wrong function.
   const found = new Map()
   const collect = (node) => {

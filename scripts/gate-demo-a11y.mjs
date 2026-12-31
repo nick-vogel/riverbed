@@ -29,7 +29,7 @@
 // `/demo`, so it is NOT an AC 2 suite member.
 //
 // MUTATION CONTROL, run at step 7 and recorded in the phase file: set
-// `layout.landmark` to `'main'` in `demo.tsx` and require the single-`main`
+// `layout.landmark` to `'main'` in `DemoPage.tsx` and require the single-`main`
 // assertions to fail by name while the axe runs stay green. That is the whole
 // argument for asserting the landmark separately.
 //

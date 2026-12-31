@@ -13,10 +13,15 @@ import { Providers } from '@/providers'
 // __root.tsx, so /admin does NOT load globals.css. The `@layer` order pinned in
 // the __root shell keeps the cascade deterministic regardless of load order.
 import globalsCss from '@/globals.css?url'
+// Payload's resets, tokens and global element rules, which these pages are laid out on.
+import frontendBaseCss from '@/frontend-base.css?url'
 
 export const Route = createFileRoute('/_frontend')({
   head: () => ({
-    links: [{ rel: 'stylesheet', href: globalsCss }],
+    links: [
+      { rel: 'stylesheet', href: frontendBaseCss },
+      { rel: 'stylesheet', href: globalsCss },
+    ],
   }),
   component: FrontendLayout,
 })

@@ -50,7 +50,10 @@ export type SummaryFolder = {
 export type SummaryItem = {
   id: string
   title: string
+  /** At most the first `LIST_SUMMARY_MAX` characters. `/app-items/:id/open` answers with all of it. */
   summary?: string | null
+  /** Set only on a summary the list cut. */
+  summaryCut?: true
   url?: string | null
   publishedAt?: string | null
   // Arrival time, not publication time: the tiebreak when two items share a
@@ -59,6 +62,19 @@ export type SummaryItem = {
   feedId: string
   feedTitle: string
 }
+
+// The longest summary the list sends (riverbed#95). A row shows at most three lines,
+// about 1,070 characters in a window 2560 px wide, and some feeds put the whole
+// article in the summary.
+const LIST_SUMMARY_MAX = 1500
+
+const listSummary = (summary: string | null | undefined): Pick<SummaryItem, 'summary' | 'summaryCut'> => {
+  if (!summary || summary.length <= LIST_SUMMARY_MAX) return { summary }
+  // A cut inside a surrogate pair leaves half a character, so drop that half.
+  const start = summary.slice(0, LIST_SUMMARY_MAX).replace(/[\uD800-\uDBFF]$/, '')
+  return { summary: `${start}…`, summaryCut: true }
+}
+
 // Every branch carries `cursor`, because a list read is the ONE seam that
 // advances the probe cursor. If a branch could omit it, a client refreshing into
 // that branch would have to keep its old cursor and would re-report an arrival
@@ -528,7 +544,7 @@ export async function computeUnreadSummary(opts: {
         return {
           id: String(item.id),
           title: item.title ?? '',
-          summary: item.summary,
+          ...listSummary(item.summary),
           url: item.url,
           publishedAt: item.publishedAt,
           createdAt: item.createdAt,

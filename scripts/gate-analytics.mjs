@@ -99,7 +99,7 @@ const SETTLE_MS = 1200
 // its own event.
 const EXPECTED_EVENTS = ['demo_save', 'demo_start', 'feed_added', 'save_created', 'waitlist_submit']
 const EXPECTED_CALL_SITES = [
-  'src/app/_frontend/demo.tsx',
+  'src/app/_frontend/DemoPage.tsx',
   'src/app/_frontend/reader.tsx',
   'src/components/MarketingBlocks.tsx',
   // `feed_added` MOVED HERE from `AddFeedDialog.tsx` when the add became a
