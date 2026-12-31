@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { buildConfig, createDatabaseAdapter, createPayloadRequest, getPayload } from 'payload'
+import { buildConfig, createDatabaseAdapter, createPayloadRequest, getPayload, handleEndpoints } from 'payload'
 import type { DatabaseAdapter, Payload, PayloadRequest, Where } from 'payload'
 
 import { CaptureTemplates } from '../collections/CaptureTemplates'
@@ -75,6 +75,13 @@ export const countingPayload = async (seed: Rows) => {
       const row = matching(args)[0]
       return row ? structuredClone(Object.assign(row, structuredClone(args.data))) : null
     },
+    deleteOne: async (args: Args) => {
+      commands.push(`delete ${args.collection}`)
+      const row = matching(args)[0]
+      if (!row) return null
+      rows[args.collection] = rows[args.collection].filter((other) => other !== row)
+      return pick(row, args.select)
+    },
     // Payload's document locks, which every update clears, and its version history.
     deleteMany: async ({ collection }: Args) => {
       commands.push(`delete ${collection}`)
@@ -89,9 +96,10 @@ export const countingPayload = async (seed: Rows) => {
     },
   }
 
+  // One instance for each call, or `getPayload` hands every test the first one.
+  const key = randomUUID()
   const payload = await getPayload({
-    // One instance for each call, or `getPayload` hands every test the first one.
-    key: randomUUID(),
+    key,
     config: buildConfig({
       secret: 'counting-payload',
       telemetry: false,
@@ -116,10 +124,23 @@ export const countingPayload = async (seed: Rows) => {
   const as = (user: { id: string; role: string }): Promise<PayloadRequest> =>
     createPayloadRequest({ payload, user: { ...user, collection: 'users' } as unknown as User })
 
+  /** A `fetch` that Payload's own REST routes answer, signed in as `user`. */
+  const rest = (user: { id: string; role: string }): typeof fetch => {
+    payload.authStrategies = [
+      { name: 'test', authenticate: () => ({ user: { ...user, collection: 'users' } as unknown as User }) },
+    ]
+    return (input, init) =>
+      handleEndpoints({
+        config: payload.config,
+        payloadInstanceCacheKey: key,
+        request: new Request(new URL(String(input), 'http://localhost'), init),
+      })
+  }
+
   /** The reads of this app's own rows, without the ones Payload does for its version history. */
   const reads = () => commands.filter((command) => /^(find|count) \S+$/.test(command))
 
-  return { payload, rows, commands, reads, loaded, as }
+  return { payload, rows, commands, reads, loaded, as, rest }
 }
 
 /** Two readers. `follower` follows the feed that holds the one item, and `stranger` follows none. */
