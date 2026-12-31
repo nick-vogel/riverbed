@@ -163,14 +163,32 @@ const outcomeRow = () => db.collection('refresh-outcomes').findOne({ user: { $in
 const feedDoc = await db.collection('feeds').findOne({ url: FIXTURE_URL })
 const feedKey = feedDoc?._id
 
-const waitTerminal = async (timeoutMs = 60_000) => {
+/** Wait for the kick to end. With a `jobId`, for that kick and no other. */
+const waitTerminal = async ({ jobId, timeoutMs = 60_000 } = {}) => {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     const o = await outcomeRow()
-    if (o && o.status && o.status !== 'pending') return o.status
+    if (o && o.status && o.status !== 'pending' && (!jobId || String(o.jobId) === jobId)) return o.status
     await sleep(100)
   }
   return null
+}
+
+/**
+ * Watch for the next kick, and return a wait for its job to end. Call it before the tap.
+ *
+ * A case that starts another kick must not hand over while that job is still to come. The
+ * next case frees the feed's claim and clears the outcome row. A late job then takes the
+ * claim, the next case's own kick ends `all-throttled`, and there is no failure to show
+ * (riverbed#125).
+ */
+const nextKick = (label) => {
+  const answered = page.waitForResponse('**/app-feeds/kick-refresh', { timeout: 60_000 })
+  return async () => {
+    const { jobId } = await (await answered).json()
+    const ended = await waitTerminal({ jobId })
+    assert(ended !== null, `${label} teardown: its own kick ended before the next case (got ${ended})`)
+  }
 }
 
 const refreshBtn = page.getByTestId('refresh-scope')
@@ -435,7 +453,7 @@ if (appearedAt !== null) {
 // It obeys the SAME band — the amendment is about the button's label, not about
 // which failure wrote it, so a message exempt from the ceiling would rebuild the
 // rejected behaviour on the other path.
-await waitTerminal(20_000) // let case 3's kick settle so it cannot interleave
+await waitTerminal({ timeoutMs: 20_000 }) // let case 3's kick settle so it cannot interleave
 await page.route('**/app-feeds/kick-refresh', (route) => route.fulfill({ status: 500, body: '{"ok":false}' }))
 let routeFired = 0
 page.on('response', (r) => {
@@ -510,12 +528,14 @@ await page.unroute('**/app-feeds/kick-refresh')
   await page.locator('[data-testid="feed-row-menu-trigger"]').first().click()
   const perFeed = page.locator('[data-testid="refresh-feed-row"]').first()
   assert((await perFeed.count()) > 0, 'case 5: the per-feed Refresh control is reachable')
+  const kickEnded = nextKick('case 5')
   await perFeed.click()
   await sleep(600) // inside the held enqueue, long before it can resolve
   const duringKick = await warningText()
   const marginMs = standingAt === null ? null : Date.now() - standingAt
   await sleep(2_200)
   await page.unroute('**/app-feeds/kick-refresh', holdKick)
+  await kickEnded()
 
   assert(heldKicks > 0, `case 5: the enqueue was actually held (${heldKicks}) — without this the window does not exist`)
   // Same margin discipline as case 3, and it matters more here: this path adds
@@ -618,6 +638,7 @@ await page.unroute('**/app-feeds/kick-refresh')
     }
   }
   await page.route('**/app-reader/unread**', holdRead)
+  const kickEnded = nextKick('case 6')
   await refreshBtn.click()
   await sleep(800)
   assert(await isRefreshing(), 'case 6: the read is in flight (the button is disabled) before the failure is delivered')
@@ -695,6 +716,7 @@ await page.unroute('**/app-feeds/kick-refresh')
     `case 6 teardown: the held read released before the route was torn down (holdReleased=${holdReleased})`,
   )
   await page.unroute('**/app-reader/unread**', holdRead)
+  await kickEnded()
 }
 
 // CASE 7 — A TAP WHOSE ENQUEUE FAILS RENDERS ITS WARNING EVEN WITH ONE STANDING.
