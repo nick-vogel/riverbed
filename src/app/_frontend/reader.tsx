@@ -555,6 +555,8 @@ function ReaderPage() {
   const [listReads, setListReads] = useState(0)
   const staleListNoticesRef = useRef(new Set<string | number>())
   const newestReadRef = useRef<Promise<UnreadItem[] | null>>(Promise.resolve(null))
+  // Whether the newest list read is still waiting for its answer.
+  const listReadOpenRef = useRef(false)
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
   const [loaded, setLoaded] = useState(Boolean(initialUnread))
@@ -1238,6 +1240,7 @@ function ReaderPage() {
     const feed = selectedFeedRef.current
     const folder = selectedFolderRef.current
     if (dropRead) dropReadRef.current = true
+    listReadOpenRef.current = true
     marksReadMayMissRef.current = new Set(autoMarksInFlightRef.current)
     // The URL is built inside the adapter now; the SEQUENCING stays here,
     // because `loadSeqRef` is this component's state and the fixture adapter
@@ -1252,6 +1255,7 @@ function ReaderPage() {
         // whether anything arrived, and reading `items` back out of state after
         // the await would hand it the pre-read snapshot its own closure captured.
         if (seq !== loadSeqRef.current) return null
+        listReadOpenRef.current = false
         const fresh: UnreadItem[] = j?.items ?? []
         const sorted = j?.folders ? sortFolders(j.folders) : null
         const refresh = dropReadRef.current
@@ -1294,8 +1298,11 @@ function ReaderPage() {
         return fresh
       })
       .catch((err: unknown) => {
-        // No later read clears the read articles for a refresh this one overtook.
-        if (seq === loadSeqRef.current) dropReadRef.current = false
+        if (seq === loadSeqRef.current) {
+          listReadOpenRef.current = false
+          // No later read clears the read articles for a refresh this one overtook.
+          dropReadRef.current = false
+        }
         throw err
       })
     newestReadRef.current = read
@@ -3148,7 +3155,9 @@ function ReaderPage() {
   // The sheet branch defers (AC 15) and the swipe branch removes nothing at all,
   // leaving that to `finishExit`, which carries the advance for the swipe path.
   // See `advanceSelectionPastRemoved`.
-  const mark = async (itemId: string, action: MarkAction, source: 'manual' | 'auto' = 'manual') => {
+  //
+  // `feedId` names the feed of an item that is on no list any more, so that its count moves.
+  const mark = async (itemId: string, action: MarkAction, source: 'manual' | 'auto' = 'manual', feedId?: string) => {
     // KEY is route + entity id. The field group is constant for marks, so it
     // adds nothing here — but never the route alone, or a read on item A would
     // suppress a read on item B, which is the rapid-flick sequence Story 1
@@ -3185,7 +3194,7 @@ function ReaderPage() {
         // The feed id is read before any list mutation below removes the row.
         markedFeedId =
           itemsRef.current.find((i) => i.id === itemId)?.feedId ??
-          (openItem?.id === itemId ? openItem.feedId : undefined)
+          (openItem?.id === itemId ? openItem.feedId : feedId)
 
         countDelta = markCountDelta(wasRead, action)
         if (markedFeedId && countDelta !== 0) adjustUnreadCount(markedFeedId, countDelta)
@@ -3283,10 +3292,11 @@ function ReaderPage() {
         // Reconciled, not blind: only undo the read-state write if it is still
         // the value this call wrote. A refetch or another writer that has since
         // moved it owns it now.
-        setStateById((prev) => {
-          if (prev[itemId]?.readAt !== optimisticReadAt) return prev
-          return { ...prev, [itemId]: { readAt: priorReadAt } }
-        })
+        const putReadStateBack = (prev: typeof stateById) =>
+          prev[itemId]?.readAt === optimisticReadAt ? { ...prev, [itemId]: { readAt: priorReadAt } } : prev
+        // The mirror moves too: a refused Undo reads it before the next render.
+        stateByIdRef.current = putReadStateBack(stateByIdRef.current)
+        setStateById(putReadStateBack)
 
         if (deferredRemoval) pendingSheetRemovalRef.current.delete(itemId)
         if (badgedJustMarked) {
@@ -3328,8 +3338,11 @@ function ReaderPage() {
         // optimistic toast without `mark` growing a parameter — see the toast
         // in `markReadWithUndo`. `toast.error` is a type-setting variant, which
         // is what makes the merge take at all.
+        //
+        // Not for an Undo: pressing it closed that toast, and sonner drops a new one
+        // with the same id for 200 ms after that.
         toast.error('Could not update that item', {
-          id: `mark-${itemId}`,
+          id: action === 'undo' ? `undo-${itemId}` : `mark-${itemId}`,
           // The merge is shallow, so an omitted `action` would leave the swipe
           // toast's Undo button sitting on an error for a mark that never
           // landed.
@@ -3384,7 +3397,40 @@ function ReaderPage() {
       console.error('markReadWithUndo failed', thrown)
     }
   }
+
+  /**
+   * Undo on a swipe (riverbed#111). The notice still holds the row, so it goes back in
+   * its place at once and no list is read.
+   *
+   * THE RELOAD STAYS WHEN A LIST READ OVERLAPPED THE SWIPE OR THE UNDO. That read may
+   * have been answered without one of the two marks, and then it drops the row or
+   * writes counts that miss it. It also stays for a feed that is not in the sidebar.
+   *
+   * @param swipeIsClean whether the swipe landed with no list read around it.
+   */
+  const undoSwipe = async (item: UnreadItem, swipeIsClean: () => boolean) => {
+    const seq = loadSeqRef.current
+    const placeNow = !listReadOpenRef.current && foldersRef.current.some((f) => f.feeds.some((x) => x.feedId === item.feedId))
+    // `mark` paints before it returns, so the row and its read state change together.
+    const undone = mark(item.id, 'undo', 'manual', item.feedId)
+    if (placeNow) {
+      const next = restoreRemovedRow(itemsRef.current, [item], item.id, false)
+      if (next !== itemsRef.current) replaceItems(next, { refresh: false, restored: item.id })
+    }
+    const { ok } = await undone
+    // Refused, so the row goes again. Not when something else marked it unread since, and
+    // not when a later mark is what holds it on the list.
+    if (!ok && stateByIdRef.current[item.id]?.readAt && !staysWhenRead(item)) {
+      if (selectedIdRef.current === item.id) advanceSelectionPastRemoved(item.id)
+      removeItems([item.id])
+    }
+    if (!placeNow || seq !== loadSeqRef.current || !swipeIsClean()) await loadUnreadQuietly({ restored: item.id })
+  }
+
   const markReadWithUndoInner = async (item: UnreadItem, seeded: ExitRecord | undefined) => {
+    const seqAtSwipe = loadSeqRef.current
+    const readOpenAtSwipe = listReadOpenRef.current
+    let clean = false
     // Sliced by code point: a plain `.slice(0, 40)` can cut an emoji in half and
     // leave a replacement character in the confirmation. Splitting surrogate
     // pairs has already shipped twice in this codebase.
@@ -3414,14 +3460,7 @@ function ReaderPage() {
       action: {
         label: 'Undo',
         onClick: () => {
-          void (async () => {
-            // `mark` clears readAt but never re-adds a row it removed — the
-            // in-row Undo button only exists while the row is still on screen.
-            // A swiped row is gone, so the scope has to be refetched or Undo
-            // silently does nothing visible.
-            await mark(item.id, 'undo')
-            await loadUnreadQuietly({ restored: item.id })
-          })()
+          void undoSwipe(item, () => clean) // it reports its own failure, and nothing here waits for it
         },
       },
     })
@@ -3430,6 +3469,7 @@ function ReaderPage() {
     // this returns; awaiting it here only keeps the failure path ordered behind
     // the toast it needs to replace.
     const outcome = await mark(item.id, 'read')
+    clean = outcome.ok && !readOpenAtSwipe && seqAtSwipe === loadSeqRef.current
     // AC 5's second writer. `mark` already returns the outcome, so the swipe
     // path needs no new plumbing to learn it.
     //

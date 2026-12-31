@@ -64,6 +64,8 @@ let mode: 'river' | 'triage'
 /** What the server holds: every article, and which ones are read. */
 let stored: Article[]
 let readOnServer: Set<string>
+/** The feeds that were unsubscribed from. */
+let left: Set<string>
 /** The most rows one answer carries, as the real route caps All at 500. */
 let cap: number
 let marks: { itemId: string; action: string }[]
@@ -88,7 +90,7 @@ const page = (feed: string | null) => {
       folderId: null,
       folderName: '',
       folderUnread: all.length,
-      feeds: [1, 2].map((n) => ({
+      feeds: [1, 2].filter((n) => !left.has(`feed-${n}`)).map((n) => ({
         feedId: `feed-${n}`,
         subscriptionId: `sub-${n}`,
         feedTitle: `Outlet ${n}`,
@@ -244,6 +246,7 @@ const serveUnsubscribe = () => {
   routes['/api/subscriptions'] = () => Response.json({ docs: [{ id: 'sub-1', feed }] })
   routes['/api/subscriptions/sub-1'] = () => {
     stored = stored.filter((a) => a.feedId !== 'feed-1')
+    left.add('feed-1')
     return Response.json({ ok: true })
   }
 }
@@ -259,6 +262,7 @@ beforeEach(() => {
   mode = 'river'
   stored = Array.from({ length: 36 }, (_, i) => article(`a${i}`, 600 - i * 5, i % 2 ? 2 : 1))
   readOnServer = new Set()
+  left = new Set()
   cap = 500
   marks = []
   answerMark = applyMark
@@ -854,5 +858,302 @@ describe('the articles read by scrolling', () => {
     expect(onScreen().slice(0, 2)).toEqual(['a5', 'a6'])
     expect(onScreenAt('a5')).toBe(0)
     expect(above()).toContain('a4')
+  })
+})
+
+// riverbed#111. The notice still holds the article, so Undo puts that one back and reads
+// no list, unless a list read overlapped the swipe or the Undo.
+describe('Undo on a swipe', () => {
+  const ROW = ROW_HEIGHTS.list.comfortable
+  let listReads: number
+  /** Answers for the marks that are on their way, oldest first. */
+  let waiting: { accept: () => Promise<void>; refuse: () => Promise<void> }[]
+
+  beforeEach(() => {
+    listReads = 0
+    waiting = []
+    const send = globalThis.fetch
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      if (String(input).includes('/app-reader/unread')) listReads += 1
+      return send(input, init)
+    })
+  })
+
+  const holdMarks = () => {
+    answerMark = (itemId, action) =>
+      new Promise((resolve) => {
+        const settle = (answer: () => Response) => async () => {
+          resolve(answer())
+          await advance(50)
+        }
+        waiting.push({ accept: settle(() => applyMark(itemId, action)), refuse: settle(() => Response.json({ ok: false }, { status: 500 })) })
+      })
+  }
+  /** Holds every list read from here on. An answer is what the server had when it was asked. */
+  const holdLists = () => {
+    const held: (() => Promise<void>)[] = []
+    answerList = (url) => {
+      const answer = Response.json(page(url.searchParams.get('feed')))
+      return new Promise((resolve) =>
+        held.push(async () => {
+          resolve(answer)
+          await advance(50)
+        }),
+      )
+    }
+    return held
+  }
+  /** Presses Undo in the notice about `id`. One frame passes, and no answer arrives with `holdMarks`. */
+  const undo = async (id: string) => {
+    const notice = [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')].find((el) => el.textContent!.includes(`"Article ${id}"`))!
+    fireEvent.click(notice.querySelector('[data-action]')!)
+    await advance(16)
+  }
+  const swipeThenHold = async (id: string) => {
+    await swipeLeft(id)
+    expect(card(id)).toBeUndefined()
+    listReads = 0
+    holdMarks()
+  }
+  const number = (el: HTMLElement | null) => Number(el?.textContent?.replace(/[()]/g, '') || 0)
+  const counts = () => ({
+    all: number(screen.queryByTestId('all-unread-count')),
+    feeds: screen.getAllByTestId('feed-unread-count').map(number),
+    header: number(screen.queryByTestId('scope-strip-count')),
+  })
+  const FULL = { all: 36, feeds: [18, 18], header: 36 }
+
+  it('puts the article back in its place before the server answers, and reads no list', async () => {
+    await mount()
+    await swipeThenHold('a2')
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
+
+    await undo('a2')
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(isDimmed('a2')).toBe(false)
+    expect(counts()).toEqual(FULL)
+
+    await waiting[0].accept()
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(counts()).toEqual(FULL)
+    expect(readOnServer.has('a2')).toBe(false)
+    expect(listReads).toBe(0)
+  })
+
+  it('takes the article out again when the server refuses, and puts the counts back', async () => {
+    await mount()
+    await swipeThenHold('a2')
+    await undo('a2')
+    expect(card('a2')).toBeDefined()
+    await waiting[0].refuse()
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a3'])
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
+    await advance(1_000)
+    expect(document.body.textContent).toContain('Could not update that item')
+    expect(listReads).toBe(0)
+  })
+
+  it('leaves the screen where it was before a refused Undo', async () => {
+    await mount()
+    await scrollTo(5 * ROW)
+    await swipeThenHold('a5')
+    await undo('a5')
+    expect(onScreenAt('a5')).toBe(0)
+    await waiting[0].refuse()
+    expect(onScreen()[0]).toBe('a6')
+    expect(onScreenAt('a6')).toBe(0)
+  })
+
+  it('hands the keyboard selection on when a refused Undo takes the selected article', async () => {
+    await mount()
+    await swipeThenHold('a0')
+    await undo('a0')
+    fireEvent.keyDown(document.body, { key: 'k' })
+    await advance(50)
+    const selected = () => cards().find((el) => el.getAttribute('aria-selected') === 'true')?.dataset.itemId
+    expect(selected()).toBe('a0')
+    await waiting[0].refuse()
+    expect(selected()).toBe('a1')
+  })
+
+  it('keeps the article after a refusal when a second Undo has marked it unread since', async () => {
+    await mount()
+    await swipeThenHold('a2')
+    await undo('a2')
+    await advance(300)
+    await swipeLeft('a2')
+    await undo('a2')
+    await waiting[0].refuse()
+    expect(card('a2')).toBeDefined()
+    expect(isDimmed('a2')).toBe(false)
+    await waiting[1].accept()
+    await waiting[2].accept()
+    await advance(1_000)
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+    expect(counts()).toEqual(FULL)
+  })
+
+  it.each([
+    ['first swiped, first undone', ['a1', 'a2']],
+    ['last swiped, first undone', ['a2', 'a1']],
+  ])('puts two articles back in order: %s', async (_name, order) => {
+    await mount()
+    await swipeLeft('a1')
+    await swipeThenHold('a2')
+    for (const id of order) await undo(id)
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(counts()).toEqual(FULL)
+    await waiting[1].refuse()
+    await waiting[0].accept()
+    expect(mounted().slice(0, 3)).toEqual(['a0', order[0], 'a3'])
+    expect(counts().all).toBe(35)
+    expect(listReads).toBe(0)
+  })
+
+  it('counts an article whose feed is no longer the one on screen, and shows it back in All', async () => {
+    await mount()
+    await swipeLeft('a1')
+    await click(screen.getByTitle('Outlet 1'))
+    listReads = 0
+    await undo('a1')
+    expect(card('a1')).toBeUndefined()
+    expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
+    expect(listReads).toBe(0)
+    await click(screen.getByTestId('feed-row-all'))
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+  })
+
+  it('puts back the last article of an answer that stopped at the limit', async () => {
+    cap = 6
+    await mount()
+    await swipeThenHold('a5')
+    await undo('a5')
+    expect(mounted()).toEqual(['a0', 'a1', 'a2', 'a3', 'a4', 'a5'])
+    await waiting[0].accept()
+    expect(mounted()).toEqual(['a0', 'a1', 'a2', 'a3', 'a4', 'a5'])
+    expect(counts()).toEqual(FULL)
+  })
+
+  it('puts back the only article of the list', async () => {
+    stored = stored.slice(0, 1)
+    await mount()
+    await swipeLeft('a0')
+    expect(list()).toBeNull()
+    holdMarks()
+    await undo('a0')
+    expect(mounted()).toEqual(['a0'])
+  })
+
+  it.each(['before', 'after'])('keeps the article when a list read from before the Undo answers %s the server has the Undo', async (when) => {
+    await mount()
+    await swipeThenHold('a2')
+    const lists = holdLists()
+    await startAdd()
+    const open = lists.length - 1
+    await undo('a2')
+    if (when === 'before') await lists[open]()
+    await waiting[0].accept()
+    expect(lists).toHaveLength(open + 2)
+    await lists[open + 1]()
+    if (when === 'after') await lists[open]()
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(isDimmed('a2')).toBe(false)
+    expect(counts()).toEqual(FULL)
+  })
+
+  it('counts right in one feed when a list read was open at the Undo', async () => {
+    await mount()
+    await click(screen.getByTitle('Outlet 1'))
+    await swipeThenHold('a2')
+    const lists = holdLists()
+    await startAdd()
+    await undo('a2')
+    await waiting[0].accept()
+    for (const answer of lists) await answer()
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a2', 'a4'])
+    expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
+  })
+
+  it('brings the article back when a list read that started after the Undo missed it', async () => {
+    await mount()
+    await swipeThenHold('a2')
+    await undo('a2')
+    expect(card('a2')).toBeDefined()
+    await startAdd()
+    await waiting[0].accept()
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(counts()).toEqual(FULL)
+  })
+
+  it('counts right when a list read answered without the swipe', async () => {
+    await mount()
+    const lists = holdLists()
+    await startAdd()
+    await swipeLeft('a2')
+    await lists.at(-1)!()
+    answerList = null
+    holdMarks()
+    await undo('a2')
+    expect(isDimmed('a2')).toBe(false)
+    await waiting[0].accept()
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(counts()).toEqual(FULL)
+  })
+
+  it('counts right when a list read came and went while the swipe was on its way', async () => {
+    await mount()
+    holdMarks()
+    await swipeLeft('a2')
+    await startAdd()
+    await waiting[0].accept()
+    expect(card('a2')).toBeUndefined()
+    await undo('a2')
+    expect(isDimmed('a2')).toBe(false)
+    await waiting[1].accept()
+    expect(counts()).toEqual(FULL)
+  })
+
+  it('puts the article back at once after a list read that failed', async () => {
+    await mount()
+    await swipeThenHold('a2')
+    answerList = () => new Response('no', { status: 502 })
+    await startAdd()
+    await undo('a2')
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+  })
+
+  it('keeps the article after a refusal when it was read by scrolling since', async () => {
+    await mount()
+    await swipeThenHold('a2')
+    await undo('a2')
+    await look()
+    await scrollTo(5 * ROW + 20)
+    await waiting[0].refuse()
+    expect(card('a2')).toBeDefined()
+    expect(isDimmed('a2')).toBe(true)
+  })
+
+  it('keeps the article when the server refused the swipe and then the Undo', async () => {
+    await mount()
+    holdMarks()
+    await swipeLeft('a2')
+    await undo('a2')
+    await waiting[0].refuse()
+    await waiting[1].refuse()
+    expect(mounted().slice(0, 4)).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(counts()).toEqual(FULL)
+  })
+
+  it('does not bring back an article of a feed that was left since', async () => {
+    await mount()
+    await swipeLeft('a2')
+    serveUnsubscribe()
+    await click(screen.getByTestId('manage-feeds-link'))
+    await click(screen.getByTestId('unsubscribe'))
+    await advance(100)
+    await click(screen.getByTestId('feed-row-all'))
+    holdMarks()
+    await undo('a2')
+    expect(onScreen().slice(0, 2)).toEqual(['a1', 'a3'])
   })
 })

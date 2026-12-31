@@ -1716,11 +1716,10 @@ if (idSub) {
   )
   markMode = 'pass'
 
-  // --- AC 6, both paths. `markReadWithUndo`'s Undo calls `mark(id, 'undo')`
-  // then `loadUnread()`, and `loadUnread` bumps the list generation, so the
-  // restore comes from the refetch rather than from `restoreRemovedRow`. Driven
-  // BEFORE and AFTER the exit completes because the two take different paths and
-  // only one of them was ever exercised.
+  // --- AC 6, both paths. Undo puts the row that its notice holds back through
+  // `restoreRemovedRow`, and reads no list (riverbed#111). Driven BEFORE and AFTER
+  // the exit completes because the two take different paths: before it, the row is
+  // still listed and there is nothing to put back.
   await freshList()
   markMode = 'hold'
   const undoEarlyRow = p5.locator('[data-testid="unread-item"]').first()
@@ -1735,6 +1734,8 @@ if (idSub) {
   const undoEarly = p5.locator('[data-sonner-toast] button:has-text("Undo")')
   assert((await undoEarly.count()) === 1, 'AC 6 (before): the post-swipe toast offers Undo mid-exit')
   await undoEarly.click()
+  // The Undo is sent once the read has its answer, so it must not be parked too.
+  markMode = 'pass'
   releaseAll()
   await sleep(2000)
   assert(
@@ -1760,12 +1761,53 @@ if (idSub) {
   )
   const undoLate = p5.locator('[data-sonner-toast] button:has-text("Undo")')
   assert((await undoLate.count()) === 1, 'AC 6 (after): the toast still offers Undo once the row has gone')
+  const allCount = async () => Number(await p5.locator('[data-testid="scope-strip-count"]').textContent().then((t) => t.replace(/[()]/g, '')))
+  const countBeforeUndo = await allCount()
+  let undoListReads = 0
+  const countListReads = (request) => {
+    if (request.url().includes('/app-reader/unread')) undoListReads += 1
+  }
+  p5.on('request', countListReads)
+  markMode = 'hold'
   await undoLate.click()
-  await sleep(2000)
+  await sleep(500)
   assert(
-    (await listed(undoLateId)) === 1,
-    'AC 6 (after the exit completes): Undo brings the row back, via loadUnread\'s refetch',
+    held.length === 1 && (await listed(undoLateId)) === 1,
+    'AC 6 (after the exit completes): Undo brings the row back from its notice, before the server answers',
   )
+  assert(
+    (await p5.locator('[data-testid="unread-item"]').first().getAttribute('data-item-id')) === undoLateId,
+    'AC 6 (after): and in its old place, at the top of the list',
+  )
+  releaseAll()
+  await sleep(1500)
+  assert((await listed(undoLateId)) === 1, 'AC 6 (after): the row stays once the server has the Undo')
+  assert(undoListReads === 0, `AC 6 (after): and Undo reads no list (saw ${undoListReads} reads)`)
+  assert((await allCount()) === countBeforeUndo + 1, `AC 6 (after): the count goes up by one (${countBeforeUndo} -> ${await allCount()})`)
+
+  // --- riverbed#111: an Undo that the server refuses.
+  await freshList()
+  markMode = 'pass'
+  const refusedRow = p5.locator('[data-testid="unread-item"]').first()
+  const refusedId = await refusedRow.getAttribute('data-item-id')
+  await dragHold(refusedRow, -1)
+  await endTouch()
+  await sleep(1400)
+  const countBeforeRefusal = await allCount()
+  markMode = 'hold-500'
+  await p5.locator('[data-sonner-toast] button:has-text("Undo")').click()
+  await sleep(50)
+  assert((await listed(refusedId)) === 1, 'refused Undo precondition: the row is back while the request is on its way')
+  releaseAll()
+  await sleep(1500)
+  assert((await listed(refusedId)) === 0, 'refused Undo: the row leaves the list again')
+  assert((await allCount()) === countBeforeRefusal, `refused Undo: and the count is what it was (${countBeforeRefusal} -> ${await allCount()})`)
+  assert(
+    (await p5.locator('[data-sonner-toast][data-type="error"]').count()) === 1,
+    'refused Undo: the error shows, although the pressed notice was still closing',
+  )
+  markMode = 'pass'
+  p5.off('request', countListReads)
 
   await ctx5.close()
 }
