@@ -1191,6 +1191,28 @@ describe('a page that carries only the start of the list', () => {
     })
   })
 
+  it.each([
+    ['leaves them out when the marks work', true, ['a4', 'a6', 'a8']],
+    ['puts them back unread when the marks fail', false, ['a0', 'a2', 'a4']],
+  ])('opens a feed at the second try without the articles read by scrolling, and %s', async (_what, works, top) => {
+    const waiting: (() => void)[] = []
+    answerMark = (itemId, action) =>
+      new Promise((resolve) => waiting.push(() => resolve(works ? applyMark(itemId, action) : Response.json({ ok: false }, { status: 500 }))))
+    await open()
+    await scrollTo(3 * ROW + 20)
+    await click(screen.getByTitle('Outlet 1'))
+    reads[1].fail()
+    await advance(1_500)
+    expect(reads).toHaveLength(3)
+    reads[2].early()
+    await settle()
+    expect(mounted().slice(0, 3)).toEqual(['a4', 'a6', 'a8'])
+    waiting.splice(0).forEach((answer) => answer())
+    await settle()
+    expect(mounted().slice(0, 3)).toEqual(top)
+    expect(mounted().some(isDimmed)).toBe(false)
+  })
+
   it.each(['early', 'late'] as const)('counts the articles read by scrolling once when the server read the list %s', async (when) => {
     await open()
     await scrollTo(4 * ROW + 20)

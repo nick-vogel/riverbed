@@ -4194,6 +4194,7 @@ function ReaderPage() {
     shownScopeRef.current = listScopeKey
     putAboveRef.current.clear()
     readClearsRef.current += 1
+    for (const late of lateMarksRef.current.values()) if (late.read) late.removed = true
     setItems((prev) => prev.filter((i) => !staysWhenRead(i)))
   }, [listScopeKey])
 
