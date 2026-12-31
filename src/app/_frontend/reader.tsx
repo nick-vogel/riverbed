@@ -1355,6 +1355,7 @@ function ReaderPage() {
   // reload. The next unscoped loadUnread() reconciles to the server's real
   // counts, so any drift self-heals. A no-op if the feed isn't in view.
   const adjustUnreadCount = (feedId: string, delta: number) => {
+    if (!foldersRef.current.some((f) => f.feeds.some((x) => x.feedId === feedId))) return
     setFolders((prev) =>
       prev.map((f) => {
         if (!f.feeds.some((x) => x.feedId === feedId)) return f
@@ -2404,8 +2405,18 @@ function ReaderPage() {
     void moveFeed(dragged.subscriptionId, targetFolderId)
   }
 
-  /** A feed the user left takes its rows with it, the read ones too. */
+  /** A feed the user left takes its rows with it, the read ones too, and its place and count in the sidebar. */
   const removeFeedRows = (feedId: string) => {
+    const leaving = foldersRef.current.flatMap((f) => f.feeds).find((x) => x.feedId === feedId)
+    if (leaving) {
+      adjustUnreadCount(feedId, -leaving.unreadCount)
+      const withoutFeed = (rows: FolderRow[]) =>
+        rows
+          .map((f) => ({ ...f, feeds: f.feeds.filter((x) => x.feedId !== feedId) }))
+          .filter((f) => f.folderId !== null || f.feeds.length > 0)
+      foldersRef.current = withoutFeed(foldersRef.current)
+      setFolders(withoutFeed)
+    }
     for (const [id, row] of heldBackRef.current) if (row.feedId === feedId) heldBackRef.current.delete(id)
     const next = itemsRef.current.filter((i) => i.feedId !== feedId)
     if (next.length === itemsRef.current.length) return

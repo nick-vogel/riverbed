@@ -1198,16 +1198,45 @@ describe('Undo on a swipe', () => {
     expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
   })
 
-  it('does not bring back an article of a feed that was left since', async () => {
-    await mount()
-    await swipeLeft('a2')
+  const leaveFeedOne = async () => {
     serveUnsubscribe()
     await click(screen.getByTestId('manage-feeds-link'))
     await click(screen.getByTestId('unsubscribe'))
     await advance(100)
+  }
+
+  it('does not bring back or count an article of a feed that was left since', async () => {
+    await mount()
+    await swipeLeft('a2')
+    await leaveFeedOne()
     await click(screen.getByTestId('feed-row-all'))
     holdMarks()
     await undo('a2')
     expect(onScreen().slice(0, 2)).toEqual(['a1', 'a3'])
+    expect(counts()).toEqual({ all: 18, feeds: [18], header: 18 })
+  })
+
+  it('does not bring back or count an article of a feed that was left when the list read after it failed', async () => {
+    await mount()
+    await swipeLeft('a2')
+    answerList = () => new Response('down', { status: 500 })
+    await leaveFeedOne()
+    await click(screen.getByTestId('feed-row-all'))
+    holdMarks()
+    await undo('a2')
+    expect(onScreen().slice(0, 2)).toEqual(['a1', 'a3'])
+    expect(counts()).toEqual({ all: 18, feeds: [18], header: 18 })
+  })
+
+  it('does not count an article of a feed that was left while another feed was on screen', async () => {
+    await mount()
+    await swipeLeft('a2')
+    await click(screen.getByTitle('Outlet 2'))
+    await leaveFeedOne()
+    await click(screen.getByTitle('Outlet 2'))
+    expect(counts()).toEqual({ all: 18, feeds: [18], header: 18 })
+    holdMarks()
+    await undo('a2')
+    expect(counts()).toEqual({ all: 18, feeds: [18], header: 18 })
   })
 })
