@@ -596,7 +596,7 @@ export async function computeUnreadSummary(
 
   if (opts.countsOnly) {
     if (feedIds.length === 0) return { ok: true, folders: [], totalUnread: 0 }
-    const actedItemIds = await readActedItemIds({ payload, req, user })
+    const actedItemIds = await (history ?? readActedItemIds({ payload, req, user }))
     return { ok: true, ...sidebarOf(await unreadCountsByFeed({ payload, req, feedIds, floorByFeed, actedItemIds })) }
   }
 
