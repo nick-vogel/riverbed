@@ -840,6 +840,8 @@ await page.unroute('**/app-feeds/kick-refresh')
       if (
         b !== null &&
         last !== null &&
+        // On a busy machine it can also stand still below the window, before it slides in.
+        b.y + b.height <= page.viewportSize().height &&
         Math.abs(b.y - last.y) < 0.5 &&
         Math.abs(b.x - last.x) < 0.5 &&
         Math.abs(b.height - last.height) < 0.5 &&
