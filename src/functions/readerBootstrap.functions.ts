@@ -130,7 +130,7 @@ export const getReaderBootstrapFn = createServerFn({ method: 'GET' })
     // Scoped seed: swap in the scope's items but keep the unscoped folders +
     // totalUnread for the sidebar. The list comes from the SAME query the
     // client's /app-reader/unread endpoint runs for this scope, so the seed is the
-    // start of what the mount revalidation brings — no reconcile flash.
+    // start of what the mount revalidation brings, with no reconcile flash.
     const scopeItems = 'listScopeItems' in base ? base.listScopeItems : undefined
     const items = effFeed || effFolder ? (scopeItems ?? []) : base.items
     // The cursor comes from the UNSCOPED summary even when the seed is scoped.
