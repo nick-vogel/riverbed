@@ -235,3 +235,17 @@ None.
 ## Verdict
 
 **Not ready to open a PR as-is.** Gate: fix **Finding 1 (MEDIUM)** (`.claude/rules/no-test-database.md` covering gates and `rest()` route-mount disclosure in `readerServerAdapter.reads.test.ts`, `pollFeedsReads.test.ts`, and `countingPayload.ts`) before opening the PR. Finding 2 (LOW) can be fixed in the same pass or tracked as a follow-up. All production read-reduction changes are verified sound; run the three live Mongo gates (`gate-kick-refresh.mjs`, `gate-outbox-doc.mjs`, `gate-outbox-view.mjs`) in a lane before merging.
+
+## Remediation: 2026-12-31
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `fcff5e4` riverbed#110 pre-PR review 1 finding 1: name the gates that cover Retry, Remove and a refresh | red to green: `git grep -n 'gate-outbox-view\|gate-kick-refresh'` over the three files found nothing before and matches in all three after | 18 lines, all in the three notes the finding asks for | proved by execution, no agent |
+| 2 (LOW) | not worked | none | none | deferred: this round covers MEDIUM and above |
+
+- **Gates checked in source:** `gate-outbox-view` clicks Retry and Remove, which call `clearSaveSyncError` and `deleteSave`. `gate-kick-refresh` posts to `/app-feeds/kick-refresh`, and its job calls `runScopeRefresh`. `gate-poll` runs the poll through the cron route. `gate-outbox-doc` acknowledges a save.
+- **Gates run:** `pnpm gate gate-outbox-view gate-kick-refresh gate-outbox-doc gate-poll gate-save gate-optimistic-mark` passed, 6 of 6, against this lane's server and database.
+- **Mailbox:** `pnpm mail:up` failed because Docker had no free network address range. The same compose service ran on Docker's default bridge network for this run, through a temporary override file outside the repo.
+- **One change from the recommended diff:** the note in `pollFeedsReads.test.ts` keeps the sentence that a poll ignores what its writes answer. The diff dropped it, and it is still the reason for the test.
+- **Checks after the fix:** `pnpm typecheck`, `pnpm lint`, `node scripts/gate-emdash-oracle.mjs` and `pnpm exec vitest run` (184 files, 2,616 tests) pass.
+- **Not checked:** CI on the new head, because the branch is not pushed.
