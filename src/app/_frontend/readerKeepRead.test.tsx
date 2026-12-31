@@ -1128,6 +1128,82 @@ describe('Undo on a swipe', () => {
     expect(counts()).toEqual(FULL)
   })
 
+  /** An All read answers without the swipe, then the reader opens feed 1. */
+  const swipeMissedByAllRead = async () => {
+    await mount()
+    const lists = holdLists()
+    await startAdd()
+    await swipeLeft('a2')
+    await lists.at(-1)!()
+    answerList = null
+    await click(screen.getByTitle('Outlet 1'))
+  }
+
+  it('counts right in one feed when an All read answered without the swipe', async () => {
+    await swipeMissedByAllRead()
+    await undo('a2')
+    await advance(100)
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a2', 'a4'])
+    expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
+  })
+
+  it('counts right in one feed when an All read answered without the Undo', async () => {
+    await mount()
+    await swipeThenHold('a2')
+    await undo('a2')
+    await startAdd()
+    await click(screen.getByTitle('Outlet 1'))
+    await waiting[0].accept()
+    await advance(100)
+    expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
+  })
+
+  it('counts right in one feed when the running add reads that feed again before the counts arrive', async () => {
+    await swipeMissedByAllRead()
+    let sendCounts = () => {}
+    answerList = (url) => {
+      if (url.searchParams.get('feed')) return null
+      const answer = Response.json(page(null))
+      return new Promise((resolve) => (sendCounts = () => resolve(answer)))
+    }
+    await undo('a2')
+    await nextPoll()
+    sendCounts()
+    await advance(50)
+    expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
+  })
+
+  it('does not let late counts replace those of a newer All read', async () => {
+    await swipeMissedByAllRead()
+    let sendCounts = () => {}
+    answerList = (url) => {
+      if (url.searchParams.get('feed')) return null
+      const answer = Response.json(page(null))
+      return new Promise((resolve) => (sendCounts = () => resolve(answer)))
+    }
+    await undo('a2')
+    answerList = null
+    readOnServer.add('a4')
+    await click(screen.getByTestId('feed-row-all'))
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
+    sendCounts()
+    await advance(50)
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
+  })
+
+  it('shows the article in one feed when the counts did not arrive, and counts right again in All', async () => {
+    await swipeMissedByAllRead()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    answerList = (url) => (url.searchParams.get('feed') ? null : new Response('down', { status: 500 }))
+    await undo('a2')
+    await advance(100)
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a2', 'a4'])
+    expect(logged).toHaveBeenCalledWith('loadCounts failed', expect.objectContaining({ status: 500 }))
+    answerList = null
+    await click(screen.getByTestId('feed-row-all'))
+    expect(counts()).toEqual(FULL)
+  })
+
   it('puts the article back at once after a list read that failed', async () => {
     await mount()
     await swipeThenHold('a2')

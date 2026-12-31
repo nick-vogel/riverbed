@@ -1637,9 +1637,12 @@ function ReaderPage() {
   }
 
   // The sidebar counts alone, for a scoped view: its own list read carries none.
-  const loadCounts = async () => {
+  const loadCounts = async (atSeq?: number) => {
     const page = await fetchUnread({ feed: null, folder: null })
     if (!page?.folders) throw new Error('the unread counts did not arrive')
+    // A newer read of one feed or folder brings no counts, so it does not make these old. One of All does.
+    const allIsShown = !selectedFeedRef.current && !selectedFolderRef.current
+    if (atSeq !== undefined && atSeq !== loadSeqRef.current && allIsShown) return
     const sorted = sortFolders(page.folders)
     setFolders(sorted)
     foldersRef.current = sorted
@@ -3445,7 +3448,13 @@ function ReaderPage() {
       if (selectedIdRef.current === item.id) advanceSelectionPastRemoved(item.id)
       removeItems([item.id])
     }
-    if (!placeNow || seq !== loadSeqRef.current || !swipeIsClean()) await loadUnreadQuietly({ restored: item.id })
+    if (!placeNow || seq !== loadSeqRef.current || !swipeIsClean()) {
+      const reload = loadUnreadQuietly({ restored: item.id })
+      if (selectedFeedRef.current || selectedFolderRef.current) {
+        await loadCounts(loadSeqRef.current).catch((err) => console.error('loadCounts failed', err))
+      }
+      await reload
+    }
   }
 
   const markReadWithUndoInner = async (item: UnreadItem, seeded: ExitRecord | undefined) => {
