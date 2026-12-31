@@ -41,6 +41,7 @@ export const REQUEST_GATES = [
   'gate-feed-cascade.mjs',
   'gate-waitlist.mjs',
   'gate-probe.mjs',
+  'gate-session-renewal.mjs',
   'gate-c-limits.mjs',
 ]
 

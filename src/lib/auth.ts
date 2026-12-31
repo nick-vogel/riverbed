@@ -3,6 +3,7 @@ import { mongodbAdapter } from 'better-auth/adapters/mongodb'
 import { createAuthMiddleware } from 'better-auth/api'
 import { passkey } from '@better-auth/passkey'
 import { emailOTP, magicLink } from 'better-auth/plugins'
+import { tanstackStartCookies } from 'better-auth/tanstack-start'
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 
@@ -163,6 +164,8 @@ export const auth = betterAuth({
       },
       disableSignUp: process.env.REGISTRATION_OPEN === 'false',
     }),
+    // Last, always. Sends the cookie of a session that `auth.api.getSession` renews (riverbed#139).
+    tanstackStartCookies(),
   ],
   databaseHooks: {
     user: {
