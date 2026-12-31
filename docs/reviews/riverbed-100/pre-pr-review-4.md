@@ -344,3 +344,26 @@ Branch delta `256172b..HEAD` adds or modifies no test files (Phase 4.5 skipped; 
 
 1. **Finding 1 (MEDIUM, Introduced)** must be fixed before merge: extract `runToExit` into `scripts/lib/run-child.mjs` and add the regression test in `scripts/lib/run-child.test.mjs` (plus `scripts/lib/repo-root.test.mjs` coverage) so the live CI keep-alive failure fixed in `271e6cd` is permanently guarded.
 2. **Finding 2 (MEDIUM, Pre-existing, untouched; `whole-surface-of-a-change`)** must be fixed before merge (or explicitly deferred to a follow-up ticket by Nick): move the three sibling gate scripts (`scripts/gate-reader-suite.mjs`, `scripts/gate-analytics.mjs`, `scripts/gate-features.mjs`) onto the same `runToExit` helper so the other three occurrences of the identical `fetch` -> sync spawn -> `fetch` defect are closed together.
+
+## Remediation: 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `bb0c519` riverbed#100 pre-PR review 4 finding 1: the keep-alive fix for the content gate had no test | red: with `runToExit` written on `spawnSync`, the keep-alive test in `scripts/lib/run-child.test.mjs` failed with `UND_ERR_SOCKET: other side closed`. Green after, and in 8 of 8 repeat runs. `finding-1-keepalive-regression-test.mjs` exits 0 | 0 new in `scripts/lib/run-child.mjs` (the "Not `spawnSync`" comment moved there with its code, and the file header now names `runChild`). 4 new in the test file | proved by execution, no agent |
+| 2 (MEDIUM) | `618ef6b` riverbed#100 pre-PR review 4 finding 2: three more gates blocked on a child between requests | red: the script scan in `scripts/lib/run-child.test.mjs` named exactly `gate-analytics.mjs`, `gate-features.mjs` and `gate-reader-suite.mjs`. Green after. `finding-2-sibling-sync-spawn.mjs` exits 0 | 0 new in the gates. 2 new in the test file | proved by execution, no agent |
+
+- **Seen on a real server:** with a member made to fail after 8 seconds, the reader suite from `bb0c519` reported `SERVER UNHEALTHY AT FAILURE: /reader → 0`. The one from `618ef6b` reported `→ 200` against the same server.
+- **Gates run on this lane's server:** `gate-content-restore.mjs`, `gate-features.mjs` (with the page present, on an empty database, and with its seed made to fail, which exits 1), and `gate-analytics.mjs` through `gate-reader-suite.mjs`. All as expected.
+- **Checks on `618ef6b`:** `pnpm exec vitest run` (168 files, 2,378 tests), `pnpm typecheck` and `pnpm lint` pass.
+- **Not run:** the other members of the reader suite, and CI on the new head, because the branch is not pushed.
+
+### Differences from the briefs
+
+- **One site the brief missed:** the comment at `scripts/_fixture-cleanup.mjs:36` said the reader suite uses `spawnSync`. Corrected in `618ef6b`.
+- **Two comments kept that the recommended diffs drop:** why the helper is not `spawnSync`, and why the purge call names its `cwd`. Both state a constraint the code does not show.
+- **No `try`/`catch` around `spawn` in `runToExit`:** a throw inside the promise already rejects it. The `ENOTDIR` test covers that.
+- **A child that cannot start:** the reader suite now stops with the spawn error, where `spawnSync` gave a null status and the suite recorded a failed member and went on. Brief 2 calls this intended for `gate-analytics.mjs` and does not mention the suite. Both ways the run is red.
+
+### Approach decisions, added
+
+- The script scan sits beside the `runToExit` tests and reads source text, as `scripts/lib/repo-root.test.mjs` does. It does not see a request made through a helper with another name, or a blocking child in a function called later.
