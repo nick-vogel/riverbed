@@ -380,3 +380,18 @@
 
 ## Verdict
 **Not ready to merge:** 2 MEDIUM breaks (Findings 1 and 2, both introduced) are merge blockers and must be fixed before merging. 4 LOW breaks (Finding 3 introduced; Findings 4, 5, and 6 pre-existing untouched) can ship as follow-ups.
+
+## Remediation: 2026-12-31
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `dd95265` riverbed#125 pre-PR review 3 finding 1 | red to green: 4 of the 5 new cases in `readerKeepRead.test.tsx` (the fifth pins an earlier read that worked and was green before), and the `Finding 1` repro case | 0 new lines, 1 extended to name `changed` | proved by execution; 3 mutants of the fix each fail at least one test |
+| 2 (MEDIUM) | `afaa2c3` riverbed#125 pre-PR review 3 finding 2 | red to green: both new cases in `readerKeepRead.test.tsx` (the marks work, the marks fail), and the `Finding 2` repro case | 0 | proved by execution |
+| 3 to 6 (LOW) | not worked | their 4 repro cases still fail | 0 | deferred: below MEDIUM, out of this pass |
+
+The repro config of this review therefore still exits 1, on the cases of Findings 3 to 6 alone. After both fixes: `readerKeepRead.test.tsx` passes with the 11 tests of `eda6e9d` in it, the 3 cases of the review 1 repro pass, the unit suite passes (189 files, 2,688 tests), and `pnpm typecheck`, `pnpm lint` and `gate-first-hundred` pass. Not run: `gate-cursor-clock`, `gate-kick-failure`, the rest of the reader suite, and the iPhone scroll check.
+
+## Approach decisions
+
+- A late mark counts against a list answer only while it is on its way, or when one worked since the newest list read was sent (`changed`). `loadUnread` resets `changed` for the marks still on their way. The review's diff had no reset: there, a Mark unread sent before a new read and refused after it kept the older read in force, and the count was one too low.
+- The scope-change layout effect sets `removed` on every late mark that is a read, without asking `staysWhenRead` for each row on screen. `dropReadRef` still resets when a read fails, so a failed Refresh keeps the read articles.
