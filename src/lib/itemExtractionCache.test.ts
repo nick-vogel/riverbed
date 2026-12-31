@@ -247,8 +247,8 @@ describe('clampExtractedHtml', () => {
       // Escaped in the stored HTML...
       expect(clamped).toContain('&lt;b&gt;')
       expect(clamped.slice(0, 200)).not.toContain('<b>')
-      // ...and readable as literal text once converted.
-      expect(convertArticleHtml(clamped)).toContain('<b>bold</b>')
+      // ...and still text, not a tag, once converted.
+      expect(convertArticleHtml(clamped)).toContain('\\<b>bold\\</b>')
     })
   })
 

@@ -74,7 +74,7 @@ assert(
 // files still reach the browser bundle, so BOTH are checked for purity — the
 // route no longer sources the markdown, but it must still never pull the
 // server-only converter in.
-const SERVER_ONLY_MODULES = ['articleToMarkdown', 'turndown']
+const SERVER_ONLY_MODULES = ['articleToMarkdown', 'turndown', 'noteCheck', 'settleNote', 'micromark']
 
 // ⚠ `reader.tsx` JOINED THIS LIST when it stopped hand-copying the defaults
 // (RVBD #115 part 4). It is browser-bundled and it now imports
