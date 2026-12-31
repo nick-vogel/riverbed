@@ -46,7 +46,7 @@
 
 ## Confirmed Issues
 
-No confirmed issues (0 unclosed findings, 0 regressions).
+No confirmed issues.
 
 ## Reviewed and Dismissed
 
