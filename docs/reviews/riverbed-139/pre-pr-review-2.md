@@ -141,3 +141,22 @@
 
 - **Merge blocker:** Finding 1 (**MEDIUM**) — `POST /api/users/logout` must not renew and re-issue a 7-day Better Auth session cookie on a logout response.
 - **Follow-up:** Finding 2 (**LOW**) — add `mailSignIn` to `USES_MAILPIT` in `scripts/lib/lane.test.mjs` (and update the "two sign-ins" comments).
+
+## Remediation — 2026-12-30
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `6b84a1a` Log out in the admin panel left a Riverbed sign-in active | red→green: `pnpm exec vitest run src/collections/Users/logout.test.ts`, the repro (`-t "Finding 1"`), and `pnpm gate gate-session-renewal` against a running server | 9: the limits of the stand-in, which `no-test-database` asks for, and three labels | proved by execution |
+| 2 (LOW) | — deferred | — | — | below MEDIUM, outside this pass |
+
+What "Log out" in the admin panel does, in Chromium against the dev server, with a session last renewed 2 days before:
+
+| Signed in with | Before | After |
+| --- | --- | --- |
+| Riverbed only | still signed in, cookie sent again for 7 days | signed out, session row gone |
+| Password only | signed out | signed out, same single cookie cleared |
+| Both | password cookie cleared, still signed in through Riverbed | signed out of both |
+
+`gate-session-renewal` also passed against the production build with `APP_URL=https://riverbed.test`, so the `__Secure-` cookie is cleared too.
+
+## Approach decisions
+- Ending a Riverbed session from Payload's log out: an `afterLogout` hook on `Users` calls Better Auth's own sign-out, and only when the `better-auth` strategy identified the caller. Better Auth's cookie plugin then replaces the renewed cookie in the same answer.
