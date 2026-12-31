@@ -64,10 +64,9 @@ precondition(ids.every(Boolean), 'fixture feed + 5 extractable items created')
 // here that derives an aspect ratio, which is what assertion F pins apart from
 // the iframe and the object.
 //
-// Nothing sanitises this HTML on the way to the sheet
-// (`app-items.$id.open.ts` returns `extractedHtml` verbatim for an 'ok' item and
-// ArticleView hands it to dangerouslySetInnerHTML), so the iframe written here
-// is the iframe the sheet renders.
+// The sheet shows only the markup `src/lib/articleMarkup.ts` keeps, and it keeps a
+// player only from a video host. So the two iframes and the object name one, and the
+// browser context below answers for it.
 //
 // The date is read off the sort, not guessed, and then guarded mechanically by
 // the three preconditions further down. UNREAD_SORT is `-publishedAt`, newest
@@ -100,6 +99,7 @@ const overflowUrl = 'https://preview.redd.it/generated_by_module/session_file/31
 const IFRAME_SOURCE_WIDTH = 560
 const IFRAME_SOURCE_HEIGHT = 315
 const SQUARE_IFRAME_SIDE = 400
+const PLAYER = 'https://www.youtube.com/embed/abc'
 const overflowCode = '0123456789'.repeat(20)
 const overflowCells = Array.from({ length: 20 }, (_, c) => `<td>cell ${c}</td>`).join('')
 const overflowHtml = [
@@ -110,14 +110,14 @@ const overflowHtml = [
   // and a ratio of 1.06 against the source's 1.78, which is the letterbox #97
   // names. A wider, shorter box such as 1200x180 cannot express that, because
   // 180px of declared height survives a width cap looking correct.
-  `<iframe width="${IFRAME_SOURCE_WIDTH}" height="${IFRAME_SOURCE_HEIGHT}" title="Wide embed"></iframe>`,
+  `<iframe src="${PLAYER}" width="${IFRAME_SOURCE_WIDTH}" height="${IFRAME_SOURCE_HEIGHT}" title="Wide embed"></iframe>`,
   // A SECOND iframe whose declared ratio is NOT 16/9, which is what makes assertion
   // G's rule distinguishable. The prose class hardcodes `aspect-video`, so this
   // square box renders at 16/9 and is letterboxed by the ratio rather than kept
   // square. With only the 16/9 fixture above, "keeps its source ratio" and "forces
   // 16/9 on every iframe" produce the same reading and G cannot tell them apart.
-  `<iframe width="${SQUARE_IFRAME_SIDE}" height="${SQUARE_IFRAME_SIDE}" title="Square embed"></iframe>`,
-  '<object width="1200" height="180"></object>',
+  `<iframe src="${PLAYER}" width="${SQUARE_IFRAME_SIDE}" height="${SQUARE_IFRAME_SIDE}" title="Square embed"></iframe>`,
+  `<object data="${PLAYER}" width="1200" height="180"></object>`,
   '<video width="1200" height="180"></video>',
   // The `svg` earns its place by being FALSIFIABLE, which is the whole reason #97's
   // fifth element is in the fixture and `embed` is not. Remove `[&_svg]:max-w-full`
@@ -172,6 +172,7 @@ const browser = await chromium.launch({ headless: true })
 // assertion messages below is therefore 375's, not 390's.
 const VIEWPORT_WIDTH = 375
 const ctx = await browser.newContext({ viewport: { width: VIEWPORT_WIDTH, height: 700 }, hasTouch: true, isMobile: true })
+await ctx.route(PLAYER, (route) => route.fulfill({ contentType: 'text/html', body: 'a player' }))
 const page = await ctx.newPage()
 await otpLogin(page, email)
 await ctx.request.post(`${BASE}/api/subscriptions`, { data: { feed } })

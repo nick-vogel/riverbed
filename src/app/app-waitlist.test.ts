@@ -8,7 +8,6 @@ import { cpuMs, ONE_PASS_MS } from '../lib/__fixtures__/cpuTime'
 // that passes the check answers 429 and nothing is stored. `node scripts/gate-waitlist.mjs`
 // covers the limiter and the row against a real Mongo.
 vi.mock('../lib/waitlistLimit', () => ({
-  trustedClientIp: () => '192.0.2.1',
   assertWaitlistAllowance: async () => false,
 }))
 

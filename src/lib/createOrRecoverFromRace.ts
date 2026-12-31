@@ -30,6 +30,9 @@ import type { User } from '../payload-types'
  * way would silently move one group's access boundary the day a caller forgets
  * the argument.
  *
+ * `depth` is optional and has no default here, so Payload's own applies. A caller that
+ * uses only the row's own fields passes 0, and no related record is loaded.
+ *
  * There is no `file` parameter, which is why `faviconResolver.ts` still carries
  * its own copy of this shape: its create uploads a blob alongside the data.
  */
@@ -39,6 +42,7 @@ export const createOrRecoverFromRace = async <TSlug extends CollectionSlug>(
     collection,
     where,
     create,
+    depth,
     overrideAccess,
     req,
     user,
@@ -46,16 +50,17 @@ export const createOrRecoverFromRace = async <TSlug extends CollectionSlug>(
     collection: TSlug
     where: Where
     create: RequiredDataFromCollectionSlug<TSlug>
+    depth?: number
     overrideAccess: boolean
     req?: PayloadRequest
     user?: User
   },
 ): Promise<{ doc: DataFromCollectionSlug<TSlug> | undefined; recovered: boolean; error?: unknown }> => {
   try {
-    const doc = await payload.create({ collection, data: create, overrideAccess, req, user })
+    const doc = await payload.create({ collection, data: create, depth, overrideAccess, req, user })
     return { doc, recovered: false }
   } catch (error) {
-    const again = await payload.find({ collection, where, limit: 1, overrideAccess, req, user })
+    const again = await payload.find({ collection, where, limit: 1, depth, overrideAccess, req, user })
     return { doc: again.docs[0], recovered: true, error }
   }
 }

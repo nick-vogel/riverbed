@@ -186,6 +186,9 @@ jobs:
       # a manifest module.
       - name: Reader module boundary
         run: node scripts/gate-module-boundary.mjs
+      # Reads the build above: fails when a page with no reader loads the reader's code.
+      - name: Reader code stays off the other pages
+        run: node scripts/gate-reader-chunk.mjs
       # The em-dash oracle, proven by being MADE TO ANSWER WRONG. AC 22 of
       # `gate-optimistic-sources.mjs` asks whether this branch added a string
       # literal carrying an em-dash, and an empty diff used to fail flat, which

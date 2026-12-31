@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { applyThemePref } from '../../providers/Theme/shared'
 import { stubMatchMedia } from '../../test/renderDom'
-import { DemoBody } from './demo'
+import { DemoBody } from './DemoPage'
 
 let root: Root | undefined
 

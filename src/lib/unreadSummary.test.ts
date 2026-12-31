@@ -358,3 +358,50 @@ describe('computeUnreadSummary: the failing verdict it ships to the client', () 
     expect(feed?.failing).toBe(false)
   })
 })
+
+// WHAT THIS CANNOT OBSERVE. Payload is a stand-in, so nothing here proves what the
+// stored item holds after a list read. `scripts/gate-article.mjs` reads a long
+// summary back through the list and the sheet, against a real Mongo.
+describe('computeUnreadSummary: the summary an item carries in the list', () => {
+  const listItem = async (summary: string | null | undefined, scope?: { feed: string }) => {
+    const payload = {
+      find: async ({ collection }: { collection: string }) => {
+        if (collection === 'subscriptions') return { docs: [{ id: 's1', feed: { id: 'f1', url: 'https://a.test/f' } }] }
+        if (collection === 'items') return { docs: [{ id: 'i1', title: 'A', feed: 'f1', summary }] }
+        return { docs: [] }
+      },
+      count: async () => ({ totalDocs: 1 }),
+    }
+    type Opts = Parameters<typeof computeUnreadSummary>[0]
+    const { items } = await computeUnreadSummary({
+      payload: payload as unknown as Opts['payload'],
+      req: {} as Opts['req'],
+      user: { id: 'u1' },
+      scope,
+    })
+    return items[0]
+  }
+
+  it.each([['the river', undefined], ['one feed', { feed: 'f1' }]])(
+    'is cut at 1,500 characters, ends with an ellipsis and says it was cut, in %s',
+    async (_name, scope) => {
+      const item = await listItem('a'.repeat(1500) + 'THE REST', scope)
+      expect(item.summary).toBe('a'.repeat(1500) + '…')
+      expect(item.summaryCut).toBe(true)
+    },
+  )
+
+  it('is whole up to the limit, and only a cut one says so', async () => {
+    // The first three pass without the cut. They hold its boundary, and the last one
+    // is what makes the group able to fail.
+    expect(await listItem('a'.repeat(1500))).toMatchObject({ summary: 'a'.repeat(1500) })
+    expect(await listItem('a'.repeat(1500))).not.toHaveProperty('summaryCut')
+    expect((await listItem(null)).summary).toBeNull()
+    expect((await listItem('a'.repeat(1501))).summary).toBe('a'.repeat(1500) + '…')
+  })
+
+  it('never ends in half a character', async () => {
+    const item = await listItem('a'.repeat(1499) + '😀 and more')
+    expect(item.summary).toBe('a'.repeat(1499) + '…')
+  })
+})
