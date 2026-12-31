@@ -430,3 +430,83 @@ describe('riverbed#111 pre-PR review 1 repros', () => {
     expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
   })
 })
+
+// Found by the check of the three fixes, and left open. Each one fails on 67de42d.
+describe('riverbed#111 pre-PR review 1 fixes, open cases', () => {
+  const swipeMissedByAllRead = async (feed: string) => {
+    await mount()
+    const lists = holdLists()
+    await startAdd()
+    await swipeLeft('a2')
+    await lists.at(-1)!()
+    answerList = null
+    await click(screen.getByTitle(feed))
+  }
+  /** Undo, with the counts it asks for held. They hold what the server had at that moment. */
+  const undoWithCountsHeld = async () => {
+    let send = () => {}
+    answerList = (url) => {
+      if (url.searchParams.get('feed')) return null
+      const answer = Response.json(page(null))
+      return new Promise((resolve) => (send = () => resolve(answer)))
+    }
+    await undo('a2')
+    answerList = null
+    return async () => {
+      send()
+      await advance(50)
+    }
+  }
+
+  it('Open 1: a swipe made while the counts are on their way stays counted', async () => {
+    await swipeMissedByAllRead('Outlet 1')
+    const sendCounts = await undoWithCountsHeld()
+    await swipeLeft('a4')
+    await sendCounts()
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 17 })
+  })
+
+  it('Open 2: late counts do not replace those of a newer All read once another feed is open', async () => {
+    await swipeMissedByAllRead('Outlet 1')
+    const sendCounts = await undoWithCountsHeld()
+    readOnServer.add('a4')
+    await click(screen.getByTestId('feed-row-all'))
+    await click(screen.getByTitle('Outlet 2'))
+    await sendCounts()
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 18 })
+  })
+
+  it('Open 3: late counts do not bring back a feed that was left since', async () => {
+    await swipeMissedByAllRead('Outlet 2')
+    const sendCounts = await undoWithCountsHeld()
+    serveUnsubscribe()
+    await click(screen.getByTestId('manage-feeds-link'))
+    await click(screen.getByTestId('unsubscribe'))
+    await advance(100)
+    await click(screen.getByTitle('Outlet 2'))
+    await sendCounts()
+    expect(counts()).toEqual({ all: 18, feeds: [18], header: 18 })
+  })
+
+  it('Open 4: a save accepted between two refused marks stays counted as read', async () => {
+    routes['/app-save'] = () => {
+      readOnServer.add('a2')
+      return Response.json({ ok: true, save: { id: 's1' }, state: { readAt: new Date().toISOString() } })
+    }
+    await mount()
+    await click(card('a2')!.querySelector<HTMLElement>('[data-testid="open-item"]')!)
+    holdMarks()
+    fireEvent.keyDown(document.body, { key: 'm' })
+    await advance(50)
+    await click(screen.getByTestId('save-top'))
+    fireEvent.change(screen.getAllByTestId('why-input').at(-1)!, { target: { value: 'because' } })
+    fireEvent.click(screen.getAllByTestId('confirm-save').at(-1)!)
+    await advance(100)
+    expect(readOnServer.has('a2')).toBe(true)
+    fireEvent.keyDown(document.body, { key: 'm' })
+    await advance(50)
+    await waiting[0].refuse()
+    await waiting[1].refuse()
+    expect(counts().all).toBe(35)
+  })
+})

@@ -29,6 +29,9 @@
 - **Chained `mark` rollback baseline:** `mark` uses `mutate`'s `snapshot` / `baseline` (mirroring `optimisticMutation.ts:48-53` and `renameFeed` / `moveFeed`) advanced only on a confirmed server `ok` response, so a failed follow-up mark never rolls back to an unconfirmed optimistic state from an earlier failed mark (added by Finding 1 below).
 - **Unsubscribed-feed sidebar and count hygiene:** `adjustUnreadCount` honours its documented no-op when the feed is absent from `foldersRef.current`, and `removeFeedRows` evicts the unsubscribed feed from `foldersRef.current`, `folders`, and `totalUnread` synchronously before its early return (added by Finding 2 below).
 - **Scoped count reconciliation on fallback reload:** when `undoSwipe` falls back to reloading the list while scoped to a feed or folder, it refreshes sidebar counts via `loadCounts(atSeq)` alongside `loadUnreadQuietly`, mirroring `reloadListAndCounts` (`reader.tsx:1639-1665`) (added by Finding 3 below).
+- **Chained `mark`, as built:** the accepted read state moves on from the outcome `mutate` resolves, not inside `send`, so `isOk` keeps the only definition of success (`02e5f52`).
+- **Left feed, as built:** `removeFeedRows` takes the count off through `adjustUnreadCount`, as `markAllInScope` does, then drops the feed from `foldersRef` and `folders` (`759dac3`).
+- **Late counts, as built, still open:** `loadCounts(atSeq)` drops an answer only when All is on screen. The briefed guard (any newer list read) loses the counts when a running feed add reads the open feed again. See Open 1 to 3 below before changing it (`67de42d`).
 
 ## Confirmed Issues
 
@@ -337,3 +340,36 @@ None.
 **Merge gate:**
 - **Must fix before PR:** Findings **1 (MEDIUM)**, **2 (MEDIUM)**, and **3 (MEDIUM)**, plus live lane confirmation of `scripts/gate-swipe-feedback.mjs` and `scripts/gate-retirement.mjs`.
 - **Optional / follow-up:** Finding **4 (LOW, comment hygiene)**.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `02e5f52` a refused swipe and a refused Undo left an unread article read | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx`, and repro `-t "Finding 1"` | 1 | half-fixed (the inline Undo in a longer chain); introduced: Open 4 |
+| 2 (MEDIUM) | `759dac3` Undo counted and brought back an article of a feed that was left | red→green: same file, and repro `-t "Finding 2"` | 0 | half-fixed (Manage feeds waits for its own reload first) |
+| 3 (MEDIUM) | `67de42d` the reload after Undo left the counts wrong in one feed or folder | red→green: same file, and repro `-t "Finding 3"` | 2 (one in a test) | half-fixed; introduced: Open 1 to 3 and the early notice |
+| 4 (LOW) | skipped | none | none | deferred: outside this pass |
+
+Checks at `67de42d`: the 9 repro cases, the full unit suite (166 files, 2,390 tests), `pnpm typecheck` and `pnpm lint` pass. So do `gate-refresh-read`, `gate-swipe-feedback`, `gate-retirement`, `gate-optimistic-mark`, `gate-optimistic-feeds`, `gate-manage-feeds` and `gate-fetch-status`, run in this lane.
+
+The verify pass reported more than 2 introduced defects, so the round stopped there with no rework.
+
+### Known regressions, deferred
+
+Open 1 to 4 are cases in `repro/review-1.repro.test.tsx`, run with `pnpm exec vitest run --config docs/reviews/riverbed-111/repro/review-1.vitest.config.ts --root . -t "Open"`. All 4 fail at `67de42d`. All are left because of the tripwire.
+
+- **Open 1:** a swipe made while Undo's counts are on their way is lost from the counts. In `67de42d`, verdict "late counts erase a newer swipe". Before this pass the same case showed the same wrong counts. The briefed guard fails it too.
+- **Open 2:** late counts replace those of a newer All read once another feed is open. Introduced by `67de42d`, verdict "late counts replace those of a newer All read". It passed before this pass and passes with the briefed guard.
+- **Open 3:** late counts bring back a feed that was left since. In `67de42d`, verdict "late counts put a left feed back in the sidebar". It failed before this pass too, with other wrong counts. It passes with the briefed guard.
+- **Open 4:** a save accepted between two refused marks is counted as unread. Introduced by `02e5f52`, verdict "a save accepted mid-chain is undone". It passed before this pass.
+- **Not run, read from the code only:** `loadCounts` clears the "list could not reload" notice even when the list read beside it failed. Introduced by `67de42d`, verdict "the 'list could not reload' notice can be dismissed too early".
+
+### Open, not regressions (read from the code only)
+
+- Finding 1: Undo on an article read by scrolling, then the same article scrolled past or marked read again, both refused: the article stays read with no inline Undo, and the next list read drops it.
+- Finding 2: `ManageFeedsPanel` reports the left feed only after its own reload, so an Undo in that window still puts the article back until the reload ends. A refused mark can also bring back a left feed's row, because `removeFeedRows` does not move `listGenRef`.
+- Finding 3: when the fallback starts in All and a feed is opened before it answers, that answer is dropped and the counts stay one off.
+
+### Rework briefs
+
+- None: no rework was done. The verifier's suggestion for Open 1 to 3 is one counter for the counts, moved by each server tree, each local count change and each left feed. `loadCounts` drops an answer older than a server tree and reads again after a local change. For Open 4 it is that an accepted save also moves the accepted read state in `markChainRef`. Neither suggestion was tried.
