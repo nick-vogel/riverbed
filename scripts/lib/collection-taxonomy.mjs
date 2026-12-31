@@ -85,16 +85,21 @@ export const REASONS = Object.freeze([
 // collection inherits this entry's reason, because a document's history is only
 // ever as disposable as the document. It is derived rather than listed twice, so
 // a reason cannot be given to a document and withheld from its history.
+//
+// `versions: 'old-rows'` means Payload stopped writing that history (riverbed#135), and a
+// database from before then can still hold it. Payload no longer deletes those rows with
+// their document, so the cleanup tools still have to. `src/collections/versions.test.ts`
+// holds both values to the config.
 
 /** @typedef {'cleaned'|'expires'|'self-limiting'|'kept-on-purpose'|'hazard'|'restored'} Reason */
 
 export const COLLECTIONS = Object.freeze({
   // --- Payload, cleaned by fixture pattern or by parent ---------------------
   users: { slug: 'users', versions: true, reason: 'cleaned' },
-  feeds: { slug: 'feeds', versions: true, reason: 'cleaned' },
+  feeds: { slug: 'feeds', versions: 'old-rows', reason: 'cleaned' },
   folders: { slug: 'folders', versions: true, ownerField: 'user', reason: 'cleaned' },
   subscriptions: { slug: 'subscriptions', versions: true, ownerField: 'user', reachableVia: 'feed', reason: 'cleaned' },
-  items: { slug: 'items', versions: true, reason: 'cleaned' },
+  items: { slug: 'items', versions: 'old-rows', reason: 'cleaned' },
   saves: { slug: 'saves', versions: true, ownerField: 'user', reachableVia: 'item', reason: 'cleaned' },
   'capture-templates': { slug: 'capture-templates', versions: true, ownerField: 'user', reason: 'cleaned' },
   'opml-imports': { slug: 'opml-imports', versions: true, ownerField: 'user', reason: 'cleaned' },
@@ -224,7 +229,7 @@ export const COLLECTIONS = Object.freeze({
   },
   'poll-outcomes': {
     slug: 'poll-outcomes',
-    versions: true,
+    versions: 'old-rows',
     reason: 'hazard',
     note: 'A SINGLETON: one row for the whole installation, upserted by the scheduled poll handler. Growth is bounded at one row, so there is nothing to reclaim, but the row survives every run and a gate that reads it reads whatever the last cycle left.',
     crossRun: true,

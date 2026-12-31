@@ -70,6 +70,8 @@ let marks: { itemId: string; action: string }[]
 /** Answers a mark. Replaced to hold or refuse one. */
 let answerMark: (itemId: string, action: string) => Response | Promise<Response>
 let answerList: ((url: URL) => Response | Promise<Response> | null) | null
+/** The reader's cursor when the page opens: the newest arrival the server had. */
+let seedCursor: string | null
 let routes: Record<string, () => Response | Promise<Response>>
 
 /** Newest first, and the ones with no date last. */
@@ -192,7 +194,8 @@ const scrollTo = async (top: number) => {
   }
 }
 
-const mount = async () => {
+/** `seedSize` is the most articles the page itself carries. The real loader sends 100. */
+const mount = async (seedSize = Infinity) => {
   const user = { id: 'u1', theme: 'light', defaultMode: mode, layout, density: 'comfortable' }
   routes['/api/users/me'] = () => Response.json({ user })
   const unread = page(null)
@@ -201,10 +204,10 @@ const mount = async () => {
     layout,
     density: 'comfortable',
     defaultMode: mode,
-    unread,
+    unread: { ...unread, items: unread.items.slice(0, seedSize), cut: unread.items.length > seedSize },
     allFolders: [],
     scope: { feed: null, folder: null },
-    cursor: null,
+    cursor: seedCursor,
     windowFloor: unread.windowFloor,
   }
   const { Route } = await import('./reader')
@@ -263,6 +266,7 @@ beforeEach(() => {
   marks = []
   answerMark = applyMark
   answerList = null
+  seedCursor = null
   observers = new Set()
   positions = new WeakMap()
   writes = []
@@ -854,5 +858,422 @@ describe('the articles read by scrolling', () => {
     expect(onScreen().slice(0, 2)).toEqual(['a5', 'a6'])
     expect(onScreenAt('a5')).toBe(0)
     expect(above()).toContain('a4')
+  })
+})
+
+// riverbed#125. The page carries the first 100 articles, and the full list follows.
+// `scripts/gate-first-hundred.mjs` runs the same rules in Chromium on the real loader.
+describe('a page that carries only the start of the list', () => {
+  // Fewer than the real 100: the rule is the same, and the grid renders every card.
+  const SEED = 40
+  const TOTAL = 60
+  const ROW = ROW_HEIGHTS.list.comfortable
+  /** The list reads on their way, oldest first. Each is answered as the server was when it was sent, or as it is by then. */
+  let reads: { early: () => void; late: () => void; fail: (answer?: Response) => void }[]
+  const holdReads = () => {
+    reads = []
+    answerList = (url) => {
+      const now = () => Response.json(page(url.searchParams.get('feed')))
+      const asSent = now()
+      return new Promise((resolve) => {
+        reads.push({
+          early: () => resolve(asSent),
+          late: () => resolve(now()),
+          fail: (answer = new Response('no', { status: 502 })) => resolve(answer),
+        })
+      })
+    }
+  }
+  const settle = async () => {
+    await advance(50)
+    await look()
+  }
+  const open = async () => {
+    holdReads()
+    await mount(SEED)
+    expect(reads).toHaveLength(1)
+    writes = []
+  }
+  /** The badge beside All, the number beside the title, and each feed's own. */
+  const counts = () => ({
+    all: screen.getByTestId('all-unread-count').textContent,
+    title: screen.queryByTestId('scope-strip-count')?.textContent,
+    feeds: ['Outlet 1', 'Outlet 2'].map((name) => screen.getByTitle(name).closest('li')!.textContent!.replace(name, '')),
+  })
+  const listed = () =>
+    layout === 'list' ? Number.parseFloat((list()!.firstElementChild as HTMLElement).style.height) / ROW : cards().length
+  const selected = () => cards().find((el) => el.getAttribute('aria-selected') === 'true')?.dataset.itemId
+  const key = async (name: string) => {
+    fireEvent.keyDown(document.body, { key: name })
+    await advance(50)
+  }
+
+  beforeEach(() => {
+    stored = Array.from({ length: TOTAL }, (_, i) => article(`a${i}`, 5_000 - i * 5, i % 2 ? 2 : 1))
+    seedCursor = stored[0].createdAt
+  })
+
+  it.each(['list', 'grid'] as const)('keeps the screen, the selection and the read marks in the %s when the rest arrives', async (kind) => {
+    layout = kind
+    await open()
+    expect(listed()).toBe(SEED)
+    await key('j')
+    await scrollTo(1_010)
+    const state = () => ({ screen: onScreen(), at: onScreen().map(onScreenAt), read: mounted().filter(isDimmed), selected: selected(), counts: counts() })
+    const before = state()
+    expect(before.read.length).toBeGreaterThan(2)
+    writes = []
+    reads[0].early()
+    await settle()
+    expect(listed()).toBe(TOTAL)
+    expect(state()).toEqual(before)
+    expect(writes).toEqual([])
+  })
+
+  it.each([
+    ['fails', () => new Response('no', { status: 502 })],
+    ['carries no list', () => Response.json({ ok: true })],
+    ['is not an object', () => Response.json(null)],
+  ])('asks again on its own when the answer %s, and takes nothing off the screen', async (_name, bad) => {
+    await open()
+    await scrollTo(1_010)
+    const before = { screen: onScreen(), counts: counts(), read: mounted().filter(isDimmed) }
+    for (let i = 0; i < 3; i += 1) {
+      reads[i].fail(bad())
+      await settle()
+      expect({ screen: onScreen(), counts: counts(), read: mounted().filter(isDimmed) }).toEqual(before)
+      expect(listed()).toBe(SEED)
+      await advance(15_000)
+      expect(reads).toHaveLength(i + 2)
+    }
+    reads[3].early()
+    await settle()
+    expect(listed()).toBe(TOTAL)
+    expect(onScreen()).toEqual(before.screen)
+    await advance(60_000)
+    expect(reads).toHaveLength(4)
+  })
+
+  it('does not ask again for a list that was already full', async () => {
+    holdReads()
+    await mount()
+    reads[0].fail()
+    await advance(60_000)
+    expect(reads).toHaveLength(1)
+  })
+
+  it.each([
+    ['Nothing new', 0],
+    ['2 new items', 2],
+  ])('says "%s" on a refresh that overtakes the rest of the list', async (message, arrivals) => {
+    await open()
+    stored.push(...Array.from({ length: arrivals }, (_, i) => article(`new${i}`, 6_000 + i)))
+    await refresh()
+    reads[1].late()
+    await settle()
+    expect(screen.getByText(message)).toBeTruthy()
+    expect(listed()).toBe(TOTAL + arrivals)
+  })
+
+  const save = async (id: string) => {
+    await press(id, 'save')
+    fireEvent.change(screen.getByTestId('why-input'), { target: { value: 'Worth keeping' } })
+    await click(screen.getByTestId('confirm-save'))
+  }
+  const byHand: [string, (id: string) => Promise<void>][] = [
+    ['marked read', (id) => press(id, 'mark-read')],
+    ['swiped away', swipeLeft],
+    ['saved', save],
+  ]
+  const LESS_ONE = { all: '59', title: '(59)', feeds: ['30', '29'] }
+
+  describe.each(byHand)('with an article that was %s while the rest was on its way', (_how, handle) => {
+    beforeEach(() => {
+      routes['/app-save'] = () => {
+        readOnServer.add('a1')
+        return Response.json({ ok: true, state: { readAt: '2026-03-01T00:00:00.000Z' }, save: { id: 's1' } })
+      }
+    })
+
+    it.each(['early', 'late'] as const)('leaves it out and counts it once when the server read the list %s', async (when) => {
+      await open()
+      await handle('a1')
+      expect(counts()).toEqual(LESS_ONE)
+      reads[0][when]()
+      await settle()
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a2', 'a3'])
+      expect(counts()).toEqual(LESS_ONE)
+      expect(listed()).toBe(TOTAL - 1)
+    })
+  })
+
+  it.each([byHand[0], byHand[2]])('puts an article back that was %s when the request fails after the rest arrived', async (_how, handle) => {
+    let refuse = () => {}
+    const refused = () => new Promise<Response>((resolve) => (refuse = () => resolve(Response.json({ ok: false }, { status: 500 }))))
+    answerMark = refused
+    routes['/app-save'] = refused
+    await open()
+    const before = counts()
+    await handle('a1')
+    reads[0].early()
+    await settle()
+    expect(mounted()).not.toContain('a1')
+    refuse()
+    await settle()
+    expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+    expect(isDimmed('a1')).toBe(false)
+    expect(counts()).toEqual(before)
+  })
+
+  describe('with a request that failed while the rest was on its way', () => {
+    const refuse = () => Response.json({ ok: false }, { status: 500 })
+
+    it.each([byHand[0], byHand[2]])('believes the server about an article that was %s here and read on another device', async (_how, handle) => {
+      answerMark = refuse
+      routes['/app-save'] = refuse
+      await open()
+      readOnServer.add('a1')
+      await handle('a1')
+      reads[0].late()
+      await settle()
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a2', 'a3'])
+      expect(counts()).toEqual(LESS_ONE)
+    })
+
+    it.each<[string, () => Promise<void>]>([
+      ['before the list was asked for again', async () => {
+        await advance(1_500)
+        answerMark = (itemId) => {
+          readOnServer.delete(itemId)
+          return refuse()
+        }
+        await press('a1', 'mark-unread')
+      }],
+      ['while Mark unread was on its way', async () => {
+        let fail = () => {}
+        answerMark = (itemId) => {
+          readOnServer.delete(itemId)
+          return new Promise((resolve) => (fail = () => resolve(refuse())))
+        }
+        await press('a1', 'mark-unread')
+        await advance(1_500)
+        fail()
+      }],
+    ])('counts an article as unread when Mark unread reached the server and its answer did not, %s', async (_when, markUnread) => {
+      await open()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      expect(counts().all).toBe('57')
+      reads[0].fail()
+      await settle()
+      await markUnread()
+      expect(reads).toHaveLength(2)
+      reads[1].late()
+      await settle()
+      expect(counts()).toEqual({ all: '58', title: '(58)', feeds: ['28', '30'] })
+    })
+
+    it('keeps the read that worked before it', async () => {
+      await open()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      const before = counts()
+      expect(before.all).toBe('57')
+      answerMark = refuse
+      await press('a1', 'mark-unread')
+      reads[0].early()
+      await settle()
+      expect(isDimmed('a1')).toBe(true)
+      expect(counts()).toEqual(before)
+    })
+  })
+
+  describe('with an article read by scrolling whose save is on its way', () => {
+    let refuseSave: () => void
+    let marksWaiting: (() => void)[]
+    const answerMarks = async () => {
+      marksWaiting.splice(0).forEach((answer) => answer())
+      await settle()
+    }
+    const land = async (when: 'early' | 'late') => {
+      reads.at(-1)![when]()
+      await settle()
+    }
+    const failSave = async () => {
+      refuseSave()
+      await settle()
+    }
+    const readThree = async () => {
+      await open()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      expect(['a0', 'a1', 'a2', 'a3'].map(isDimmed)).toEqual([true, true, true, false])
+    }
+
+    beforeEach(() => {
+      routes['/app-save'] = () =>
+        new Promise((resolve) => (refuseSave = () => resolve(Response.json({ ok: false }, { status: 500 }))))
+      marksWaiting = []
+      answerMark = (itemId, action) =>
+        new Promise((resolve) => marksWaiting.push(() => resolve(applyMark(itemId, action))))
+    })
+
+    describe.each(['before the save', 'during the save', 'after the save failed'])('and its read mark answered %s', (answered) => {
+      it.each(['early', 'late'] as const)('puts it back dimmed when the save fails and the server read the list %s', async (when) => {
+        await readThree()
+        const before = counts()
+        if (answered === 'before the save') await answerMarks()
+        await save('a1')
+        if (answered === 'during the save') await answerMarks()
+        await land(when)
+        expect(mounted()).not.toContain('a1')
+        await failSave()
+        await answerMarks()
+        expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+        expect(isDimmed('a1')).toBe(true)
+        expect(counts()).toEqual(before)
+      })
+    })
+
+    it('puts it back above the screen without moving the articles on it', async () => {
+      await readThree()
+      await answerMarks()
+      await save('a1')
+      await scrollTo(1_010)
+      await land('late')
+      const at = () => onScreen().map((id) => [id, onScreenAt(id)])
+      const before = at()
+      await failSave()
+      expect(at()).toEqual(before)
+      await scrollTo(0)
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+    })
+
+    it.each<[string, () => Promise<void>]>([
+      ['a refresh', async () => {
+        await refresh()
+        await land('late')
+      }],
+      ['Mark all read', async () => {
+        routes['/app-items/mark-all'] = () => {
+          const markedIds = unreadOf(null).map((a) => a.id)
+          markedIds.forEach((id) => readOnServer.add(id))
+          return Response.json({ ok: true, markedIds })
+        }
+        await click(screen.getByText('Mark all read'))
+        await land('late')
+      }],
+      ['unsubscribing from its feed', async () => {
+        serveUnsubscribe()
+        // Manage feeds reads the counts when it opens and after the change, and then the list is read.
+        await click(screen.getByTestId('manage-feeds-link'))
+        await land('late')
+        await click(screen.getByTestId('unsubscribe'))
+        await land('late')
+        await land('late')
+        await click(screen.getByTestId('feed-row-all'))
+      }],
+      ['opening its feed, when the first answer fails', async () => {
+        await click(screen.getByTitle('Outlet 1'))
+        reads.at(-1)!.fail()
+        await advance(1_500)
+        await land('late')
+      }],
+    ])('leaves it out when the save fails after %s', async (_what, clear) => {
+      await readThree()
+      await answerMarks()
+      await save('a0')
+      const asked = reads.length
+      await clear()
+      expect(reads.length).toBeGreaterThan(asked)
+      await failSave()
+      expect(mounted()).not.toContain('a0')
+    })
+  })
+
+  it.each([
+    ['leaves them out when the marks work', true, ['a4', 'a6', 'a8']],
+    ['puts them back unread when the marks fail', false, ['a0', 'a2', 'a4']],
+  ])('opens a feed at the second try without the articles read by scrolling, and %s', async (_what, works, top) => {
+    const waiting: (() => void)[] = []
+    answerMark = (itemId, action) =>
+      new Promise((resolve) => waiting.push(() => resolve(works ? applyMark(itemId, action) : Response.json({ ok: false }, { status: 500 }))))
+    await open()
+    await scrollTo(3 * ROW + 20)
+    await click(screen.getByTitle('Outlet 1'))
+    reads[1].fail()
+    await advance(1_500)
+    expect(reads).toHaveLength(3)
+    reads[2].early()
+    await settle()
+    expect(mounted().slice(0, 3)).toEqual(['a4', 'a6', 'a8'])
+    waiting.splice(0).forEach((answer) => answer())
+    await settle()
+    expect(mounted().slice(0, 3)).toEqual(top)
+    expect(mounted().some(isDimmed)).toBe(false)
+  })
+
+  it.each(['early', 'late'] as const)('counts the articles read by scrolling once when the server read the list %s', async (when) => {
+    await open()
+    await scrollTo(4 * ROW + 20)
+    const before = counts()
+    expect(before.all).toBe('56')
+    reads[0][when]()
+    await settle()
+    expect(counts()).toEqual(before)
+    expect(above()).toEqual(['a0', 'a1', 'a2', 'a3'])
+    expect(above().every(isDimmed)).toBe(true)
+  })
+
+  it('keeps an article marked unread again when the server read the list between the two', async () => {
+    await open()
+    await scrollTo(3 * ROW + 20)
+    await scrollTo(0)
+    await refresh()
+    // The second read was answered with a0 to a2 read. a1 is unread again before it lands.
+    await press('a1', 'mark-unread')
+    const before = counts()
+    expect(before.all).toBe('58')
+    reads[1].early()
+    await settle()
+    expect(mounted().slice(0, 2)).toEqual(['a1', 'a3'])
+    expect(isDimmed('a1')).toBe(false)
+    expect(counts()).toEqual(before)
+  })
+
+  it.each(['early', 'late'] as const)('leaves the list empty after Mark all read when the server read it %s', async (when) => {
+    let done = () => {}
+    routes['/app-items/mark-all'] = () =>
+      new Promise((resolve) => {
+        done = () => {
+          stored.forEach((a) => readOnServer.add(a.id))
+          resolve(Response.json({ ok: true, markedIds: stored.map((a) => a.id) }))
+        }
+      })
+    await open()
+    await click(screen.getByText('Mark all read'))
+    reads[0][when]()
+    await settle()
+    expect(list()).toBeNull()
+    expect(screen.queryByTestId('all-unread-count')).toBeNull()
+    done()
+    await settle()
+    // The list is read again, because the first answer could not be used.
+    reads[1].late()
+    await settle()
+    expect(screen.getByText("You're all caught up")).toBeTruthy()
+  })
+
+  it('does not say all caught up in a feed the page had nothing of, and shows it once it arrives', async () => {
+    stored = stored.map((a, i) => (i < SEED ? { ...a, feedId: 'feed-1', feedTitle: 'Outlet 1' } : { ...a, feedId: 'feed-2', feedTitle: 'Outlet 2' }))
+    await open()
+    await click(screen.getByTitle('Outlet 2'))
+    expect(screen.queryByTestId('empty-state')).toBeNull()
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    reads[1].fail()
+    await advance(1_500)
+    reads[2].early()
+    await settle()
+    expect(onScreen()[0]).toBe('a40')
   })
 })

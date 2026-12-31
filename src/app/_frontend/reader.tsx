@@ -95,7 +95,9 @@ import { reconcileInFlightRows, runOutboxLoad, type InFlightSaveEntry } from './
 // and the CI failure that proved it.
 import { decideSelectionAdvance } from './readerSelectionAdvance'
 // Which rows a new list answer keeps, and where the screen lands. `/reader`-only too.
-import { mergeReload, placeAfterReload } from './readerReload'
+import { placeAfterReload } from './readerReload'
+// What such an answer may change, given the marks it may have been read without.
+import { settleAnswer, unreadIn, type LateMark } from './readerAnswer'
 // The ONE removal rule, and OUTSIDE `reader/` for the same reason. It owns which removals compensate the scroll position; the
 // flush and the same-frame write are `removeWithCompensation` below, because
 // they need `flushSync` and a live element and have no oracle outside a browser.
@@ -392,6 +394,9 @@ function scopedItems(items: UnreadItem[], feed: string | null, folder: string | 
   return items
 }
 
+/** How long to wait before a list that did not arrive is asked for again. The last one repeats. */
+const LIST_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000]
+
 const scopeKeyOf = (feed: string | null, folder: string | null) => (feed ? `feed:${feed}` : folder ? `folder:${folder}` : 'all')
 
 function ReaderPage() {
@@ -556,9 +561,20 @@ function ReaderPage() {
   const [listReads, setListReads] = useState(0)
   const staleListNoticesRef = useRef(new Set<string | number>())
   const newestReadRef = useRef<Promise<UnreadItem[] | null>>(Promise.resolve(null))
+  // The feed or folder whose own answer is on the list. The page carries only the start
+  // of a long list, and a scope that was just picked shows what the last one had of it,
+  // so until this names the current scope there may be more (riverbed#125).
+  const [answeredScope, setAnsweredScope] = useState<string | null>(
+    initialUnread && !initialUnread.cut ? scopeKeyOf(selectedFeed, selectedFolder) : null,
+  )
+  const answeredScopeRef = useRef(answeredScope)
+  const listRetryRef = useRef<{ failures: number; timer?: ReturnType<typeof setTimeout> }>({ failures: 0 })
+  useEffect(() => () => clearTimeout(listRetryRef.current.timer), [])
   // Starts true when the loader seeded the initial unread data (SSR), so the
   // first paint renders the list, not "Loading…".
   const [loaded, setLoaded] = useState(Boolean(initialUnread))
+  const loadedRef = useRef(loaded)
+  loadedRef.current = loaded
   /**
    * Did a MOUNT read fail (RVBD #140)?
    *
@@ -828,10 +844,10 @@ function ReaderPage() {
       delete w.__riverbedResetProbeAcceleration
     }
   }, [])
-  // Skips the scope effect's mount run ONLY when data is SSR-seeded, so it
-  // doesn't double-fetch on top of the mount-effect's revalidation. Armed only
-  // when seeded: unseeded, it must not swallow the first real scope change.
-  const scopeMountRef = useRef(Boolean(initialUnread))
+  // The scope the effect below ran for last. The mount run is not a change of scope, and
+  // neither is the second one React makes in development: that one cleared the articles
+  // read by scrolling once the mount read landed (riverbed#125).
+  const effectScopeRef = useRef(scopeKeyOf(selectedFeed, selectedFolder))
   const [view, setView] = useState<'unread' | 'history' | 'settings' | 'outbox' | 'manage-feeds' | 'account'>('unread')
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [outbox, setOutbox] = useState<OutboxSave[]>([])
@@ -1015,12 +1031,17 @@ function ReaderPage() {
   // Whether the next list answer clears the articles read by scrolling: a refresh and
   // a change of scope ask for that. It outlives a read that a newer one overtakes.
   const dropReadRef = useRef(false)
-  // The reads by scrolling that the server has not answered yet, and the ones that the
-  // newest list read may have been answered without. A list that clears the read rows
-  // leaves the second set out too, and holds the rows in case a mark fails.
-  const autoMarksInFlightRef = useRef(new Set<string>())
-  const marksReadMayMissRef = useRef(new Set<string>())
+  // Counts the times the articles read by scrolling left the list for good.
+  const readClearsRef = useRef(0)
+  // The marks and saves that the newest list read may have been answered without: those
+  // still on their way when it was sent, and every one since. `settleAnswer` applies them
+  // to the answer, and the rows it leaves out wait here in case their mark fails.
+  // `waiting` counts the requests with no answer, `server` is what the last one that
+  // worked left behind, and `changed` says that one worked since that read was sent.
+  const lateMarksRef = useRef(new Map<string, LateMark & { waiting: number; server: boolean; changed: boolean }>())
   const heldBackRef = useRef(new Map<string, UnreadItem>())
+  // The newest Mark all read. A list read that overlapped one cannot be used at all.
+  const markAllRef = useRef<{ running: boolean; settled: Promise<unknown> }>({ running: false, settled: Promise.resolve() })
   // Unread rows that a reload nobody asked for put above the screen. The next refresh
   // goes up to them.
   const putAboveRef = useRef(new Set<string>())
@@ -1210,14 +1231,6 @@ function ReaderPage() {
     Boolean(stateByIdRef.current[id]?.readAt) &&
     (justMarkedRef.current.has(id) || pendingSheetRemovalRef.current.has(id) || exitingRef.current.has(id))
 
-  /** The server's answer without the rows whose read it may not have had yet. */
-  const withoutLateMarks = (fresh: UnreadItem[]): UnreadItem[] =>
-    fresh.filter((item) => {
-      if (!marksReadMayMissRef.current.has(item.id)) return true
-      heldBackRef.current.set(item.id, item)
-      return false
-    })
-
   /** The rows with each feed's name as the server has it now, for the rows it did not send. */
   const withFeedTitles = (rows: UnreadItem[], fresh: UnreadItem[], tree: FolderRow[] | null): UnreadItem[] => {
     const titles = new Map([
@@ -1244,12 +1257,18 @@ function ReaderPage() {
     const feed = selectedFeedRef.current
     const folder = selectedFolderRef.current
     if (dropRead) dropReadRef.current = true
-    marksReadMayMissRef.current = new Set(autoMarksInFlightRef.current)
+    for (const [id, late] of lateMarksRef.current) {
+      if (late.waiting === 0) lateMarksRef.current.delete(id)
+      late.changed = false
+    }
+    clearTimeout(listRetryRef.current.timer)
+    const markAll = markAllRef.current
+    const overlapsMarkAll = markAll.running
     // The URL is built inside the adapter now; the SEQUENCING stays here,
     // because `loadSeqRef` is this component's state and the fixture adapter
     // must not have to reimplement it.
     const read = fetchUnread({ feed, folder })
-      .then((j): UnreadItem[] | null => {
+      .then((j): UnreadItem[] | null | Promise<UnreadItem[] | null> => {
         // Drop a stale response: a newer load (e.g. a quick scope switch) has
         // already started, so this one must not clobber its items.
         //
@@ -1258,42 +1277,62 @@ function ReaderPage() {
         // whether anything arrived, and reading `items` back out of state after
         // the await would hand it the pre-read snapshot its own closure captured.
         if (seq !== loadSeqRef.current) return null
-        const fresh: UnreadItem[] = j?.items ?? []
-        const sorted = j?.folders ? sortFolders(j.folders) : null
+        // It may hold every article Mark all read took, or none of them.
+        if (overlapsMarkAll || markAll !== markAllRef.current) {
+          return markAllRef.current.settled.then(() => (seq === loadSeqRef.current ? loadUnread() : null))
+        }
+        // An answer with no list is a failed one, and must not empty the screen.
+        if (!Array.isArray(j?.items)) throw new Error('the unread list did not arrive')
+        const fresh: UnreadItem[] = j.items
+        const sent = j.folders ? sortFolders(j.folders) : null
         const refresh = dropReadRef.current
         dropReadRef.current = false
+        if (refresh) readClearsRef.current += 1
         listGenRef.current += 1
+        listRetryRef.current.failures = 0
+        answeredScopeRef.current = scopeKeyOf(feed, folder)
+        // An answer at its limit that ends in an article with no date has no `windowFloor`.
+        const capped =
+          typeof j.windowFloor === 'string' ||
+          (!fresh.at(-1)?.publishedAt && typeof j.totalUnread === 'number' && fresh.length < j.totalUnread)
+        const {
+          items: next,
+          folders: sorted,
+          heldBack,
+        } = settleAnswer({
+          shown: { items: withFeedTitles(itemsRef.current, fresh, sent), folders: foldersRef.current },
+          answer: { items: fresh, folders: sent },
+          marks: lateMarksRef.current,
+          refresh,
+          capped,
+          stays: staysWhenRead,
+        })
+        for (const row of heldBack) heldBackRef.current.set(row.id, row)
         // Mirrored into the ref SYNCHRONOUSLY, not left to the next render.
         // `refreshScope` reads the scope's composition AFTER awaiting this
         // read (AC 16a), and a render-time-only ref would still hold the
         // pre-read value at that point, so a feed unsubscribed in another tab
         // would decide the notice.
         if (sorted) foldersRef.current = sorted
-        // An answer at its limit that ends in an article with no date has no `windowFloor`.
-        const capped =
-          typeof j?.windowFloor === 'string' ||
-          (!fresh.at(-1)?.publishedAt && typeof j?.totalUnread === 'number' && fresh.length < j.totalUnread)
-        const next = refresh
-          ? withoutLateMarks(fresh)
-          : mergeReload(withFeedTitles(itemsRef.current, fresh, sorted), fresh, staysWhenRead, capped)
         replaceItems(next, { refresh, restored }, () => {
           setListReads((n) => n + 1)
           if (sorted) {
             setFolders(sorted)
-            setTotalUnread(j?.totalUnread ?? 0)
+            setTotalUnread(unreadIn(sorted))
           }
+          setAnsweredScope(answeredScopeRef.current)
           // A list read is the ONE seam that advances the cursor, and that is what
           // clears the dot: the next probe finds nothing newer than what was just
           // shown. A probe echoes its cursor instead, so the dot survives until
           // the user actually reads.
-          if (typeof j?.cursor === 'string') setProbeCursor(j.cursor)
+          if (typeof j.cursor === 'string') setProbeCursor(j.cursor)
           // Advanced from the SAME response as the cursor, and unconditionally
           // whenever the field is present, including when it is null, which is a
           // real value meaning "this read's window held everything". Keeping a
           // previous floor there would bound the probe by a window this read did
           // not have, and would silently hide arrivals once the reader dropped back
           // under the cap.
-          if (j && 'windowFloor' in j) setProbeWindowFloor(typeof j.windowFloor === 'string' ? j.windowFloor : null)
+          if ('windowFloor' in j) setProbeWindowFloor(typeof j.windowFloor === 'string' ? j.windowFloor : null)
           setLoaded(true)
         })
         if (sorted) dismissStaleListNotices()
@@ -1301,11 +1340,28 @@ function ReaderPage() {
       })
       .catch((err: unknown) => {
         // No later read clears the read articles for a refresh this one overtook.
-        if (seq === loadSeqRef.current) dropReadRef.current = false
+        if (seq === loadSeqRef.current) {
+          dropReadRef.current = false
+          retryUnansweredList()
+        }
         throw err
       })
     newestReadRef.current = read
     return read
+  }
+
+  /**
+   * After a failed read, ask again when the list on screen may be only the start of what
+   * the server has. A list that was answered once waits for the reader, as before, and a
+   * first load with nothing on screen has its own error state and Retry.
+   */
+  const retryUnansweredList = () => {
+    const retry = listRetryRef.current
+    if (!loadedRef.current || answeredScopeRef.current === scopeKeyOf(selectedFeedRef.current, selectedFolderRef.current)) return
+    const wait = LIST_RETRY_MS[Math.min(retry.failures, LIST_RETRY_MS.length - 1)]
+    retry.failures += 1
+    clearTimeout(retry.timer)
+    retry.timer = setTimeout(fireLoadUnread, wait)
   }
 
   /**
@@ -1488,6 +1544,9 @@ function ReaderPage() {
     // Counted against what was on screen BEFORE the read, so the message is
     // about this tap rather than about the size of the list.
     const before = new Set(items.map((i) => i.id))
+    // The list on screen may be only the start of a longer one, so an article that was
+    // not on it is new only when it arrived after the reader's own cursor.
+    const isNew = (i: UnreadItem) => !before.has(i.id) && (!probeCursor || !i.createdAt || i.createdAt > probeCursor)
     // A failed read must not wedge the control. `loadUnread` is a bare
     // fetch-then chain with no catch, so offline, a 502 or a non-JSON body all
     // reject — and without this the `setRefreshing(false)` never runs, the button
@@ -1516,7 +1575,7 @@ function ReaderPage() {
         // nothing new is not "populated" — reporting its length would answer a
         // question the user did not ask, and reporting `0 new items` reads as a
         // failure rather than an answer.
-        const arrived = fresh.filter((i) => !before.has(i.id)).length
+        const arrived = fresh.filter(isNew).length
         // "Nothing new" replaces 'Checking your feeds', which narrated the
         // BACKGROUND JOB instead of answering the tap. From Nick at the AC 31
         // walkthrough: "it still went to checking, but is that necessary if
@@ -1702,6 +1761,7 @@ function ReaderPage() {
     const inScope = new Set(feedIds)
     // Optimistic clear: remove the scope's loaded items and zero its counts now.
     listGenRef.current += 1
+    readClearsRef.current += 1
     for (const [id, row] of heldBackRef.current) if (inScope.has(row.feedId)) heldBackRef.current.delete(id)
     // ⚠ THIS IS THE ONE REMOVAL ROUTE THAT CAN LEAVE NO SURVIVOR. The rendered list IS
     // the current scope, so the sweep empties it and there is no reading
@@ -1715,6 +1775,8 @@ function ReaderPage() {
     }
     if (openItem && inScope.has(openItem.feedId)) setOpenItem(null)
     const markPromise = sendMarkAll(scopeBody)
+    const markAll = { running: true, settled: markPromise.then(() => void (markAll.running = false)) }
+    markAllRef.current = markAll
     // A null answer is handled once, below the toast, whether or not Undo was
     // pressed: Undo only hands over its loading toast.
     let failed = false
@@ -2405,6 +2467,7 @@ function ReaderPage() {
 
   /** A feed the user left takes its rows with it, the read ones too. */
   const removeFeedRows = (feedId: string) => {
+    readClearsRef.current += 1
     for (const [id, row] of heldBackRef.current) if (row.feedId === feedId) heldBackRef.current.delete(id)
     const next = itemsRef.current.filter((i) => i.feedId !== feedId)
     if (next.length === itemsRef.current.length) return
@@ -2508,8 +2571,9 @@ function ReaderPage() {
    * than leaving the previous failure's screen up with no evidence it retried.
    *
    * ⚠ THE LIST AND FOLDER READS LOOK REDUNDANT ON A SEEDED LOAD, AND THEY STAY.
-   * The loader has just returned both, so skipping them here is the obvious
-   * saving. It was checked against the gates and it breaks four of them, each of
+   * The loader sends at most 100 articles, so the list read is what brings the rest
+   * (riverbed#125). For a shorter list the loader has just returned both, so skipping
+   * them there is the obvious saving. It was checked against the gates and it breaks four of them, each of
    * which loads a SEEDED `/reader` and requires the read to happen:
    *   - `/app-reader/unread`: `gate-cursor-clock.mjs` (`blockedReads > 0`),
    *     `gate-feed-health.mjs` (`heldReads > 0`) and `gate-ribbon.mjs`, which
@@ -2541,13 +2605,10 @@ function ReaderPage() {
   // all of its unread (exact against the badge), All loads the global river.
   // Guarded by `loaded` so it doesn't double-fire the initial mount load.
   useEffect(() => {
-    if (!loaded) return
-    // When the loader SSR-seeded the initial scope, skip this effect's mount
-    // run so it doesn't double-fetch alongside the mount effect's revalidation.
-    if (scopeMountRef.current) {
-      scopeMountRef.current = false
-      return
-    }
+    const scope = scopeKeyOf(selectedFeed, selectedFolder)
+    const changed = scope !== effectScopeRef.current
+    effectScopeRef.current = scope
+    if (!loaded || !changed) return
     void loadUnreadQuietly({ dropRead: true })
   }, [selectedFeed, selectedFolder])
 
@@ -3143,14 +3204,57 @@ function ReaderPage() {
    * Put a row back after its own request failed. `snapshot` is the list it was taken
    * from, and `genAtApply` the list's generation at that moment.
    *
+   * `clearsAtApply` is `readClearsRef` at that moment, for an article that was read by
+   * scrolling. No list answer brings such an article back, and only a clear takes it out.
+   *
    * `itemsRef` moves too, not only the state: another request that fails in the same
    * batch reaches `replaceItems`, which writes a whole list built from that ref.
    */
-  const putRowBack = (snapshot: UnreadItem[], itemId: string, genAtApply: number) => {
+  const putRowBack = (snapshot: UnreadItem[], itemId: string, genAtApply: number, clearsAtApply?: number) => {
     const listReplaced = listGenRef.current !== genAtApply
+    if (listReplaced && clearsAtApply === readClearsRef.current) {
+      replaceItems(restoreRemovedRow(itemsRef.current, snapshot, itemId, false), { refresh: false })
+      return
+    }
     const restore = (rows: UnreadItem[]) => restoreRemovedRow(rows, snapshot, itemId, listReplaced)
     itemsRef.current = restore(itemsRef.current)
     setItems(restore)
+  }
+
+  /**
+   * Send a mark or a save, and keep it in `lateMarksRef` for the list answers that may
+   * have been read without it.
+   */
+  const followMark = async <T extends { ok: boolean }>(itemId: string, read: boolean, send: () => Promise<T>): Promise<T> => {
+    const known = lateMarksRef.current.get(itemId)
+    const late = known ?? {
+      row: itemsRef.current.find((i) => i.id === itemId) ?? (openItemRef.current?.id === itemId ? openItemRef.current : undefined),
+      read,
+      removed: false,
+      waiting: 0,
+      server: Boolean(stateByIdRef.current[itemId]?.readAt),
+      changed: false,
+    }
+    const intend = (next: boolean) => {
+      late.read = next
+      if (!next) late.removed = false
+    }
+    intend(read)
+    late.waiting += 1
+    lateMarksRef.current.set(itemId, late)
+    const outcome = await send()
+    late.waiting -= 1
+    if (outcome.ok) {
+      late.server = read
+      late.changed = true
+    }
+    if (late.waiting > 0) return outcome
+    intend(late.server)
+    if (!late.changed) lateMarksRef.current.delete(itemId)
+    const row = heldBackRef.current.get(itemId)
+    heldBackRef.current.delete(itemId)
+    if (row && !late.read) replaceItems(restoreRemovedRow(itemsRef.current, [row], itemId, false), { refresh: false })
+    return outcome
   }
 
   // `source` splits the per-mode unread behavior (AC 7). A MANUAL read (the
@@ -3191,7 +3295,7 @@ function ReaderPage() {
     let badgedJustMarked = false
     let unbadgedJustMarked = false
 
-    return await mutatorRef.current!.mutate({
+    return await followMark(itemId, action === 'read', () => mutatorRef.current!.mutate({
       key,
       intent,
       apply: () => {
@@ -3285,9 +3389,6 @@ function ReaderPage() {
           // list (readAt just cleared to null above), so it returns to the feed
           // immediately without waiting for a refresh.
           pendingSheetRemovalRef.current.delete(itemId)
-          // Nor may a refresh leave it out over a read that is still on its way.
-          autoMarksInFlightRef.current.delete(itemId)
-          marksReadMayMissRef.current.delete(itemId)
           // Its Undo goes with the read, however the read was taken back.
           unbadgedJustMarked = justMarkedRef.current.has(itemId)
           setJustMarked((prev) => {
@@ -3356,7 +3457,7 @@ function ReaderPage() {
           action: undefined,
         })
       },
-    })
+    }))
   }
 
   // One labeled read/unread toggle (AC 2), shared by the list row, the card,
@@ -3545,13 +3646,14 @@ function ReaderPage() {
     let removedFrom: UnreadItem[] | null = null
     let deferredRemoval = false
     let genAtApply = 0
+    let clearsAtApply: number | undefined
     let priorReadAt: string | null = null
     let optimisticReadAt: string | null = null
     // AC 15. Minted in `apply` so the badge counts this save from the moment the
     // user confirms, not from whenever its request is dispatched.
     let inFlightToken: string | null = null
 
-    const outcome = await mutatorRef.current!.mutate({
+    const outcome = await followMark(itemId, true, () => mutatorRef.current!.mutate({
       key: saveKey(itemId),
       // The why-line determines the request body, so it belongs in the intent.
       // Two confirms of the SAME why-line on one item coalesce; a different
@@ -3611,6 +3713,7 @@ function ReaderPage() {
           // ROW — silently, and only on the failure path.
           removedFrom = itemsRef.current
           genAtApply = listGenRef.current
+          clearsAtApply = wasRead && justMarkedRef.current.has(itemId) ? readClearsRef.current : undefined
           removeItems([itemId])
         }
 
@@ -3632,7 +3735,7 @@ function ReaderPage() {
         // AC 9: reconciled against the CURRENT list, never a blind reinsert.
         // The rule lives in `restoreRemovedRow` and the order comes from
         // `compareUnreadOrder`, so neither is re-derived here.
-        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply)
+        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply, clearsAtApply)
 
         // AC 15: nothing is pending any more, and no refetch could ever account
         // for a save the server never took.
@@ -3675,7 +3778,7 @@ function ReaderPage() {
           },
         })
       },
-    })
+    }))
 
     if (!outcome.ok) {
       // Belt to `rollback`'s braces, and it covers a case `rollback` cannot:
@@ -3748,19 +3851,7 @@ function ReaderPage() {
     // failed auto-mark rolled the row back to unread and undimmed but left that
     // control attached, with nothing on screen to explain it — and after AC 3's
     // amendment, not even a toast.
-    //
-    // The mark may still be on its way when the list is read again. A refresh leaves
-    // the row out on its own account then, and puts it back if the mark fails.
-    autoMarksInFlightRef.current.add(itemId)
-    marksReadMayMissRef.current.add(itemId)
-    void mark(itemId, 'read', 'auto').then((outcome) => {
-      autoMarksInFlightRef.current.delete(itemId)
-      const row = heldBackRef.current.get(itemId)
-      heldBackRef.current.delete(itemId)
-      if (outcome.ok) return
-      marksReadMayMissRef.current.delete(itemId)
-      if (row) replaceItems(restoreRemovedRow(itemsRef.current, [row], itemId, false), { refresh: false })
-    })
+    void mark(itemId, 'read', 'auto') // not awaited: scrolling must not wait, and a failure rolls back on its own
   }
 
   const openArticle = async (
@@ -4102,6 +4193,8 @@ function ReaderPage() {
     if (shownScopeRef.current === listScopeKey) return
     shownScopeRef.current = listScopeKey
     putAboveRef.current.clear()
+    readClearsRef.current += 1
+    for (const late of lateMarksRef.current.values()) if (late.read) late.removed = true
     setItems((prev) => prev.filter((i) => !staysWhenRead(i)))
   }, [listScopeKey])
 
@@ -4439,6 +4532,10 @@ function ReaderPage() {
     // later, inside a state updater, by which time the caller may have changed
     // it.
     const removeSet = new Set(ids)
+    for (const id of removeSet) {
+      const late = lateMarksRef.current.get(id)
+      if (late) late.removed = true
+    }
     const apply = () => setItems((prev) => prev.filter((i) => !removeSet.has(i.id)))
     const list = scrollRef.current
     // Nothing can be fully above the top of an unscrolled list, and a list with
@@ -5676,6 +5773,10 @@ function ReaderPage() {
         // its own surface.
         <EmptyState variant="error" onAction={() => runBootstrap()} />
       ) : !loaded ? (
+        <p className="p-8 font-sans text-muted-foreground">Loading…</p>
+      ) : visibleItems.length === 0 && answeredScope !== listScopeKey && scopeUnread() > 0 ? (
+        // Every article the page came with is read, or it had none of this feed's. The
+        // rest is on its way, so this is not the end of the list.
         <p className="p-8 font-sans text-muted-foreground">Loading…</p>
       ) : visibleItems.length === 0 ? (
         !selectedFeed && selectedFolderRow ? (
