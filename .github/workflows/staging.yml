@@ -60,6 +60,9 @@ jobs:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # Same as release.yml, which gives the reason.
+          cleanup: false
 
       - name: Log in to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -73,7 +76,9 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          # zstd in place of gzip, and `push=true` in place of `push: true`. release.yml
+          # gives the reasons and the way back to gzip.
+          outputs: type=image,push=true,compression=zstd,compression-level=3
           tags: |
             ${{ env.IMAGE }}:staging
             ${{ env.IMAGE }}:staging-sha-${{ steps.resolve.outputs.short }}

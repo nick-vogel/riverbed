@@ -6,9 +6,8 @@ import { revokeApiToken } from '../../lib/tokenRevokeFlow'
 import type { ApiToken } from '@/payload-types'
 import { createFileRoute } from '@tanstack/react-router'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-// One import, one caller: the retirement pass, which has to land its row
-// removal and its scroll compensation in the SAME frame. See
-// `runRetirementPass` for why an ordinary state update cannot.
+// Rows leave the list and the scroll position is corrected in the SAME frame, which
+// an ordinary state update cannot do. See `removeWithCompensation`.
 import { flushSync } from 'react-dom'
 
 import { getReaderBootstrapFn } from '../../functions/readerBootstrap.functions'
@@ -44,7 +43,6 @@ import {
   fieldClass,
   itemBtnClass,
   type Layout,
-  READ_RETIRE_DWELL_MS,
   relativeTime,
   ROW_HEIGHTS,
   SWIPE_SETTLE_MS,
@@ -95,29 +93,9 @@ import { reconcileInFlightRows, runOutboxLoad, type InFlightSaveEntry } from './
 // share and this rule is `/reader`-only. Its own header carries the full reason
 // and the CI failure that proved it.
 import { decideSelectionAdvance } from './readerSelectionAdvance'
-// AC 20's and AC 28's arithmetic, and OUTSIDE `reader/` for the same reason and
-// with the same CI failure behind it. The decision lives there; the virtualizer
-// offsets, the grid's column read and anchor measurement, the sheet pause and
-// both compensations live here. #128's TOUCH pause is arithmetic too, and lives
-// there for the same reason: the rule has boundaries, it has an oracle, and no
-// gate in this repository can drive an iOS compositor to reach any of them.
-import {
-  applyScrollActivity,
-  applyTouchEvent,
-  decideGridRetirement,
-  decideListRetirement,
-  isTouchPauseActive,
-  nextRetirementDueAt,
-  NO_SCROLL_ACTIVITY,
-  NO_TOUCH_GESTURE,
-  type RetirementCandidate,
-  type ScrollActivity,
-  scrollPauseRemainingMs,
-  type TouchGesture,
-  touchGestureEnded,
-} from './readerRetirement'
-// The ONE removal rule, and OUTSIDE `reader/` for the third time for the third
-// identical reason. It owns which removals compensate the scroll position; the
+// Which rows a new list answer keeps, and where the screen lands. `/reader`-only too.
+import { mergeReload, placeAfterReload } from './readerReload'
+// The ONE removal rule, and OUTSIDE `reader/` for the same reason. It owns which removals compensate the scroll position; the
 // flush and the same-frame write are `removeWithCompensation` below, because
 // they need `flushSync` and a live element and have no oracle outside a browser.
 import {
@@ -126,17 +104,8 @@ import {
   removedHeightAbove,
   type RemovedBox,
 } from './readerRemoval'
-import { ReaderVirtualList, type ReaderVirtualizer, type SavedListOffset, useIsomorphicLayoutEffect } from './ReaderVirtualList'
-import { RetirementTracePanel } from './RetirementTracePanel'
-import {
-  installScrollWitness,
-  isRetirementTraceEnabled,
-  readScrollWitness,
-  recordRetirementTrace,
-  type RetirementTraceEntry,
-  type RetirementTraceSource,
-  type ScrollWitnessReading,
-} from './retirementTrace'
+import { cardOf, contentBox, countAbove } from './readerListGeometry'
+import { ReaderVirtualList, type ReaderVirtualizer, type SavedListPlace, useIsomorphicLayoutEffect } from './ReaderVirtualList'
 import { useStableCallback } from './useStableCallback'
 import { decideExit, type ExitRecord } from './reader/swipeExit'
 // The sidebar tree's types and its pure reconcilers. Extracted so they can be
@@ -188,7 +157,7 @@ import {
 import { decodeEntities } from '../../lib/textDecode'
 import { DEFAULT_BODY_TEMPLATE, DEFAULT_FILENAME_PATTERN } from '@/lib/captureDefaults'
 import { asVoidHandler } from '@/lib/asVoidHandler'
-import { parseScopeSearch, type ReadScope, type ScopeSearch } from '@/lib/readScope'
+import { parseScopeSearch, type ReadScope } from '@/lib/readScope'
 
 import { getImplicitPreference, themeLocalStorageKey } from '@/providers/Theme/shared'
 
@@ -197,17 +166,7 @@ export const Route = createFileRoute('/_frontend/reader')({
   // a refresh. `validateSearch` coerces the two optional params to strings (a
   // malformed value degrades to undefined, never throws), and the loader reads
   // the same two so the SSR seed is the scoped list, not All.
-  //
-  // ⚠ `retirementTrace` IS CARRIED HERE ON PURPOSE. The router rewrites the
-  // address bar to exactly the keys this object names, so a parameter that is
-  // absent from the return value is deleted from the URL on the first
-  // navigation. #128's instrument was invisible on the phone for that reason.
-  // The flag also latches in `sessionStorage` (see `retirementTrace.ts`), so the
-  // two together survive both a rewrite and the sign-in round trip.
-  validateSearch: (search: Record<string, unknown>): ScopeSearch & { retirementTrace?: '1' } => ({
-    ...parseScopeSearch(search),
-    retirementTrace: search.retirementTrace === '1' || search.retirementTrace === 1 ? '1' : undefined,
-  }),
+  validateSearch: parseScopeSearch,
   // ⚠ NO `loaderDeps`, AND THAT IS THE POINT. The seed is the FIRST PAINT only:
   // `ReaderPage` copies it into state once and `loadUnread` fetches every later
   // scope. With the scope as a dep, each feed switch ran the loader again for an
@@ -255,46 +214,6 @@ type ThemeBaseline = {
 // `ROW_HEIGHTS` now lives in `./reader/shared` and is imported above, so the
 // list container and the row can read it without importing this route file
 // (AC 3). gate-density.mjs mirrors these values and must move in lockstep.
-
-// How often the retirement pass is re-run while the list sits still (AC 20).
-// COARSE ON PURPOSE, and shared by the whole list: the other trigger is the
-// virtualizer's visible-range change, so this one exists only to notice a dwell
-// expiring under a reader who has stopped scrolling. A tick per row, or a timer
-// per read row, would be thousands of timers in a reading session. It is not the
-// dwell and it is not derived from it: `READ_RETIRE_DWELL_MS` decides WHETHER a
-// row retires, this decides how soon after that the pass notices.
-const RETIREMENT_TICK_MS = 5_000
-
-// #125. The COALESCING WINDOW: how far ahead a list pass looks for the rest of a
-// burst before it commits. It is not the dwell, it is not derived from it, and it
-// is not `RETIREMENT_TICK_MS`'s job either. That constant decides how soon a pass
-// NOTICES an expiry; this decides whether a pass that has already noticed one
-// waits for its siblings.
-//
-// WHY A WINDOW IS NEEDED AT ALL, and why removing duplicate triggers is not
-// enough. Rows do not become due together. Their dwells were started by their auto
-// marks, which the reader's own scrolling staggered thirty seconds earlier, so a
-// burst of rows expires at the scroll's cadence: a few hundred milliseconds apart.
-// A pass that answers only what is due RIGHT NOW therefore performs one
-// `flushSync` commit and one `scrollTop` write PER ROW however few times it fires.
-// Measured on this branch: `gate-retirement.mjs` block A retires three rows and
-// commits twice.
-//
-// WHY 1 500 AND NOT LESS. The value has to exceed the stagger between consecutive
-// rows in one burst, or the burst splits and nothing is gained. Block A scrolls
-// its six rows past in 110px steps 260ms apart, so consecutive settles land about
-// 260ms apart and the widest gap between two rows that both retire is about a
-// second. 400ms was considered and rejected by that measurement: it is smaller
-// than the gap and leaves the count at two.
-const RETIREMENT_COALESCE_MS = 1_500
-
-// #125's starvation bound, and it is the reason the window cannot run away. Each
-// deferral is granted only while the FIRST deferral of the current burst is less
-// than this old, so a list whose rows keep becoming due just inside the window can
-// delay a commit by this much and no more. Without it, a slow continuous scroll
-// could hold a batch indefinitely and rows would stop retiring while the reader
-// watched.
-const RETIREMENT_COALESCE_MAX_MS = 5_000
 
 // Grid layout (AC 23): a PURE-CSS responsive grid — no JS column measurement, no
 // bucketing, no virtualizer. CSS computes the column count at paint time, so there
@@ -355,11 +274,10 @@ const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role^="menu"]'
 // of silently rendering undefined.
 type ApiTokenRow = Pick<ApiToken, 'id' | 'label' | 'createdAt' | 'revokedAt'>
 
-// THE CHROME, MEMOIZED. A retirement burst commits through `flushSync` from the
-// page, because the page owns `items`, and none of these four shows anything a
-// retired row changes. Without the memo that synchronous commit also rendered
-// every folder, feed and menu in the sidebar, on the frame the scroll position is
-// being corrected in.
+// THE CHROME, MEMOIZED. A removal commits through `flushSync` from the page,
+// because the page owns `items`. Without the memo that synchronous commit also
+// rendered every folder, feed and menu in the sidebar, on the frame the scroll
+// position is being corrected in.
 //
 // The memo is worth nothing unless every prop is stable, which is what
 // `useStableCallback` and the `useMemo`s above the page's `return` are for.
@@ -367,7 +285,7 @@ type ApiTokenRow = Pick<ApiToken, 'id' | 'label' | 'createdAt' | 'revokedAt'>
 // ⚠ WRAPPED HERE RATHER THAN IN `reader/`, so `/demo` is untouched. And
 // `ReaderArticleSheet` IS LEFT OUT ON PURPOSE: it calls `readToggle` and
 // `saveBusy` while it renders, so stable versions of those would paint the
-// previous render's answer, and no pass runs while it is open anyway.
+// previous render's answer.
 const SidebarMemo = React.memo(ReaderSidebar)
 const ToolbarMemo = React.memo(ReaderToolbar)
 const ActionBarMemo = React.memo(ReaderActionBar)
@@ -398,78 +316,13 @@ const ScopeStripMemo = React.memo(ReaderScopeStrip)
 const capabilities: ReaderCapabilities = {}
 
 /**
- * An element's vertical extent in a scroll container's CONTENT coordinates,
- * which is the frame `viewportTop` and `readerRemoval.ts` both work in.
- *
- * The conversion is three terms and had three copies, one of which read the
- * container's box a second time to get the same number. It is here once because
- * getting it wrong is silent: a box measured in viewport coordinates compares
- * cleanly against a content-coordinate viewport top and answers nonsense.
- *
- * @param scrollTop the container's scroll offset AT THE MOMENT OF THE
- *                  MEASUREMENT, which is not always the offset the caller
- *                  started from: the grid re-measures its anchor after the flush.
- */
-function contentBox(el: HTMLElement, list: HTMLElement, scrollTop: number): { top: number; bottom: number } {
-  const rect = el.getBoundingClientRect()
-  const listTop = list.getBoundingClientRect().top
-  return { top: rect.top - listTop + scrollTop, bottom: rect.bottom - listTop + scrollTop }
-}
-
-/**
- * Assemble ONE trace entry, for `removeWithCompensation`'s two exits.
- *
- * The bail path and the write path record the same fifteen fields and differ in
- * exactly three of them. Written out twice, that is a field added to one exit
- * and forgotten on the other, which the reader of a trace line cannot see.
- *
- * ⚠ IT ASSEMBLES AND IT DOES NOTHING ELSE. `removeWithCompensation`'s header
- * states the order of the flush, the `shift()`, the write and the two
- * read-backs, and that order is the very thing the trace is describing. Nothing
- * that takes part in it may move in here: no DOM read, no write, no `flushSync`.
- * The three next-frame fields are left null on purpose and filled by the
- * caller's `requestAnimationFrame`, because only the caller knows the frame.
- */
-function buildTraceEntry(
-  call: {
-    at: number
-    source: RetirementTraceSource
-    scrollBefore: number
-    removed: readonly RemovedBox[]
-    /** The witness reading taken BEFORE the flush, or null when uninstalled. */
-    witness: ScrollWitnessReading | null
-  },
-  outcome: { moved: number | null; target: number | null; appliedSync: number | null },
-): RetirementTraceEntry {
-  return {
-    at: call.at,
-    source: call.source,
-    scrollBefore: call.scrollBefore,
-    removed: call.removed.map((b) => b.id),
-    removedHeights: call.removed.map((b) => b.bottom - b.top),
-    moved: outcome.moved,
-    target: outcome.target,
-    appliedSync: outcome.appliedSync,
-    // The caller's next frame fills these three, and a bail leaves them null
-    // because there was no write for a frame to look at.
-    appliedNextFrame: null,
-    scrollsAfterWrite: null,
-    scrollTopAtLastEvent: null,
-    touchActive: call.witness?.touchActive ?? null,
-    sinceTouchEnd: call.witness?.sinceTouchEnd ?? null,
-    sinceLastScroll: call.witness?.sinceLastScroll ?? null,
-    scrollVelocity: call.witness?.scrollVelocity ?? null,
-    sinceTouchStart: call.witness?.sinceTouchStart ?? null,
-  }
-}
-
-/**
  * THE ONE REMOVER. Every path that takes items out of the reader's rendered list
  * goes through here, so scroll compensation is a property of removing an item
  * rather than something a call site remembers to do. `readerRemoval.ts` owns the
  * RULE; this owns the two things the rule cannot be stated in, and which have no
  * oracle outside a browser: the synchronous flush, and the write in the same
- * frame.
+ * frame. (A new answer to the list read replaces the whole list and is
+ * `replaceItems`' job.)
  *
  * ⚠ ONE `setItems` AND ONE `scrollTop` WRITE PER CALL, however many rows leave,
  * and they are applied TOGETHER. Left to React's ordinary scheduling the removal
@@ -477,6 +330,10 @@ function buildTraceEntry(
  * compensation lands a paint later as a visible lurch. `flushSync` is also why
  * every caller reached from a lifecycle hands this to a `requestAnimationFrame`
  * first: React refuses to flush from inside a lifecycle, and warns.
+ *
+ * ⚠ ONLY SOMETHING THE READER DID MAY CALL THIS. iOS 27 can throw the write away
+ * while the list is gliding (`docs/diagnoses/riverbed-90-jitter.md` section 8), so
+ * a timer or a scroll event that removed rows would make the list jump.
  *
  * ⚠ THE SHIFT IS THE CALLER'S, AND DELIBERATELY. The list knows its shift BEFORE
  * the flush, out of the virtualizer's exact measurement cache, and performs no
@@ -492,9 +349,8 @@ function buildTraceEntry(
  * learns that from `scroll` events, which arrive a frame after the write. Left to
  * itself it rendered the shortened list at the OLD offset: a burst larger than
  * its overscan unmounted every row on screen, and the reader saw an empty gap
- * until the event came round. The device trace read `err=0.0` throughout, because
- * the POSITION was never wrong. Setting the offset first makes the flush mount
- * the rows that belong at `target`, which are the rows already on screen.
+ * until the event came round. Setting the offset first makes the flush mount the
+ * rows that belong at `target`, which are the rows already on screen.
  *
  * @param list        the scroll container.
  * @param viewportTop `list.scrollTop` read BEFORE the removal, which is the
@@ -509,73 +365,33 @@ function buildTraceEntry(
  *                    `scrollTop` for itself, so writing the pre-removal position
  *                    back would be a guess that scrolls. Silently compensating by
  *                    the wrong amount is worse than not compensating.
- * @param hooks       `beforeFlush` receives the position about to be written, and
- *                    only a `known` shift has one that early. `afterWrite`
- *                    receives the position the container actually took.
+ * @param beforeFlush receives the position about to be written, and only a
+ *                    `known` shift has one that early.
  */
 function removeWithCompensation(
   list: HTMLElement,
   viewportTop: number,
   apply: () => void,
   shift: { known: number } | { measure: () => number | null },
-  hooks: { beforeFlush?: (target: number) => void; afterWrite?: (scrollTop: number) => void },
-  // #128's instrument. Optional, and a no-op unless the reader loaded the page
-  // with `?retirementTrace=1`. It is threaded as an argument rather than read
-  // from a module ref so this function stays the one place that knows the order
-  // of the flush, the measurement and the write, which is the order the trace is
-  // trying to describe.
-  trace?: { source: RetirementTraceSource; removed: readonly RemovedBox[] },
+  beforeFlush?: (target: number) => void,
 ): void {
-  const tracing = trace !== undefined && isRetirementTraceEnabled()
-  const at = tracing ? performance.now() : 0
-  const scrollBefore = tracing ? list.scrollTop : 0
-  // Read BEFORE the flush, because the flush takes real time on a phone and the
-  // question is what the input state was when the pass decided to write.
-  const witnessBefore = tracing ? readScrollWitness() : null
-
-  if ('known' in shift) hooks.beforeFlush?.(compensatedScrollTop(viewportTop, shift.known))
+  if ('known' in shift) beforeFlush?.(compensatedScrollTop(viewportTop, shift.known))
   flushSync(apply)
   const moved = 'known' in shift ? shift.known : shift.measure()
-
-  if (moved === null) {
-    if (tracing) {
-      recordRetirementTrace(
-        buildTraceEntry(
-          { at, source: trace.source, scrollBefore, removed: trace.removed, witness: witnessBefore },
-          { moved: null, target: null, appliedSync: null },
-        ),
-      )
-    }
-    return
-  }
-
-  const target = compensatedScrollTop(viewportTop, moved)
-  list.scrollTop = target
-  hooks.afterWrite?.(list.scrollTop)
-
-  if (!tracing) return
-
-  // Read back TWICE, and the second read is the whole point. A write that reads
-  // back correctly inside this task and is then overridden before paint is
-  // indistinguishable from a correct write unless something looks again on the
-  // next frame. The screen recording for #128 measured a residual shift on a
-  // list at complete rest, which is exactly what that shape would produce.
-  const appliedSync = list.scrollTop
-  const entry = buildTraceEntry(
-    { at, source: trace.source, scrollBefore, removed: trace.removed, witness: witnessBefore },
-    { moved, target, appliedSync },
-  )
-  // The count at the moment of the write, so the next frame can report the
-  // events that arrived AFTER it rather than the total since the page loaded.
-  const scrollsAtWrite = witnessBefore?.scrollCount ?? null
-  requestAnimationFrame(() => {
-    entry.appliedNextFrame = list.scrollTop
-    const after = readScrollWitness()
-    if (after && scrollsAtWrite !== null) entry.scrollsAfterWrite = after.scrollCount - scrollsAtWrite
-    entry.scrollTopAtLastEvent = after?.lastScrollTop ?? null
-  })
-  recordRetirementTrace(entry)
+  if (moved !== null) list.scrollTop = compensatedScrollTop(viewportTop, moved)
 }
+
+/** The items of one reading scope: a feed, a folder, or everything. */
+function scopedItems(items: UnreadItem[], feed: string | null, folder: string | null, folders: FolderRow[]): UnreadItem[] {
+  if (feed) return items.filter((i) => i.feedId === feed)
+  if (folder) {
+    const feedIds = new Set(folders.filter((f) => folderKey(f.folderId) === folder).flatMap((f) => f.feeds.map((x) => x.feedId)))
+    return items.filter((i) => feedIds.has(i.feedId))
+  }
+  return items
+}
+
+const scopeKeyOf = (feed: string | null, folder: string | null) => (feed ? `feed:${feed}` : folder ? `folder:${folder}` : 'all')
 
 function ReaderPage() {
   const {
@@ -1190,77 +1006,18 @@ function ReaderPage() {
   // `items`, and this branch removes nothing on this tick, so the exclusion
   // falls out of the existing mechanism rather than needing a guard of its own.
   const pendingSheetRemovalRef = useRef<Set<string>>(new Set())
-  // WHEN each River auto-read mark SETTLED ok, per item, in `Date.now()`
-  // milliseconds. Retirement's dwell is measured from here (AC 20), and from
-  // nothing else (clarification 1, 2026-08-26).
-  //
-  // ⚠ NOT A SECOND FIELD ON `ItemLocalState`, and not `justMarked`. Both were
-  // considered first. `ItemLocalState` is `{ readAt }` and is read by the row
-  // surface, the sheet's read/unread toggle, the count arithmetic and Recently
-  // Read's seeding, so widening it makes four readers reason about a fact only
-  // retirement uses. `justMarked` is already auto-only, but it is written
-  // inside `mark`'s `apply`, at OPTIMISTIC time, which is the exact instant
-  // the dwell's clock moves away from, and it is cleared on the `'undo'`
-  // branch and not on the `'unread'` one. It answers "show the in-row Undo",
-  // not "the server has this".
-  //
-  // Client-only session state: it dies with the mount, nothing outside
-  // retirement reads it, and nothing persists it. Its entries are deleted on
-  // the `'unread' | 'undo'` branch of `mark`'s `apply`, by `markAllInScope`'s
-  // optimistic clear, and by the retirement pass itself.
-  const autoReadSettledAtRef = useRef<Map<string, number>>(new Map())
-  // How many times each row has been marked unread or undone in this mount. It
-  // exists so an auto mark that settles LATER can ask one question: was my read
-  // reversed while I was in flight?
-  //
-  // ⚠ THE DELETE ABOVE CANNOT ANSWER THAT ON ITS OWN, and a comment here
-  // previously claimed it could. `mutate` runs a queued call's `apply`
-  // SYNCHRONOUSLY at call time, whether or not an earlier call on the same key
-  // is still in flight, so an Undo pressed during an auto mark's round trip
-  // deletes a stamp that does not exist yet and the settle then creates it.
-  // The row is left unread carrying a live clock, and its NEXT auto-read
-  // retires it with no dwell at all, which is the failure clarification 1
-  // exists to prevent. The delete still earns its place: it clears a stamp that
-  // has ALREADY landed, which no epoch can undo. The two cover the two windows,
-  // before the settle and after it.
-  //
-  // A counter, not a "was the row read at settle time?" check on
-  // `stateByIdRef`, and the difference shows in one sequence: an auto mark
-  // issued at t, undone at t+1s, MANUALLY read at t+2s, settling at t+3s. The
-  // read check sees a truthy `readAt` at t+3s and stamps, because it cannot
-  // tell whose read it is looking at, so a manual read acquires a retirement
-  // clock it should never have (AC 22: retirement's scope is the mark SOURCE).
-  // The counter answers about THIS mark and refuses, which is the invariant the
-  // stamp map is supposed to carry: a stamp means this auto mark settled ok and
-  // nothing has reversed it since.
-  //
-  // Bounded by the rows a reader un-reads in one mount, which is far smaller
-  // than the auto-reads the stamp map already accepts as its bound, and it dies
-  // with the mount the same way.
-  const unreadEpochRef = useRef<Map<string, number>>(new Map())
-  // The retirement pass itself, reached through a ref because its callers sit
-  // either side of its definition: the sheet's scroll-restore effect is declared
-  // far above `runRetirementPass`, and the interval below it outlives the render
-  // that started it. There are THREE, not two: the range effect, the interval and
-  // the sheet's close, plus #125's own deferral, which re-enters through this
-  // same ref. (This comment said "two callers" and listed the sheet and the
-  // interval, forgetting the range effect that sits between them.) Assigned during render, the same live-mirror
-  // pattern as `stateByIdRef`, so every caller runs the CURRENT pass and reads
-  // the current `selectedId` with it.
-  const retirementPassRef = useRef<() => void>(() => {})
-  // #125's two coalescing refs. Refs rather than state, for the same reason
-  // `retirementPassRef` is one: they are read and written inside a pass that a
-  // timer or a frame callback invokes, never during render, and a re-render must
-  // not reset them.
-  //
-  // `retirementDeferRef` holds the ONE pending deferral. One handle is the whole
-  // de-duplication: every trigger that fires while a deferral is pending finds it
-  // non-null and returns, so a fling's range changes cost nothing.
-  const retirementDeferRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // `retirementDeferStartedAtRef` is when the CURRENT burst's first deferral was
-  // granted, which is what `RETIREMENT_COALESCE_MAX_MS` is measured from. Null
-  // means no burst is being held.
-  const retirementDeferStartedAtRef = useRef<number | null>(null)
+  // Whether the next list answer clears the articles read by scrolling: a refresh and
+  // a change of scope ask for that. It outlives a read that a newer one overtakes.
+  const dropReadRef = useRef(false)
+  // The reads by scrolling that the server has not answered yet, and the ones that the
+  // newest list read may have been answered without. A list that clears the read rows
+  // leaves the second set out too, and holds the rows in case a mark fails.
+  const autoMarksInFlightRef = useRef(new Set<string>())
+  const marksReadMayMissRef = useRef(new Set<string>())
+  const heldBackRef = useRef(new Map<string, UnreadItem>())
+  // Unread rows that a reload nobody asked for put above the screen. The next refresh
+  // goes up to them.
+  const putAboveRef = useRef(new Set<string>())
   // Keyboard-nav selection (AC 23): the highlighted row, exposed to assistive
   // tech via the list's aria-activedescendant. null = no selection yet, and
   // since AC 13 also = the list emptied under the selection, because
@@ -1435,16 +1192,53 @@ function ReaderPage() {
     staleListNoticesRef.current.clear()
   }
 
+  /**
+   * Whether a row the server no longer sends stays on the list: it was read by
+   * scrolling past it, it was read in the article that is still open, or it is still
+   * sliding out. Each of those leaves the list at a moment of its own.
+   *
+   * A row read by hand is not one of them. When a list read that raced its mark
+   * brings such a row back, the next read takes it out.
+   */
+  const staysWhenRead = ({ id }: UnreadItem): boolean =>
+    Boolean(stateByIdRef.current[id]?.readAt) &&
+    (justMarkedRef.current.has(id) || pendingSheetRemovalRef.current.has(id) || exitingRef.current.has(id))
+
+  /** The server's answer without the rows whose read it may not have had yet. */
+  const withoutLateMarks = (fresh: UnreadItem[]): UnreadItem[] =>
+    fresh.filter((item) => {
+      if (!marksReadMayMissRef.current.has(item.id)) return true
+      heldBackRef.current.set(item.id, item)
+      return false
+    })
+
+  /** The rows with each feed's name as the server has it now, for the rows it did not send. */
+  const withFeedTitles = (rows: UnreadItem[], fresh: UnreadItem[], tree: FolderRow[] | null): UnreadItem[] => {
+    const titles = new Map([
+      ...(tree ?? []).flatMap((f) => f.feeds.map((x) => [x.feedId, x.feedTitle] as const)),
+      ...fresh.map((item) => [item.feedId, item.feedTitle] as const),
+    ])
+    return rows.map((row) => {
+      const feedTitle = titles.get(row.feedId)
+      return feedTitle === undefined || feedTitle === row.feedTitle ? row : { ...row, feedTitle }
+    })
+  }
+
   // Loads the unread items for the CURRENT scope (selected feed, folder, or
   // All). A specific feed/folder loads all of its unread from the server so the
   // list matches the sidebar badge exactly; All loads the global newest-first
   // river. Only an unscoped (All) response carries the folder grouping +
   // totalUnread, so counts are refreshed only then — between loads the sidebar
   // counts are kept live by adjustUnreadCount on each mark.
-  const loadUnread = () => {
+  //
+  // The articles read by scrolling stay on the list unless `dropRead` asks for them to
+  // go, as a refresh and a change of scope do (riverbed#87). `restored` is the article an Undo brings back.
+  const loadUnread = ({ dropRead = false, restored }: { dropRead?: boolean; restored?: string } = {}) => {
     const seq = ++loadSeqRef.current
     const feed = selectedFeedRef.current
     const folder = selectedFolderRef.current
+    if (dropRead) dropReadRef.current = true
+    marksReadMayMissRef.current = new Set(autoMarksInFlightRef.current)
     // The URL is built inside the adapter now; the SEQUENCING stays here,
     // because `loadSeqRef` is this component's state and the fixture adapter
     // must not have to reimplement it.
@@ -1459,35 +1253,50 @@ function ReaderPage() {
         // the await would hand it the pre-read snapshot its own closure captured.
         if (seq !== loadSeqRef.current) return null
         const fresh: UnreadItem[] = j?.items ?? []
+        const sorted = j?.folders ? sortFolders(j.folders) : null
+        const refresh = dropReadRef.current
+        dropReadRef.current = false
         listGenRef.current += 1
-        setListReads((n) => n + 1)
-        setItems(fresh)
-        if (j?.folders) {
-          const sorted = sortFolders(j.folders)
-          setFolders(sorted)
-          // Mirrored into the ref SYNCHRONOUSLY, not left to the next render.
-          // `refreshScope` reads the scope's composition AFTER awaiting this
-          // read (AC 16a), and a render-time-only ref would still hold the
-          // pre-read value at that point, so a feed unsubscribed in another tab
-          // would decide the notice.
-          foldersRef.current = sorted
-          setTotalUnread(j?.totalUnread ?? 0)
-          dismissStaleListNotices()
-        }
-        // A list read is the ONE seam that advances the cursor, and that is what
-        // clears the dot: the next probe finds nothing newer than what was just
-        // shown. A probe echoes its cursor instead, so the dot survives until
-        // the user actually reads.
-        if (typeof j?.cursor === 'string') setProbeCursor(j.cursor)
-        // Advanced from the SAME response as the cursor, and unconditionally
-        // whenever the field is present — including when it is null, which is a
-        // real value meaning "this read's window held everything". Keeping a
-        // previous floor there would bound the probe by a window this read did
-        // not have, and would silently hide arrivals once the reader dropped back
-        // under the cap.
-        if (j && 'windowFloor' in j) setProbeWindowFloor(typeof j.windowFloor === 'string' ? j.windowFloor : null)
-        setLoaded(true)
+        // Mirrored into the ref SYNCHRONOUSLY, not left to the next render.
+        // `refreshScope` reads the scope's composition AFTER awaiting this
+        // read (AC 16a), and a render-time-only ref would still hold the
+        // pre-read value at that point, so a feed unsubscribed in another tab
+        // would decide the notice.
+        if (sorted) foldersRef.current = sorted
+        // An answer at its limit that ends in an article with no date has no `windowFloor`.
+        const capped =
+          typeof j?.windowFloor === 'string' ||
+          (!fresh.at(-1)?.publishedAt && typeof j?.totalUnread === 'number' && fresh.length < j.totalUnread)
+        const next = refresh
+          ? withoutLateMarks(fresh)
+          : mergeReload(withFeedTitles(itemsRef.current, fresh, sorted), fresh, staysWhenRead, capped)
+        replaceItems(next, { refresh, restored }, () => {
+          setListReads((n) => n + 1)
+          if (sorted) {
+            setFolders(sorted)
+            setTotalUnread(j?.totalUnread ?? 0)
+          }
+          // A list read is the ONE seam that advances the cursor, and that is what
+          // clears the dot: the next probe finds nothing newer than what was just
+          // shown. A probe echoes its cursor instead, so the dot survives until
+          // the user actually reads.
+          if (typeof j?.cursor === 'string') setProbeCursor(j.cursor)
+          // Advanced from the SAME response as the cursor, and unconditionally
+          // whenever the field is present, including when it is null, which is a
+          // real value meaning "this read's window held everything". Keeping a
+          // previous floor there would bound the probe by a window this read did
+          // not have, and would silently hide arrivals once the reader dropped back
+          // under the cap.
+          if (j && 'windowFloor' in j) setProbeWindowFloor(typeof j.windowFloor === 'string' ? j.windowFloor : null)
+          setLoaded(true)
+        })
+        if (sorted) dismissStaleListNotices()
         return fresh
+      })
+      .catch((err: unknown) => {
+        // No later read clears the read articles for a refresh this one overtook.
+        if (seq === loadSeqRef.current) dropReadRef.current = false
+        throw err
       })
     newestReadRef.current = read
     return read
@@ -1509,8 +1318,8 @@ function ReaderPage() {
    * `loadUnreadOnMount` below reports it on screen, because a first load has
    * nothing painted to fall back on.
    */
-  const loadUnreadQuietly = () =>
-    loadUnread().catch((err) => {
+  const loadUnreadQuietly = (options?: Parameters<typeof loadUnread>[0]) =>
+    loadUnread(options).catch((err) => {
       console.error('loadUnread failed', err)
       return null
     })
@@ -1681,7 +1490,7 @@ function ReaderPage() {
     // items; it is not now, because this tap is the only thing that clears the
     // dot.
     try {
-      const fresh = await loadUnread()
+      const fresh = await loadUnread({ dropRead: true })
       // THE READ ANSWERS THE QUESTION THE TAP ASKED (AC 34).
       //
       // A SUPERSEDED read says nothing at all. `loadUnread` returns null when a
@@ -1886,26 +1695,8 @@ function ReaderPage() {
     const scopeBody = selectedFeed ? { feed: selectedFeed } : selectedFolder ? { folder: selectedFolder } : {}
     const inScope = new Set(feedIds)
     // Optimistic clear: remove the scope's loaded items and zero its counts now.
-    //
-    // The swept rows lose their retirement clocks, computed from the same
-    // `inScope` set the filter below uses.
-    //
-    // ⚠ THIS IS THE MAP'S BOUND, NOT THE FIX for the mark-all Undo race. The
-    // sweep happens BEFORE any in-flight auto mark settles, so an entry deleted
-    // here is simply re-created by that mark's `.then` a moment later. What
-    // refuses the stamp is the generation guard in `autoMarkRead`, and the bump
-    // BELOW this loop is what trips it. Mutating this clear to prove the race
-    // records a red run that never happened.
-    //
-    // The order of the sweep and the bump is immaterial to behaviour: the loop
-    // neither reads nor writes `listGenRef`, and the bump neither reads nor
-    // writes `autoReadSettledAtRef` or `itemsRef`. Both still happen before the
-    // filter and before `sendMarkAll`, which is the only ordering anything
-    // depends on.
-    for (const item of itemsRef.current) {
-      if (inScope.has(item.feedId)) autoReadSettledAtRef.current.delete(item.id)
-    }
     listGenRef.current += 1
+    for (const [id, row] of heldBackRef.current) if (inScope.has(row.feedId)) heldBackRef.current.delete(id)
     // ⚠ THIS IS THE ONE REMOVAL ROUTE THAT CAN LEAVE NO SURVIVOR. The rendered list IS
     // the current scope, so the sweep empties it and there is no reading
     // position left to hold. `removeItems` needs no special case for that: the
@@ -2606,6 +2397,14 @@ function ReaderPage() {
     void moveFeed(dragged.subscriptionId, targetFolderId)
   }
 
+  /** A feed the user left takes its rows with it, the read ones too. */
+  const removeFeedRows = (feedId: string) => {
+    for (const [id, row] of heldBackRef.current) if (row.feedId === feedId) heldBackRef.current.delete(id)
+    const next = itemsRef.current.filter((i) => i.feedId !== feedId)
+    if (next.length === itemsRef.current.length) return
+    replaceItems(next, { refresh: false })
+  }
+
   const unsubscribe = async (subscriptionId: string, feedId: string) => {
     const ok = await unsubscribeFeed(subscriptionId)
     if (!ok) {
@@ -2613,6 +2412,7 @@ function ReaderPage() {
       return
     }
     if (selectedFeed === feedId) setSelectedFeed(null)
+    removeFeedRows(feedId)
     // Same shape as `moveFeed`: the unsubscribe has happened, so a failed redraw
     // is not a failed unsubscribe.
     await loadUnread().catch(() => setManageNote('Unsubscribed. Refresh to update the list.'))
@@ -2742,7 +2542,7 @@ function ReaderPage() {
       scopeMountRef.current = false
       return
     }
-    fireLoadUnread()
+    void loadUnreadQuietly({ dropRead: true })
   }, [selectedFeed, selectedFolder])
 
   // v3 (AC 1-2): keep the URL in sync with the reading scope so a refresh
@@ -3319,10 +3119,24 @@ function ReaderPage() {
     await mutatePref('defaultMode', next, defaultMode, setDefaultMode, 'Mode did not save. Try again.')
   }
 
+  /**
+   * Put a row back after its own request failed. `snapshot` is the list it was taken
+   * from, and `genAtApply` the list's generation at that moment.
+   *
+   * `itemsRef` moves too, not only the state: another request that fails in the same
+   * batch reaches `replaceItems`, which writes a whole list built from that ref.
+   */
+  const putRowBack = (snapshot: UnreadItem[], itemId: string, genAtApply: number) => {
+    const listReplaced = listGenRef.current !== genAtApply
+    const restore = (rows: UnreadItem[]) => restoreRemovedRow(rows, snapshot, itemId, listReplaced)
+    itemsRef.current = restore(itemsRef.current)
+    setItems(restore)
+  }
+
   // `source` splits the per-mode unread behavior (AC 7). A MANUAL read (the
   // toggle or keyboard `m`) removes the item from the unread view immediately.
   // An AUTO read (River scroll-past) leaves it in place, dimmed, until the next
-  // load — a river shouldn't reflow under the reader mid-scroll. Both stamp
+  // refresh: a river shouldn't reflow under the reader mid-scroll. Both stamp
   // readAt, so both land in Recently Read at once. `source` defaults to
   // 'manual' so only autoMarkRead has to pass 'auto'.
   //
@@ -3355,6 +3169,7 @@ function ReaderPage() {
     let deferredRemoval = false
     let genAtApply = 0
     let badgedJustMarked = false
+    let unbadgedJustMarked = false
 
     return await mutatorRef.current!.mutate({
       key,
@@ -3440,9 +3255,8 @@ function ReaderPage() {
           //
           // AC 16 is this branch's silence: no `setItems`, therefore no removal,
           // therefore no advance. The selection must not lurch forward under a
-          // reader who is only scrolling. A row auto-read here disappears later,
-          // under the retirement rule and its dwell, and never because of the
-          // mark itself.
+          // reader who is only scrolling. A row auto-read here goes on the next
+          // refresh, and on nothing else.
           setJustMarked((prev) => new Set(prev).add(itemId))
           badgedJustMarked = true
         }
@@ -3451,21 +3265,11 @@ function ReaderPage() {
           // list (readAt just cleared to null above), so it returns to the feed
           // immediately without waiting for a refresh.
           pendingSheetRemovalRef.current.delete(itemId)
-          // And it loses its retirement clock with it, in BOTH windows, because
-          // a row marked unread and then auto-read again must not retire on the
-          // settle stamp of its PREVIOUS read with its second dwell already
-          // spent.
-          //
-          // The delete covers a stamp that has already landed. It cannot cover
-          // one still in flight: `mutate` runs this `apply` synchronously at
-          // call time even while the auto mark it reverses is still on the
-          // wire, so the delete would run FIRST and the settle would then write
-          // the stamp back. The epoch bump is what that settle reads, in
-          // `autoMarkRead`'s `.then`. Neither half is redundant.
-          autoReadSettledAtRef.current.delete(itemId)
-          unreadEpochRef.current.set(itemId, (unreadEpochRef.current.get(itemId) ?? 0) + 1)
-        }
-        if (action === 'undo') {
+          // Nor may a refresh leave it out over a read that is still on its way.
+          autoMarksInFlightRef.current.delete(itemId)
+          marksReadMayMissRef.current.delete(itemId)
+          // Its Undo goes with the read, however the read was taken back.
+          unbadgedJustMarked = justMarkedRef.current.has(itemId)
           setJustMarked((prev) => {
             const next = new Set(prev)
             next.delete(itemId)
@@ -3493,16 +3297,15 @@ function ReaderPage() {
           })
         }
 
+        // Still read, so it keeps its Undo and its place in the list.
+        if (unbadgedJustMarked) setJustMarked((prev) => new Set(prev).add(itemId))
+
         // AC 9's shape A, and the reconciliation rule lives in
         // `restoreRemovedRow` so it can be unit-tested directly — the version
         // inlined here originally lost rows when two marks on one list failed,
         // and no test could see it because the logic was inside a setState
         // updater.
-        const snapshot = removedFrom
-        if (snapshot) {
-          const listReplaced = listGenRef.current !== genAtApply
-          setItems((prev) => restoreRemovedRow(prev, snapshot, itemId, listReplaced))
-        }
+        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply)
         // The ROW comes back; the SELECTION deliberately stays where the advance
         // put it. Same rule the spec sets for Undo, which also restores the row
         // and does not jump the selection back. A reversal here would have to
@@ -3617,7 +3420,7 @@ function ReaderPage() {
             // A swiped row is gone, so the scope has to be refetched or Undo
             // silently does nothing visible.
             await mark(item.id, 'undo')
-            await loadUnreadQuietly()
+            await loadUnreadQuietly({ restored: item.id })
           })()
         },
       },
@@ -3809,11 +3612,7 @@ function ReaderPage() {
         // AC 9: reconciled against the CURRENT list, never a blind reinsert.
         // The rule lives in `restoreRemovedRow` and the order comes from
         // `compareUnreadOrder`, so neither is re-derived here.
-        const snapshot = removedFrom
-        if (snapshot) {
-          const listReplaced = listGenRef.current !== genAtApply
-          setItems((prev) => restoreRemovedRow(prev, snapshot, itemId, listReplaced))
-        }
+        if (removedFrom) putRowBack(removedFrom, itemId, genAtApply)
 
         // AC 15: nothing is pending any more, and no refetch could ever account
         // for a save the server never took.
@@ -3930,44 +3729,17 @@ function ReaderPage() {
     // control attached, with nothing on screen to explain it — and after AC 3's
     // amendment, not even a toast.
     //
-    // The list generation is captured HERE, when the mark is issued, and
-    // compared again when it settles. That comparison is the whole guard, and
-    // it is `mark`'s own precedent one function away: its `rollback` compares
-    // `listGenRef.current !== genAtApply` and hands the answer to
-    // `restoreRemovedRow`, for exactly the question "was the list replaced
-    // under this mutation".
-    //
-    // The failure it closes is a race, and it is narrower than it looks.
-    // `markAllInScope` never calls `mark()`, so an already-settled auto-read
-    // row is safe there: its read is on the server, so mark-all does not mark
-    // it, its id is not in `markedIds`, and Undo does not restore it. The
-    // reachable case is an auto mark still IN FLIGHT when mark-all sweeps. The
-    // server does mark that row, its id IS in `markedIds`, Undo restores it as
-    // unread, `loadUnread` brings it back still carrying the optimistic
-    // `readAt` nothing rolled back, and the auto mark then settles ok. Stamping
-    // there would start a retirement clock on a genuinely unread row.
-    //
-    // Conservative on purpose, and its false negatives are silent: any bump
-    // between the issue and the settle refuses the stamp, so a refresh or a
-    // scope change landing mid-flight costs that row its retirement for the
-    // session. That is the right way to fail: the row stays dimmed in place,
-    // which is AC 16's behaviour before retirement existed.
-    //
-    // The per-item unread epoch is captured for the same reason and answers
-    // the narrower question: was THIS row's read reversed while this mark was
-    // in flight? `'unread'` and `'undo'` bump neither `listGenRef` nor the
-    // list, so the generation guard above cannot see them, and their own
-    // `apply` runs before this settle rather than after it. See
-    // `unreadEpochRef`.
-    const genAtIssue = listGenRef.current
-    const epochAtIssue = unreadEpochRef.current.get(itemId) ?? 0
+    // The mark may still be on its way when the list is read again. A refresh leaves
+    // the row out on its own account then, and puts it back if the mark fails.
+    autoMarksInFlightRef.current.add(itemId)
+    marksReadMayMissRef.current.add(itemId)
     void mark(itemId, 'read', 'auto').then((outcome) => {
-      // Only a mark the SERVER took starts the dwell. A coalesced duplicate
-      // resolves with the call it merged into, so a repeat cannot stamp early.
-      if (!outcome.ok) return
-      if (listGenRef.current !== genAtIssue) return
-      if ((unreadEpochRef.current.get(itemId) ?? 0) !== epochAtIssue) return
-      autoReadSettledAtRef.current.set(itemId, Date.now())
+      autoMarksInFlightRef.current.delete(itemId)
+      const row = heldBackRef.current.get(itemId)
+      heldBackRef.current.delete(itemId)
+      if (outcome.ok) return
+      marksReadMayMissRef.current.delete(itemId)
+      if (row) replaceItems(restoreRemovedRow(itemsRef.current, [row], itemId, false), { refresh: false })
     })
   }
 
@@ -4153,38 +3925,10 @@ function ReaderPage() {
     if (!list) return
     const restore = () => {
       list.scrollTop = scrollTopAtOpenRef.current
-      noteOwnScrollWrite(list.scrollTop)
     }
     restore()
-    // ⚠ THE DEFERRED RETIREMENT PASS IS REQUESTED FROM INSIDE THIS CALLBACK,
-    // NOT FROM A SECOND EFFECT, and that nesting is the whole guarantee.
-    //
-    // Clarification 2 (2026-08-26) pauses every retirement pass while the sheet
-    // is open and lets exactly one run once it closes. That one has to land
-    // AFTER the second `restore()` below: requested any earlier, the restore
-    // overwrites the pass's scroll compensation and the anchor jumps, which is
-    // the defect the pause exists to prevent arriving through another door.
-    //
-    // A separate `useEffect` calling `requestAnimationFrame` does NOT give
-    // that. Both callbacks are queued for the SAME frame and run in declaration
-    // order, so a later edit that reorders the effects silently reverses them
-    // and nothing observable says so. A frame requested from inside a frame
-    // callback is scheduled for the NEXT frame and cannot run before it.
-    //
-    // It runs on OPEN as well as on close, and harmlessly: the pass reads
-    // `openItemRef` first and returns while an article is open.
-    let handle = requestAnimationFrame(() => {
-      restore()
-      // The cancel bookkeeping travels with the nesting, so the cleanup below
-      // cancels whichever of the two handles is still outstanding.
-      handle = requestAnimationFrame(() => {
-        handle = 0
-        retirementPassRef.current()
-      })
-    })
-    return () => {
-      if (handle) cancelAnimationFrame(handle)
-    }
+    const handle = requestAnimationFrame(restore)
+    return () => cancelAnimationFrame(handle)
   }, [openItem])
 
   // Flush deferred sheet removals on article change / close. An item marked
@@ -4205,16 +3949,13 @@ function ReaderPage() {
     toRemove.forEach((id) => pending.delete(id))
     // Through a FRAME rather than straight out of this effect body:
     // `removeItems` calls `flushSync`, and React refuses to flush from inside a
-    // lifecycle and warns. Both retirement triggers hand their pass over for the
-    // same reason.
+    // lifecycle and warns.
     //
     // The frame also puts this AFTER the close's own scroll restore, which is
     // what makes the two compose: the restore puts the offset back where it was
     // when the sheet opened, and the compensation then corrects it for the rows
     // that left while it was open.
-    // ⚠ NOT CANCELLED ON CLEANUP, and that is the opposite of what the two
-    // retirement triggers do. Theirs are IDEMPOTENT: a cancelled pass is simply
-    // run again by the next trigger. This one is not. The ids were drained out
+    // ⚠ NOT CANCELLED ON CLEANUP. The ids were drained out
     // of `pending` a line ago, so cancelling the frame would strand those rows
     // in the list with nothing left to ask for their removal again. Two rapid
     // article changes are safe without the cancel: the drain is synchronous, so
@@ -4229,16 +3970,10 @@ function ReaderPage() {
   // copies of that rule is how a scope in the tree stops matching a scope in the
   // list.
 
-  const visibleItems = useMemo(() => {
-    if (selectedFeed) return items.filter((i) => i.feedId === selectedFeed)
-    if (selectedFolder) {
-      const folderFeedIds = new Set(
-        folders.filter((f) => folderKey(f.folderId) === selectedFolder).flatMap((f) => f.feeds.map((x) => x.feedId)),
-      )
-      return items.filter((i) => folderFeedIds.has(i.feedId))
-    }
-    return items
-  }, [items, selectedFeed, selectedFolder, folders])
+  const visibleItems = useMemo(
+    () => scopedItems(items, selectedFeed, selectedFolder, folders),
+    [items, selectedFeed, selectedFolder, folders],
+  )
 
   // v3 Phase 3 (AC 17): read-time for the open article, sheet-only. Computed
   // from the EXTRACTED body (openContent.html) once it lands — GridCard/list rows
@@ -4329,202 +4064,26 @@ function ReaderPage() {
   // the list and not this page. What is left here is the handle to it, which is
   // null whenever the list is not on screen, and the offset that outlives it.
   const virtualizerRef = useRef<ReaderVirtualizer | null>(null)
-  const listScopeKey = selectedFeed ? `feed:${selectedFeed}` : selectedFolder ? `folder:${selectedFolder}` : 'all'
-  const savedListOffsetRef = useRef<SavedListOffset>({ scope: listScopeKey, offset: 0 })
-  // Here and not in the list: a scope with no rows renders no list to clear it.
+  const listScopeKey = scopeKeyOf(selectedFeed, selectedFolder)
+  const listScopeRef = useRef(listScopeKey)
+  listScopeRef.current = listScopeKey
+  const savedListPlaceRef = useRef<SavedListPlace>({ scope: listScopeKey, offset: 0 })
+  // Here and not in the list: a scope with no rows renders no list to clear it. An
+  // emptied list has no place either, so what comes back starts at the top.
+  const listIsEmpty = visibleItems.length === 0
   useEffect(() => {
-    savedListOffsetRef.current = { scope: listScopeKey, offset: 0 }
+    savedListPlaceRef.current = { scope: listScopeKey, offset: 0 }
+  }, [listScopeKey, listIsEmpty])
+
+  // Another feed or folder starts without the articles read by scrolling, before its own
+  // answer arrives and whether or not it does. A layout effect, so they are never painted.
+  const shownScopeRef = useRef(listScopeKey)
+  useIsomorphicLayoutEffect(() => {
+    if (shownScopeRef.current === listScopeKey) return
+    shownScopeRef.current = listScopeKey
+    putAboveRef.current.clear()
+    setItems((prev) => prev.filter((i) => !staysWhenRead(i)))
   }, [listScopeKey])
-  const onVisibleRangeChange = useCallback(() => retirementPassRef.current(), [])
-
-  // #128 round two. The witness answers one question and only one: was the
-  // compositor holding the scroll when the pass wrote to it? It attaches nothing
-  // and costs nothing unless the page was loaded with `?retirementTrace=1`.
-  useEffect(() => {
-    const list = scrollRef.current
-    if (!list) return
-    return installScrollWitness(list)
-  }, [listScopeKey])
-
-  // ─── #128's FIX: the touch pause ──────────────────────────────────────────
-  //
-  // Whether a finger is on the scroll container right now. `readerRetirement.ts`
-  // owns the rule and the reasoning; what lives here is the listeners and the
-  // one deferred pass, which is the half that has no oracle outside a browser.
-  //
-  // ⚠ THIS IS ITS OWN TRACKING AND IT DOES NOT REUSE `readScrollWitness()`,
-  // which tracks a touch too and is right there. That function is INERT unless
-  // the page was loaded with `?retirementTrace=1`: `installScrollWitness`
-  // returns a no-op first thing when the instrument is off, so the witness reads
-  // `null` for every reader who did not ask for a diagnostic. A fix that read it
-  // would be a fix that only works while it is being observed.
-  const touchGestureRef = useRef<TouchGesture>(NO_TOUCH_GESTURE)
-  // The element the listeners are currently on, so the effect below can tell a
-  // re-render from a container swap.
-  const touchListenersRef = useRef<{ el: HTMLElement; detach: () => void } | null>(null)
-  // The outstanding handle of the one deferred pass. Zero means none is owed,
-  // which is also what makes the request idempotent.
-  const touchDeferRef = useRef(0)
-
-  // The desktop twin: whether a wheel, a trackpad or a scrollbar is moving the
-  // list. `readerRetirement.ts` owns this rule too, and says why touch momentum
-  // is not part of it.
-  const scrollActivityRef = useRef<ScrollActivity>(NO_SCROLL_ACTIVITY)
-  // The one pass owed once the list stops, or null when none is.
-  const scrollDeferRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  /**
-   * Tell the scroll pause that the reader itself is about to cause a `scroll`
-   * event, so its own compensation does not read as somebody scrolling.
-   */
-  const noteOwnScrollWrite = (scrollTop: number) => {
-    scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, { kind: 'own-write', scrollTop })
-  }
-
-  /**
-   * Owe one pass for when the list stops moving.
-   *
-   * ONE TIMER, armed by the first refused pass and not touched by the ones after
-   * it. If the list is still moving when it fires, the pass is refused again and
-   * arms the next one, so nothing here runs per scroll event. It captures nothing,
-   * for the reason `requestPassAfterTouch` gives.
-   */
-  const requestPassAfterScroll = (remainingMs: number) => {
-    if (scrollDeferRef.current !== null) return
-    scrollDeferRef.current = setTimeout(() => {
-      scrollDeferRef.current = null
-      retirementPassRef.current()
-    }, Math.ceil(remainingMs))
-  }
-
-  /**
-   * Ask for EXACTLY ONE retirement pass now that the finger has left the glass.
-   *
-   * ⚠ TWO NESTED FRAMES, not one, and not a call from the handler itself. The
-   * scroll-restore effect keyed on `openItem` nests for a different reason and
-   * says so at length; the reason here is the compositor. A `touchend` is the
-   * moment the scrolling thread STARTS handing the scroll position back, not the
-   * moment it has, and the trace for #128 recorded the losing write being
-   * overwritten by a compositor update that was already in flight. Writing from
-   * inside the touch handler puts the pass in the same task as the gesture's end,
-   * which is the narrowest possible margin against the very race this pause
-   * exists to avoid. Two frames is one frame for the last in-flight update to
-   * land and one to write after it.
-   *
-   * (It is also why this cannot be a plain call: the pass runs `flushSync`, and
-   * every other trigger hands it to a frame for that reason alone.)
-   *
-   * ONE PASS PER GESTURE, however many end events arrive. A non-zero handle means
-   * one is already owed, and a second request would buy a second `flushSync` for
-   * a decision that has not changed.
-   *
-   * Nothing is captured. The deferred pass is `retirementPassRef.current()`,
-   * which re-reads `list.scrollTop`, re-scans the rows and re-decides at its own
-   * instant, exactly as #125's coalescing timer does. A stale `viewportTop` is the
-   * one way a compensation goes silently wrong.
-   */
-  const requestPassAfterTouch = () => {
-    if (touchDeferRef.current) return
-    touchDeferRef.current = requestAnimationFrame(() => {
-      touchDeferRef.current = requestAnimationFrame(() => {
-        touchDeferRef.current = 0
-        retirementPassRef.current()
-      })
-    })
-  }
-
-  // ⚠ NO DEPENDENCY ARRAY, AND RECONCILED BY ELEMENT IDENTITY. Both halves are
-  // deliberate and neither is the obvious spelling.
-  //
-  // The witness above re-attaches per scope only, and that is wrong for a fix. The
-  // scroll container is CONDITIONALLY MOUNTED: the empty states, the folder
-  // detail view, the outbox and the history all render in its place, so
-  // `scrollRef.current` is null on plenty of mounts and holds a DETACHED node
-  // after a view swap. Such an effect would silently never attach in the first
-  // case and listen to a dead node in the second, and either way the pause is
-  // off in exactly the session that then reports the defect again.
-  //
-  // Running on every commit and comparing the element is what makes that
-  // self-correcting, at the cost of one reference comparison per render.
-  // Returning a cleanup instead, and letting React detach and re-attach per
-  // commit, would be listener churn for no gain, so the detach travels with the
-  // reconciliation and unmount is handled by the `[]` effect below it.
-  useEffect(() => {
-    const list = scrollRef.current
-    const attached = touchListenersRef.current
-    if (attached?.el === list) return
-    // A swap. Drop the old node's listeners and forget its gesture: a finger
-    // that was down on a container which no longer exists can never lift, and
-    // carrying that state over is precisely the stranded pause
-    // `TOUCH_PAUSE_MAX_MS` exists to bound.
-    attached?.detach()
-    touchListenersRef.current = null
-    touchGestureRef.current = NO_TOUCH_GESTURE
-    scrollActivityRef.current = NO_SCROLL_ACTIVITY
-    if (!list) return
-
-    // ⚠ EVERY LISTENER IS PASSIVE, and this is load-bearing rather than tidy. A
-    // non-passive touch listener on a scroller makes WebKit wait for the handler
-    // before it scrolls, because the handler might call `preventDefault`. That
-    // changes the exact compositor timing this fix is built on, so a fix
-    // installed non-passively would be measuring a scroller it had altered.
-    const opts = { passive: true } as const
-    const onTouch = (event: TouchEvent) => {
-      const before = touchGestureRef.current
-      const after = applyTouchEvent(before, {
-        touchesRemaining: event.touches.length,
-        at: performance.now(),
-      })
-      touchGestureRef.current = after
-      scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, { kind: 'touch' })
-      // The lift, and only a real lift. A `touchend` that leaves another finger
-      // on the glass is still a live gesture and requests nothing.
-      if (touchGestureEnded(before, after)) requestPassAfterTouch()
-    }
-    // `touchcancel` is listened for on purpose and takes no branch of its own.
-    // It is how WebKit ends a gesture it has handed elsewhere, it is the one end
-    // event a reader can reach without lifting deliberately, and a pause that
-    // ignored it would stay on until `TOUCH_PAUSE_MAX_MS` expired.
-    const onWheel = () => {
-      scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, { kind: 'wheel', at: performance.now() })
-    }
-    const onScroll = () => {
-      scrollActivityRef.current = applyScrollActivity(scrollActivityRef.current, {
-        kind: 'scroll',
-        at: performance.now(),
-        scrollTop: list.scrollTop,
-      })
-    }
-    list.addEventListener('wheel', onWheel, opts)
-    list.addEventListener('scroll', onScroll, opts)
-    list.addEventListener('touchstart', onTouch, opts)
-    list.addEventListener('touchend', onTouch, opts)
-    list.addEventListener('touchcancel', onTouch, opts)
-    touchListenersRef.current = {
-      el: list,
-      detach: () => {
-        list.removeEventListener('wheel', onWheel)
-        list.removeEventListener('scroll', onScroll)
-        list.removeEventListener('touchstart', onTouch)
-        list.removeEventListener('touchend', onTouch)
-        list.removeEventListener('touchcancel', onTouch)
-      },
-    }
-  })
-
-  // The unmount half of the effect above, which reconciles but never cleans up
-  // after itself because it has no way to tell a commit from a teardown.
-  useEffect(
-    () => () => {
-      touchListenersRef.current?.detach()
-      touchListenersRef.current = null
-      if (touchDeferRef.current) cancelAnimationFrame(touchDeferRef.current)
-      touchDeferRef.current = 0
-      if (scrollDeferRef.current !== null) clearTimeout(scrollDeferRef.current)
-      scrollDeferRef.current = null
-    },
-    [],
-  )
 
   // River auto-mark: one IntersectionObserver, attached per rendered row via
   // ref callback (react-virtual recycles DOM nodes, but keying each row by
@@ -4539,6 +4098,10 @@ function ReaderPage() {
   const observerRef = useRef<IntersectionObserver | null>(null)
   const stateByIdRef = useRef(stateById)
   stateByIdRef.current = stateById
+  const justMarkedRef = useRef(justMarked)
+  justMarkedRef.current = justMarked
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
   // Same live-mirror trick, for the same reason: a save's `apply` may run long
   // after the render that started it — a Retry re-enters it minutes later — and
   // it must branch on which article is open RIGHT NOW, not on whichever one was
@@ -4639,6 +4202,8 @@ function ReaderPage() {
   // a layout that is no longer on screen.
   const isGridRef = useRef(isGrid)
   isGridRef.current = isGrid
+  const rowEstimateRef = useRef(rowEstimate)
+  rowEstimateRef.current = rowEstimate
 
   /**
    * AC 13 and AC 14's one rule: the selection follows the row that just LEFT the
@@ -4673,10 +4238,8 @@ function ReaderPage() {
    *    never move the selection, so the drain must not advance either.
    *  - `markAllInScope` replaces the list wholesale rather than removing one
    *    row, so there is no single successor to advance to.
-   *  - `loadUnread`'s `setItems(fresh)` replaces the list wholesale on EVERY
-   *    poll, and drops any row the server no longer reports. By volume it is the
-   *    most frequent remover of the lot. Same reasoning as `markAllInScope`:
-   *    a wholesale replace has no single successor, so it advances nothing.
+   *  - `replaceItems` puts a new server answer in place of the whole list. It moves
+   *    the selection only when the selected row itself is gone.
    *
    * The removed row is NOT always the selected row. `onKey`'s `m` branch acts on
    * the selection by construction, but a button click and a swipe never select
@@ -4697,8 +4260,8 @@ function ReaderPage() {
     // nothing here is exactly what this code did before the advance existed.
     if (viewRef.current === 'history') return
     // Read BEFORE the row is gone, which is what makes a successor findable at
-    // all. Both callers QUEUE their `setItems` filter, and this mirror holds the
-    // last RENDERED list, so the removed row is still present here whether the
+    // all. Both callers QUEUE their `setItems` filter, and only a render or
+    // `replaceItems` moves this mirror, so the removed row is still present here whether the
     // call sits above or below that filter. The ordering is therefore explicit
     // rather than lucky: reading after React had flushed would leave nothing to
     // compute a successor from, and the advance would no-op in silence.
@@ -4728,38 +4291,18 @@ function ReaderPage() {
   }
 
   /**
-   * AC 13's rule, reached from a retirement rather than from a mark. Shared by
-   * both layouts' passes, so the reasoning below lives in one place.
+   * AC 13's rule for a list that was replaced: the selection moves only when the
+   * selected row itself is gone, and then to the next row that stayed. Without it the
+   * next `j` would start again from the first row.
    *
-   * ⚠ GUARDED ON THE SELECTED ROW, unlike `advanceSelectionPastRemoved`, which
-   * deliberately follows whichever row left. That contract is right for a mark
-   * the reader made: the cursor follows the row they acted on, wherever it was.
-   * A retirement is not an action, and following it would drag the cursor
-   * BACKWARDS onto rows the reader scrolled past minutes ago, which is the
-   * opposite of what AC 13 asks for.
-   *
-   * Computed over `visibleItemsRef`, the SCOPED list, because that is the list
-   * `onKey` navigates. A successor computed over `items` can land the selection
-   * on a row the current feed or folder scope filters out, and the highlight
-   * would then render nowhere.
-   *
-   * The whole retiring set travels as the batch, so the successor is the next
-   * row that is actually staying. `decideSelectionAdvance` starts either side of
-   * the removed row's index and never tests it, so the removed id's own
-   * membership makes no difference.
-   *
-   * @returns `null` when the selection does not move, so the caller writes no
-   *          state at all rather than re-setting the id it already holds.
+   * @returns `null` when the selection does not move.
    */
-  const retirementSelectionHandoff = (
-    rows: readonly { id: string }[],
-    retiringSet: ReadonlySet<string>,
-  ): { id: string | null } | null => {
-    if (!selectedId || !retiringSet.has(selectedId)) return null
-    const decision = decideSelectionAdvance(rows, selectedId, retiringSet)
-    if (decision.kind === 'select') return { id: decision.id }
-    if (decision.kind === 'clear') return { id: null }
-    return null
+  const selectionAfter = (rows: readonly { id: string }[], stayed: ReadonlyMap<string, number>): { id: string | null } | null => {
+    const selected = selectedIdRef.current
+    if (!selected || stayed.has(selected) || viewRef.current === 'history') return null
+    const decision = decideSelectionAdvance(rows, selected, new Set(rows.filter((r) => !stayed.has(r.id)).map((r) => r.id)))
+    if (decision.kind === 'keep') return null
+    return { id: decision.kind === 'select' ? decision.id : null }
   }
 
   /**
@@ -4804,98 +4347,51 @@ function ReaderPage() {
    * anchor card moved, which is the shift by definition.
    *
    * THE ANCHOR is the first rendered card that is not fully above the visible
-   * top AND is not itself leaving. The second clause matters only for a removal
-   * the user asked for: the retirement pass never removes anything at or below
-   * the viewport top, so its anchor is the card its scan stops on, exactly as
-   * before. A removal set with no surviving anchor measures nothing and
-   * compensates nothing, which is the right answer, because it is an on-screen
-   * removal.
+   * top AND is not itself leaving. A removal set with no surviving anchor measures
+   * nothing and compensates nothing, which is the right answer, because it is an
+   * on-screen removal.
    *
    * WHAT THE SCAN COSTS, since the grid is not virtualized and this is the one
    * place it reads layout: the cards already scrolled past, plus the anchor.
    * Nothing here runs per card per frame.
    *
-   * @returns `null` when the grid is not laid out yet, and otherwise the cards
-   *          fully above the viewport top IN ORDER, the rendered column count,
-   *          and the post-removal measurement. `above` is every card above the
-   *          top rather than only the removed ones, because the retirement pass
-   *          needs exactly that array to compute its contiguous prefix over.
+   * @returns how far the anchor rose, asked after the flush and before the frame
+   *          paints. Null when there was no anchor to measure.
    */
-  const captureGridRemoval = (
+  const captureGridShift = (
     list: HTMLElement,
     viewportTop: number,
     isRemoved: (id: string) => boolean,
-  ): { above: RemovedBox[]; columns: number; measureShift: () => number | null } | null => {
-    const container = list.querySelector<HTMLElement>('[data-testid="grid"]')
-    if (!container) return null
-    // ONE column read per capture, out of the layout the browser actually
-    // computed rather than out of `GRID_TEMPLATE`: `auto-fill` resolves against
-    // the container's real width, so the template string cannot answer how many
-    // columns are on screen. `none` means the element is not laid out yet, and a
-    // capture that arrived that early has nothing to compute from.
-    const template = getComputedStyle(container).gridTemplateColumns
-    if (!template || template === 'none') return null
-    const columns = template.trim().split(/\s+/).length
-
-    const cardById = new Map<string, HTMLElement>()
-    container.querySelectorAll<HTMLElement>('[data-item-id]').forEach((el) => {
-      const id = el.dataset.itemId
-      if (id) cardById.set(id, el)
-    })
-    const rows = visibleItemsRef.current
-    const above: RemovedBox[] = []
-    let anchorId: string | null = null
+  ): (() => number | null) => {
     // The anchor's distance BELOW the visible top, which is the quantity the
     // compensation holds still. Measured in the list's own frame, so it is
     // independent of where the page has scrolled.
-    let anchorOffset = 0
-    for (let i = 0; i < rows.length; i += 1) {
-      const el = cardById.get(rows[i].id)
+    let anchor: { id: string; offset: number } | null = null
+    for (const { id } of visibleItemsRef.current) {
+      const el = cardOf(id)
       // A card React has not rendered yet leaves the capture nothing to measure.
       if (!el) break
-      const box: RemovedBox = { id: rows[i].id, ...contentBox(el, list, viewportTop) }
-      if (isFullyAboveViewport(box, viewportTop)) {
-        above.push(box)
-        continue
-      }
-      // Past the viewport top now, so nothing further can join `above`. Keep
-      // walking only until a survivor turns up to anchor on.
-      if (isRemoved(box.id)) continue
-      anchorId = box.id
-      anchorOffset = box.top - viewportTop
+      const box = contentBox(el, list, viewportTop)
+      if (isFullyAboveViewport(box, viewportTop) || isRemoved(id)) continue
+      anchor = { id, offset: box.top - viewportTop }
       break
     }
-
-    return {
-      above,
-      columns,
-      // Taken after the flush and before the frame paints. The anchor is
-      // re-queried rather than reused: React keys cards by item id and keeps the
-      // node, but a detached node measures as zeros.
-      measureShift: () => {
-        if (!anchorId) return null
-        const anchorEl = list.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(anchorId)}"]`)
-        if (!anchorEl) return null
-        // Against `list.scrollTop`, not `viewportTop`: the removal has already
-        // committed and the container may have clamped its own offset.
-        const anchorNow = contentBox(anchorEl, list, list.scrollTop).top
-        // The anchor's content top BEFORE the removal was `viewportTop +
-        // anchorOffset`, so this difference is how far it rose.
-        return viewportTop + anchorOffset - anchorNow
-      },
+    return () => {
+      // The anchor is re-queried rather than reused: React keys cards by item id and
+      // keeps the node, but a detached node measures as zeros.
+      const el = anchor && cardOf(anchor.id)
+      if (!anchor || !el) return null
+      // Against `list.scrollTop`, not `viewportTop`: the removal has already
+      // committed and the container may have clamped its own offset. The anchor's
+      // content top BEFORE the removal was `viewportTop + offset`, so this
+      // difference is how far it rose.
+      return viewportTop + anchor.offset - contentBox(el, list, list.scrollTop).top
     }
   }
 
-  /**
-   * What `removeWithCompensation` needs from the unread list, in either layout.
-   * The grid's shift is measured rather than known, so it never reaches
-   * `beforeFlush`.
-   */
-  const unreadListHooks = {
-    beforeFlush: (target: number) => {
-      if (virtualizerRef.current) virtualizerRef.current.scrollOffset = target
-    },
-    afterWrite: noteOwnScrollWrite,
+  /** Tells the virtualizer where the list is about to be. See `removeWithCompensation`. */
+  const tellVirtualizer = (target: number) => {
+    if (virtualizerRef.current) virtualizerRef.current.scrollOffset = target
   }
 
   /**
@@ -4907,19 +4403,13 @@ function ReaderPage() {
    * the same-frame write, and the two captures above own the measurement. What is
    * left here is picking the measurement the current layout can answer.
    *
-   * ⚠ IT IS NOT THE ONLY DOOR, and saying so would be untrue. The two
-   * retirement passes call `removeWithCompensation` directly, because each has
-   * already taken the capture this function would take again: the list pass out
-   * of the measurement cache it made its decision against, and the grid pass
-   * BEFORE the flush, which is the only moment its anchor's starting position
-   * exists. What they share with this function is the rule and the write, which
-   * is the part #82 is about. `removeOutboxSave` is a third door for the same
-   * reason, on a list that has no virtualizer at all.
+   * `removeOutboxSave` is a second door, on a list that has no virtualizer at all, and
+   * `replaceItems` puts a new server answer in place of the whole list.
    *
    * ⚠ CALL THIS FROM AN EVENT HANDLER OR A FRAME CALLBACK, NEVER STRAIGHT OUT OF
    * AN EFFECT BODY. It calls `flushSync`, and React refuses to flush from inside
-   * a lifecycle and warns. The two retirement triggers and the deferred sheet
-   * sweep all hand it to a `requestAnimationFrame` for this reason.
+   * a lifecycle and warns. The deferred sheet sweep hands it to a
+   * `requestAnimationFrame` for this reason.
    *
    * @param ids the items to remove. Removing nothing is a valid call and still
    *            costs a render, so callers guard.
@@ -4940,33 +4430,134 @@ function ReaderPage() {
       return
     }
     const viewportTop = list.scrollTop
+    const isRemoved = (id: string) => removeSet.has(id)
     if (isGridRef.current) {
-      const capture = captureGridRemoval(list, viewportTop, (id) => removeSet.has(id))
-      if (!capture) {
-        apply()
-        return
-      }
-      removeWithCompensation(list, viewportTop, apply, { measure: capture.measureShift }, unreadListHooks, {
-        source: 'grid-remove',
-        removed: [],
-      })
+      removeWithCompensation(list, viewportTop, apply, { measure: captureGridShift(list, viewportTop, isRemoved) })
       return
     }
-    const boxes = captureListBoxes(viewportTop, (id) => removeSet.has(id))
-    removeWithCompensation(
+    const known = removedHeightAbove(captureListBoxes(viewportTop, isRemoved), viewportTop)
+    removeWithCompensation(list, viewportTop, apply, { known }, tellVirtualizer)
+  }
+
+  /** Where the unread list is, or was when it left the screen. Null when it is at the top. */
+  const readScreen = (rows: readonly UnreadItem[]) => {
+    const list = scrollRef.current
+    const saved = savedListPlaceRef.current
+    const top = list ? list.scrollTop : saved.scope === listScopeRef.current ? saved.offset : 0
+    if (top <= 0) return null
+    const height = list?.clientHeight ?? window.innerHeight
+    if (!isGridRef.current) {
+      const rowHeight = rowEstimateRef.current
+      const indexOf = new Map(rows.map((r, index) => [r.id, index]))
+      return {
+        list,
+        height,
+        aboveCount: Math.min(rows.length, Math.floor(top / rowHeight)),
+        offsetOf: (id: string) => indexOf.get(id)! * rowHeight - top,
+      }
+    }
+    // Cards have no fixed height, so a grid that is off the screen has only the place it saved.
+    if (!list) return { list, height, aboveCount: saved.aboveCount ?? 0, offsetOf: (id: string) => (saved.held?.id === id ? saved.held.offset : 0) }
+    return {
       list,
-      viewportTop,
-      apply,
-      { known: removedHeightAbove(boxes, viewportTop) },
-      unreadListHooks,
-      // Traced alongside the retirement pass, and not only because it is cheap.
-      // #128 is a retirement defect as reported, but a manual mark reaches the
-      // SAME arithmetic through the same one remover, and it produces a trace
-      // entry immediately instead of after a 30 second dwell. If this path
-      // undershoots too, the defect is in the arithmetic or in the write, and not
-      // in anything the retirement pass does on its own.
-      { source: 'list-remove', removed: boxes },
-    )
+      height,
+      aboveCount: countAbove(list, rows),
+      offsetOf: (id: string) => {
+        const el = cardOf(id)
+        return el ? contentBox(el, list, top).top - top : 0
+      },
+    }
+  }
+
+  // The scroll position that belongs to the list being committed. Written by the layout
+  // effect above the auto-read observer's own, so no row is taken for one on screen, or
+  // for one scrolled past, at the old position.
+  const landRef = useRef<((list: HTMLElement) => number | null) | null>(null)
+
+  /**
+   * PUTS A NEW ANSWER IN PLACE of the unread list, and the screen where
+   * `placeAfterReload` says it belongs.
+   *
+   * ⚠ IT WRITES NO SCROLL POSITION WHEN NOTHING ABOVE THE SCREEN CHANGED. iOS 27 can
+   * throw such a write away while the list is gliding, and a poll of a running add or
+   * import lands here every two seconds.
+   *
+   * @param alongside the state writes that belong to the same answer.
+   */
+  const replaceItems = (
+    next: UnreadItem[],
+    { refresh, restored }: { refresh: boolean; restored?: string },
+    alongside?: () => void,
+  ) => {
+    const rows = visibleItemsRef.current
+    const nextRows = scopedItems(next, selectedFeedRef.current, selectedFolderRef.current, foldersRef.current)
+    const nextIndex = new Map(nextRows.map((r, index) => [r.id, index]))
+    const selection = selectionAfter(rows, nextIndex)
+    const apply = () => {
+      if (selection) setSelectedId(selection.id)
+      setItems(next)
+      alongside?.()
+    }
+    const applyWithoutFlush = () => {
+      if (selection) selectedIdRef.current = selection.id
+      itemsRef.current = next
+      visibleItemsRef.current = nextRows
+      apply()
+    }
+
+    const screen = readScreen(rows)
+    if (!screen) {
+      if (refresh) putAboveRef.current.clear()
+      applyWithoutFlush()
+      return
+    }
+    const place = placeAfterReload({
+      before: rows.map((r) => r.id),
+      aboveCount: screen.aboveCount,
+      next: nextRows.map((r) => r.id),
+      refresh,
+      putAbove: putAboveRef.current,
+      restored,
+    })
+    // A row that was below the screen comes up to the top of it.
+    const from = place?.where ? screen.offsetOf(place.where) : 0
+    const offset = from >= screen.height ? 0 : from
+    if (refresh) putAboveRef.current.clear()
+    else if (place) {
+      const before = new Set(rows.map((r) => r.id))
+      for (const row of nextRows.slice(0, nextIndex.get(place.id))) if (!before.has(row.id)) putAboveRef.current.add(row.id)
+    }
+
+    const listTop = place ? Math.max(0, nextIndex.get(place.id)! * rowEstimateRef.current - offset) : 0
+    if (!screen.list) {
+      if (place || refresh) {
+        savedListPlaceRef.current = {
+          scope: listScopeRef.current,
+          offset: isGridRef.current && place ? savedListPlaceRef.current.offset : listTop,
+          aboveCount: place ? nextIndex.get(place.id) : 0,
+          held: place ? { id: place.id, offset } : undefined,
+          moved: true,
+        }
+      }
+      applyWithoutFlush()
+      return
+    }
+
+    if (!place) landRef.current = refresh ? () => 0 : null
+    else if (isGridRef.current) {
+      landRef.current = (list) => {
+        const el = cardOf(place.id)
+        if (!el) return null
+        const top = contentBox(el, list, list.scrollTop).top
+        // The first row of cards has the grid's own padding above it.
+        return nextIndex.get(place.id) === 0 && offset === 0 ? 0 : top - offset
+      }
+    } else {
+      const target = Math.min(listTop, Math.max(0, nextRows.length * rowEstimateRef.current - screen.height))
+      tellVirtualizer(target)
+      landRef.current = () => target
+    }
+    flushSync(apply)
   }
 
   /**
@@ -5005,404 +4596,8 @@ function ReaderPage() {
       viewportTop,
       apply,
       { known: removedHeightAbove([box], viewportTop) },
-      // Not virtualized, and no retirement pass runs over it.
-      {},
-      { source: 'save-remove', removed: [box] },
     )
   }
-
-  /**
-   * AC 28's call site, and the only place the grid's geometry is read.
-   * `decideGridRetirement` owns the contiguous-prefix arithmetic; this owns the
-   * column count, the anchor measurement and the compensation, which are the
-   * halves that have no oracle outside a browser.
-   *
-   * WHY THE GRID CANNOT REUSE AC 20's COMPENSATION. Grid is a pure-CSS
-   * responsive grid: no virtualizer, no `ROW_HEIGHTS`, cards sized to their own
-   * content and stretched to the tallest card in their visual row. There is no
-   * exact height to subtract, so the compensation is MEASURED (by the change in
-   * the ANCHOR card's document offset) and measured ONCE per pass, never per
-   * card per frame.
-   *
-   * THE ANCHOR IS THE CARD THE SCAN STOPS ON, which costs no extra measurement:
-   * the scan walks cards in order and breaks at the first one that is not fully
-   * above the visible top, and that card is by definition the first card at or
-   * below the viewport top. It is also, by the same definition, a SURVIVOR: the
-   * position clause only ever retires cards whose bottom edge is at or above the
-   * visible top.
-   *
-   * WHAT THE MEASUREMENT COSTS, since the grid is not virtualized and this is the
-   * one place it reads layout. The scan measures the cards already scrolled past
-   * plus the anchor, and stops there, so its cost is the reading done in this
-   * scope rather than the length of the list, which is the same bound the list
-   * pass's loop has. Two further reads follow a retirement: the anchor's box and the
-   * container's, once each. Nothing here runs per card per frame.
-   *
-   * WHY THE CANDIDATE LIST MAY STOP AT THE VIEWPORT even though
-   * `decideGridRetirement` documents a full, unfiltered list. Every card the scan
-   * drops is ineligible on the POSITION clause, and every one of them sits after
-   * the ones kept, so the longest eligible prefix of the scanned array is the
-   * longest eligible prefix of the whole array. Nothing is dropped from the FRONT
-   * or from the MIDDLE, which is the thing that would break the prefix rule. The
-   * list pass's loop breaks on the same clause for the same reason.
-   */
-  const runGridRetirementPass = (list: HTMLDivElement, viewportTop: number) => {
-    // NOTHING IS REMOVED YET, so no card in the capture is leaving and the
-    // predicate is constant. The position clause never retires a card at or
-    // below the visible top, so this pass's anchor is the card its scan stops
-    // on, exactly as it was before the capture was shared with `removeItems`.
-    const capture = captureGridRemoval(list, viewportTop, () => false)
-    if (!capture) return
-
-    const rows = visibleItemsRef.current
-    const states = stateByIdRef.current
-    const stamps = autoReadSettledAtRef.current
-    // ONE clock read for the whole pass, so every card is judged against the same
-    // instant and a long pass cannot retire its first card on a different `now`
-    // from its last.
-    const now = Date.now()
-
-    // `capture.above` is the cards fully above the visible top IN ORDER, which is
-    // exactly the array `decideGridRetirement` takes its contiguous prefix over.
-    const candidates: RetirementCandidate[] = capture.above.map((box) => ({
-      id: box.id,
-      readAt: states[box.id]?.readAt ?? null,
-      settledAt: stamps.get(box.id) ?? null,
-      bottom: box.bottom,
-    }))
-    if (candidates.length === 0) return
-
-    const retiring = decideGridRetirement(candidates, capture.columns, {
-      viewportTop,
-      now,
-      dwellMs: READ_RETIRE_DWELL_MS,
-    })
-    if (retiring.length === 0) return
-
-    const retiringSet = new Set(retiring)
-    const nextSelected = retirementSelectionHandoff(rows, retiringSet)
-    // The stamps die with the cards they clocked, exactly as in the list pass.
-    for (const id of retiring) stamps.delete(id)
-
-    // ⚠ NO `listGenRef.current += 1` HERE EITHER, for the reason the list pass
-    // gives at length in `runRetirementPass`, restated so a reader arriving at
-    // the grid pass alone is not sent 150 lines away for it. This pass is
-    // PERIODIC and nobody asked for it, so a bump would refuse the retirement
-    // stamp of every auto mark unlucky enough to be in flight when some
-    // unrelated card's dwell expired, on a timer, for as long as the reader is
-    // open. Nothing needs it: the pass cannot race a live mutation, because
-    // `isRetirable` in `readerRetirement.ts` refuses any candidate whose
-    // `settledAt` is null, and `restoreRemovedRow` splices a rolled-back row
-    // into the CURRENT list with the list's own comparator, so cards this pass
-    // removed meanwhile do not disturb it.
-    //
-    // ⚠ ONE `setItems` AND ONE `scrollTop` WRITE PER PASS here too, and for the
-    // same reason: left to React's ordinary scheduling the removal commits
-    // alone, the surviving cards jump up by the removed rows' height, and the
-    // compensation lands a paint later as a visible lurch. Both belong to
-    // `removeWithCompensation`, which is the one remover.
-    //
-    // The capture is REUSED rather than re-taken: it was measured before the
-    // flush, which is the only moment the anchor's starting position exists.
-    removeWithCompensation(
-      list,
-      viewportTop,
-      () => {
-        if (nextSelected) setSelectedId(nextSelected.id)
-        setItems((prev) => prev.filter((i) => !retiringSet.has(i.id)))
-      },
-      { measure: capture.measureShift },
-      unreadListHooks,
-      // The grid's shift is MEASURED post-flush rather than summed from the
-      // virtualizer, so `removedHeights` is empty here by construction and the
-      // interesting fields are `moved`, `target` and the next-frame reading.
-      { source: 'grid-retirement', removed: [] },
-    )
-  }
-
-  /**
-   * AC 20's call site. `readerRetirement.ts` owns the DECISION about which rows
-   * retire, `readerRemoval.ts` owns the rule about which removals compensate the
-   * scroll position, and `removeWithCompensation` owns the flush and the
-   * same-frame write. What is left here is the virtualizer's offsets, the sheet
-   * pause and the selection handoff.
-   *
-   * ONE PASS, THREE TRIGGERS, NO PER-ROW TIMERS, and that is the contract rather
-   * than an optimisation. The pass runs when the virtualizer's visible range
-   * changes, on one coarse shared interval which is what catches a dwell expiring
-   * while the list sits still, and once when the article sheet closes. A timer
-   * per read row would be thousands of timers in a reading session.
-   *
-   * (It said TWO for as long as the sheet's close trigger has existed, and #125
-   * was filed against the count. The third trigger is the inner
-   * `requestAnimationFrame` of the scroll-restore effect keyed on `openItem`.)
-   *
-   * ONE COMMIT PER BURST is #125's addition, and it is a separate claim from the
-   * trigger count. However often the pass fires, rows whose dwells expire within
-   * `RETIREMENT_COALESCE_MS` of each other are answered by ONE `flushSync` and
-   * ONE `scrollTop` write. De-duplicating triggers alone could not deliver that:
-   * the expiries themselves are staggered, by the same scrolling that marked the
-   * rows a dwell earlier.
-   *
-   * IN THE LIST it scans only the rows ABOVE the viewport, and reads their
-   * positions from `virtualizer.measurementsCache` rather than from the DOM.
-   * `ROW_HEIGHTS` is exact and no row wires up `measureElement`, so those offsets
-   * ARE the layout and the list pass performs no DOM read at all. The grid has no
-   * such cache and measures; `runGridRetirementPass` states what that costs and
-   * bounds it the same way. The scan stops at the first row
-   * whose bottom edge is not fully above the visible top: rows are contiguous
-   * and ordered, so everything after it is lower still. Its cost is therefore
-   * the number of rows already scrolled past, not the length of the list.
-   *
-   * ⚠ ONE `setItems` AND ONE `scrollTop` WRITE PER PASS, however many rows
-   * retire, and they are applied TOGETHER. That guarantee is
-   * `removeWithCompensation`'s now, and its header says why. It is also why both
-   * triggers below hand the pass to a `requestAnimationFrame` instead of calling
-   * it straight out of the effect body: the helper calls `flushSync`, and React
-   * refuses to flush from inside a lifecycle, and warns.
-   *
-   * Grid takes the same three triggers, the same three guards and the same one
-   * clock, and then hands off to `runGridRetirementPass` above. It does NOT take
-   * #125's coalescing window: that bail sits inside the list branch, below the
-   * grid hand-off, deliberately. The grid's compensation is MEASURED rather than
-   * computed, against an anchor captured before the flush, and it carries a
-   * stated 2px tolerance whose behaviour under a larger per-commit removal nobody
-   * has measured. The window is a list change until someone probes the grid.
-   * it retires under
-   * AC 28's own contiguous-prefix rule and its own MEASURED compensation,
-   * neither of which the virtualizer's offsets can answer.
-   */
-  const runRetirementPass = () => {
-    // Clarification 2 (2026-08-26): no pass runs at all while the article sheet
-    // is open. `navigateSheet` finds the open article by id in `visibleItems`,
-    // so retiring its row makes prev and next both silent no-ops, and rows
-    // leaving behind the sheet stale the offset the close restores. Read from
-    // the LIVE mirror, never the closure: the pass is reached from a frame
-    // callback and from an interval, both of which outlive the render that
-    // scheduled them.
-    if (openItemRef.current) return
-    // #128 (2026-09-13): no pass runs while a finger is on the scroll container
-    // either, and this guard is the same SHAPE as the sheet's for the same
-    // reason. On iOS the scrolling thread owns the scroll position for the
-    // duration of a touch gesture, so the pass's compensating `scrollTop` write
-    // is applied, reads back correct, and is then overwritten by the next
-    // compositor update. That is the jump #128 reports, measured on the device;
-    // `readerRetirement.ts` carries the whole evidence and the mechanism.
-    //
-    // ⚠ IT SITS ABOVE THE GRID BRANCH, so BOTH passes take it. The grid is the
-    // same scroller, the same compositor and the same `removeWithCompensation`,
-    // and the only reason no grid trace shows the defect is that #128 was
-    // reported from the list. A pause the grid did not take would be a defect
-    // nobody has looked for yet rather than a defect that does not exist.
-    //
-    // ⚠ IT IS A SUPPRESSION AND NOT A DROP, which is the property that makes it
-    // safe HERE and unsafe anywhere else. This pass is periodic and re-decides
-    // from nothing, so a skipped pass costs at most one tick, and the touch
-    // handler asks for one the moment the finger lifts besides. `removeItems`
-    // and `removeOutboxSave` are user-initiated one-shots with no next pass, so
-    // a pause there would strand a row in the list for the rest of the session.
-    // The swipe exit is exactly such a caller: it commits its removal through
-    // `finishExit` -> `removeItems`, sometimes with the finger still down on a
-    // fast second gesture, and nothing would ever come back for it.
-    if (isTouchPauseActive(touchGestureRef.current, performance.now())) return
-    // River only. Triage never auto-marks, so it has no `'auto'`-source mark to
-    // retire, and a manual read removes its row immediately in both modes
-    // (AC 22).
-    if (defaultModeRef.current !== 'river') return
-    const list = scrollRef.current
-    if (!list) return
-    const viewportTop = list.scrollTop
-    // Nothing can be fully above the top of an unscrolled list, so the pass
-    // costs one property read while the reader sits at the head of the river.
-    // True of the grid too, which is why the guard sits above the branch.
-    if (viewportTop <= 0) return
-    // No pass runs while a wheel or a trackpad is moving the list, either. Above
-    // the grid branch so both passes take it, and below the two cheap refusals so
-    // a list with nothing to retire arms no timer. `readerRetirement.ts` carries
-    // the reasoning.
-    const scrollPauseMs = scrollPauseRemainingMs(scrollActivityRef.current, performance.now())
-    if (scrollPauseMs > 0) {
-      requestPassAfterScroll(scrollPauseMs)
-      return
-    }
-    if (isGrid) {
-      runGridRetirementPass(list, viewportTop)
-      return
-    }
-
-    const rows = visibleItemsRef.current
-    const measurements = virtualizerRef.current?.measurementsCache ?? []
-    const states = stateByIdRef.current
-    const stamps = autoReadSettledAtRef.current
-    // ONE clock read for the whole pass, so every row is judged against the
-    // same instant and a long pass cannot retire its first row on a different
-    // `now` from its last.
-    const now = Date.now()
-
-    const candidates: RetirementCandidate[] = []
-    const boxById = new Map<string, RemovedBox>()
-    for (let i = 0; i < rows.length; i += 1) {
-      const measurement = measurements[i]
-      // A pass that arrived before the virtualizer measured this list has
-      // nothing to compute from. The next trigger will find it measured.
-      if (!measurement) break
-      const box: RemovedBox = { id: rows[i].id, top: measurement.start, bottom: measurement.end }
-      // THE RULE, asked of the module that owns it. The scan stops at the first
-      // row it refuses: rows are contiguous and ordered, so everything after it
-      // is lower still. Its cost is therefore the number of rows already
-      // scrolled past, not the length of the list.
-      if (!isFullyAboveViewport(box, viewportTop)) break
-      const row = rows[i]
-      boxById.set(row.id, box)
-      candidates.push({
-        id: row.id,
-        readAt: states[row.id]?.readAt ?? null,
-        settledAt: stamps.get(row.id) ?? null,
-        bottom: measurement.end,
-      })
-    }
-    if (candidates.length === 0) return
-
-    const view = { viewportTop, now, dwellMs: READ_RETIRE_DWELL_MS }
-    const retiring = decideListRetirement(candidates, view)
-    if (retiring.length === 0) {
-      // Nothing due. A burst that was being held has been answered or has gone
-      // away, so the bound starts fresh next time.
-      retirementDeferStartedAtRef.current = null
-      return
-    }
-
-    // #125. Rows ARE due. Before committing, look ahead: if another row becomes
-    // due inside the coalescing window, hold this batch and answer the whole
-    // burst in one commit.
-    //
-    // ⚠ THIS BAIL SITS ABOVE EVERY MUTATION IN THIS FUNCTION, AND THE ORDER IS
-    // LOAD-BEARING. `stamps.delete` below is one of only three delete sites
-    // bounding the settled-stamp map, and a bail taken AFTER it would delete the
-    // clock of a row it then declined to remove. That row would never retire
-    // again, for the rest of the session, with nothing on screen to explain it.
-    // Nothing above this point writes anything: the scan reads the virtualizer's
-    // measurement cache and the decision is pure.
-    //
-    // Correctness of the deferral rests on capturing NOTHING. The deferred pass
-    // is `retirementPassRef.current()`, which re-reads `list.scrollTop`, re-scans
-    // the rows and re-runs the decision at ITS OWN instant. A stale `viewportTop`
-    // is the one way a compensation goes silently wrong, and no value from this
-    // pass survives the timer.
-    //
-    // The sheet needs no extra guard here either: the deferred pass re-enters at
-    // the top of this function, where `openItemRef.current` is the first thing
-    // read, so a deferral that fires while the article sheet is open is a no-op
-    // and the sheet's own close trigger re-requests.
-    const nextDue = nextRetirementDueAt(candidates, view)
-    if (nextDue !== null) {
-      const burstStartedAt = retirementDeferStartedAtRef.current ?? now
-      const withinWindow = nextDue - now <= RETIREMENT_COALESCE_MS
-      const withinBound = now - burstStartedAt < RETIREMENT_COALESCE_MAX_MS
-      if (withinWindow && withinBound) {
-        retirementDeferStartedAtRef.current = burstStartedAt
-        if (retirementDeferRef.current === null) {
-          retirementDeferRef.current = setTimeout(
-            () => {
-              retirementDeferRef.current = null
-              retirementPassRef.current()
-            },
-            // One frame past the due instant, so the pass that runs is certainly
-            // on the far side of it rather than one millisecond short and
-            // deferring again.
-            Math.max(0, nextDue - now) + 16,
-          )
-        }
-        return
-      }
-    }
-    // Committing now. The burst is over, so the bound resets.
-    retirementDeferStartedAtRef.current = null
-
-    const retiringSet = new Set(retiring)
-    // The removed boxes come from the SAME measurements the decision was made
-    // against, so the compensation cannot disagree with the removal. A row the
-    // scan never reached has no box, and contributes nothing.
-    const removedBoxes = retiring
-      .map((id) => boxById.get(id))
-      .filter((box): box is RemovedBox => box !== undefined)
-
-    // The selection handoff, AC 13's rule reached from a third remover. Shared
-    // with the grid pass, which reaches it from a fourth; the reasoning is on
-    // `retirementSelectionHandoff` itself.
-    const nextSelected = retirementSelectionHandoff(rows, retiringSet)
-
-    // The stamps die with the rows they clocked. This is the third of the three
-    // delete sites the map's bound depends on; the others are the
-    // `'unread' | 'undo'` branch of `mark`'s `apply` and `markAllInScope`'s
-    // optimistic sweep.
-    for (const id of retiring) stamps.delete(id)
-
-    // ⚠ NO `listGenRef.current += 1` HERE, and the omission is deliberate. That
-    // counter answers "did another writer take ownership of this list while my
-    // request was in flight", and `autoMarkRead`'s stamp guard reads it too, so
-    // every bump costs some row its retirement for the rest of the session.
-    //
-    // Every existing bump is USER-INITIATED, and two of them then POLL, which is
-    // worth stating rather than hiding. `runAddFeed` hands `pollFeedAdd` an
-    // `onTick` that calls `fireLoadUnread()`, 30 ticks at 2 000ms, and
-    // `runOpmlImport` does the same through `pollOpmlImport` at 90. So a reader
-    // who adds a feed and keeps reading loses the stamp of any auto mark whose
-    // settle straddles a tick, for up to a minute, and those rows then stay dimmed
-    // in place and never retire for the rest of the session. The guard stays
-    // anyway, because it fails safe in BOTH directions: a refused stamp means a
-    // row does not retire, never that a row retires early.
-    //
-    // This pass is different in kind, and that is what the omission turns on. It
-    // is PERIODIC and nobody asked for it, so bumping from here would refuse the
-    // stamp of every auto mark unlucky enough to be in flight when some unrelated
-    // row's dwell expired, on a timer, for as long as the reader is open. Nothing
-    // needs the bump either: `restoreRemovedRow` splices a rolled-back row into
-    // the CURRENT list using the list's own comparator, so rows this pass removed
-    // in the meantime do not disturb it.
-    removeWithCompensation(
-      list,
-      viewportTop,
-      () => {
-        if (nextSelected) setSelectedId(nextSelected.id)
-        setItems((prev) => prev.filter((i) => !retiringSet.has(i.id)))
-      },
-      // THE LIST'S OWN MEASUREMENT, and it needs no DOM read at all:
-      // `ROW_HEIGHTS` is exact and no row wires up `measureElement`, so the
-      // virtualizer's offsets ARE the layout. The rows do not overlap, so the
-      // content above the viewport moves up by exactly their total height.
-      //
-      // ⚠ #128 IS A DOUBT ABOUT EXACTLY THAT CLAIM. The recording measured the
-      // content moving 79 to 117 device pixels against a 144 device pixel row,
-      // so either these offsets are not the layout on iOS, or the write does not
-      // stick. The trace below carries both the heights this used and the
-      // position that actually resulted, which is what tells the two apart.
-      { known: removedHeightAbove(removedBoxes, viewportTop) },
-      unreadListHooks,
-      { source: 'list-retirement', removed: removedBoxes },
-    )
-  }
-  retirementPassRef.current = runRetirementPass
-
-  // Trigger 1 is the virtualizer's visible range changing, and it lives beside the
-  // virtualizer in `ReaderVirtualList`, which calls `onVisibleRangeChange`.
-
-  // Trigger 2: one coarse shared interval for the whole list, so a dwell that
-  // expires while the reader sits still is still noticed. Never one timer per
-  // row.
-  useEffect(() => {
-    const tick = setInterval(() => retirementPassRef.current(), RETIREMENT_TICK_MS)
-    return () => {
-      clearInterval(tick)
-      // #125's deferral dies with the mount, the same as the tick. A timer left
-      // armed would call a pass whose refs belong to an unmounted tree.
-      if (retirementDeferRef.current !== null) {
-        clearTimeout(retirementDeferRef.current)
-        retirementDeferRef.current = null
-      }
-      retirementDeferStartedAtRef.current = null
-    }
-  }, [])
 
   // AC 5's single decision point. Two writers feed it — the slide finishing and
   // the mutation settling — and it is called after EITHER, because neither knows
@@ -5491,6 +4686,18 @@ function ReaderPage() {
       records.clear()
     }
   }, [])
+
+  // Before the observer's effect: see `landRef`.
+  useIsomorphicLayoutEffect(() => {
+    const land = landRef.current
+    landRef.current = null
+    const list = scrollRef.current
+    if (!land || !list) return
+    const target = land(list)
+    if (target !== null && Math.abs(list.scrollTop - target) >= 1) list.scrollTop = target
+    // The article sheet puts the list back where it was when it opened.
+    if (openItemRef.current) scrollTopAtOpenRef.current = list.scrollTop
+  })
 
   useIsomorphicLayoutEffect(() => {
     if (!scrollRef.current) return
@@ -6099,7 +5306,14 @@ function ReaderPage() {
         // Manage Feeds as an in-shell main-pane view (Nick 2026-07-22): the
         // sidebar stays put. On any change, reload the unread tree + folders
         // so renames/moves/unsubscribes reflect in the sidebar immediately.
-        <ManageFeedsPanel embedded onChanged={() => { fireLoadUnread(); void loadFolders() }} />
+        <ManageFeedsPanel
+          embedded
+          onChanged={(leftFeedId) => {
+            if (leftFeedId) removeFeedRows(leftFeedId)
+            fireLoadUnread()
+            void loadFolders()
+          }}
+        />
       ) : view === 'account' ? (
         // Account as an in-shell main-pane view, same treatment as Manage
         // Feeds (Nick 2026-07-30). The /account route still renders the
@@ -6518,8 +5732,7 @@ function ReaderPage() {
           key={listScopeKey}
           virtualizerRef={virtualizerRef}
           scopeKey={listScopeKey}
-          savedOffsetRef={savedListOffsetRef}
-          onVisibleRangeChange={onVisibleRangeChange}
+          savedPlaceRef={savedListPlaceRef}
           visibleItems={visibleItems}
           stateById={stateById}
           selectedId={selectedId}
@@ -6555,10 +5768,6 @@ function ReaderPage() {
           finishExit={finishExit}
         />
       )}
-      {/* #128's read-out. Renders nothing unless the page was loaded with
-          `?retirementTrace=1`, so it costs a mounted component and one `null`
-          return in every other session. */}
-      <RetirementTracePanel />
     </ReaderShell>
   )
 }
