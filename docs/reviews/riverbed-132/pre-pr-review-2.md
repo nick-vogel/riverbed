@@ -322,3 +322,22 @@
 - **HIGH:** 0
 - **MEDIUM:** 2 (merge blockers: Findings 1 and 2)
 - **LOW:** 1 (follow-up: Finding 3)
+
+## Remediation — 2026-12-31
+
+Nick's decision for this round replaces both recommended fixes: the part that painted Manage Feeds edits into the reader's sidebar is taken out, with no request tracking and no name lookup.
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `1c4c7ad` riverbed#132 pre-PR review 2 findings 1 and 2: Manage Feeds no longer paints its edits into the sidebar | `pnpm exec vitest run --config docs/reviews/riverbed-132/repro/review-2.vitest.config.ts --root .` fails with the same assertions and received values on this branch and on `bc6cbd3`, so the branch adds no difference | 0 (3 lines are main's, restored) | proved by execution |
+| 2 (MEDIUM) | `1c4c7ad`, the same removal | the same command and comparison | 0 | proved by execution |
+| 3 (LOW) | none of its own | the code it describes went with `1c4c7ad`; the reader's reads are those of main | 0 | gone with the removal |
+
+The repros stay red on purpose: they assert that the sidebar follows an edit, which main does not do either. `git diff origin/main -- src/app/_frontend/reader.tsx src/app/_frontend/reader/sidebarTree.ts` is empty.
+
+`394be49` adds two assertions to `scripts/gate-manage-feeds.mjs`. Taking out the field list for a subscription's folder, or for the reader's folder list, failed no check before it.
+
+## Approach decisions
+
+- Sidebar after a Manage Feeds edit with a feed or folder selected: left as on main, stale until the next read of All. It is older than this branch and gets its own issue.
+- `onChanged` from Manage Feeds: main's contract, called after the panel's own reload with the id of the feed that was left, or with nothing.
