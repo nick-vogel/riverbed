@@ -13,7 +13,7 @@ import { useCallback, useInsertionEffect, useRef } from 'react'
  * sheet, which is why neither goes through here.
  *
  * It lives outside `reader/` because only `/reader` uses it. See the header of
- * `readerRetirement.ts` for what that directory's contract is.
+ * `readerSelectionAdvance.ts` for what that directory's contract is.
  */
 export function useStableCallback<Args extends unknown[], Result>(
   callback: (...args: Args) => Result,

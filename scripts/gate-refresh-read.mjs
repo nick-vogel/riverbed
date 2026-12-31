@@ -394,14 +394,13 @@ assert(listedAfter === listed, `the list is intact after ${RUNS} refreshes (${li
 // An earlier draft placed it before them and reported three failures that were
 // its own side effects rather than defects.
 //
-// The window is NARROW, and knowing why is what makes the staging honest.
-// Sonner PREPENDS, so the read's own loading toast lands in FRONT of anything
-// raised before the tap: warnings merely being in flight does not reproduce
-// this, which is why the obvious staging (force every kick to fail) was tried
-// first and could not red a positional selector. The competitor has to arrive
-// INSIDE the read's window, after the loading toast exists and before it
-// settles. `Mark all read` supplies one synchronously, and is real product
-// behaviour rather than an injected fixture.
+// THE READ IS HELD OPEN, or a fast one decides the result. Sonner PREPENDS, so the
+// read's own loading toast lands in FRONT of anything raised before the tap, and a
+// competitor has to arrive after that toast exists and before it settles.
+// `Mark all read` raises one, and is real product behaviour rather than an injected
+// fixture. This block used to tap it 40ms in and hope: a read that settled in about
+// 100ms could beat it, and the staging then failed with nothing wrong. The answer to
+// the list read now waits until the positional loop has settled.
 //
 // Both loops run against the same DOM in the same pass, so the comparison is not
 // across two runs with different timing.
@@ -422,20 +421,46 @@ const discrimination = await page.evaluate(async (readSel) => {
     }
   }
 
-  const t0 = performance.now()
-  btn.click()
-  // Early enough that the read is still in flight — it measured ~250ms above.
-  await new Promise((r) => setTimeout(r, 40))
-  markAll.click()
+  const until = async (ready) => {
+    const deadline = performance.now() + 20_000
+    while (!ready() && performance.now() < deadline) await new Promise((r) => setTimeout(r, 5))
+    return ready()
+  }
 
-  // What a POSITIONAL selector settles on, and what the MARKED one does, from
-  // the same click.
-  const positional = await settles('[data-sonner-toast]', t0)
-  // Uses the gate's OWN constant, not a literal: that is what makes a mutant
-  // reverting `READ_TOAST` to a positional selector red this case, instead of
-  // it passing on a hardcoded string while the real measurement above regressed.
-  const marked = await settles(readSel, t0)
-  return { ok: true, positional, marked }
+  // In the page and not with `page.route`: the reader's service worker sends requests
+  // from its own thread, where a route does not see them.
+  let release
+  const released = new Promise((r) => (release = r))
+  let held = 0
+  const realFetch = window.fetch
+  window.fetch = async (...args) => {
+    const res = await realFetch(...args)
+    if (new URL(args[0]?.url ?? args[0], location.href).pathname !== '/app-reader/unread') return res
+    held += 1
+    await released
+    return res
+  }
+
+  try {
+    const t0 = performance.now()
+    btn.click()
+    const loading = await until(() => document.querySelector('[data-sonner-toast][data-type="loading"]'))
+    if (!loading || !(await until(() => held > 0))) return { ok: false, reason: 'the list read was not held open' }
+    markAll.click()
+
+    // What a POSITIONAL selector settles on, and what the MARKED one does, from
+    // the same click.
+    const positional = await settles('[data-sonner-toast]', t0)
+    release()
+    // Uses the gate's OWN constant, not a literal: that is what makes a mutant
+    // reverting `READ_TOAST` to a positional selector red this case, instead of
+    // it passing on a hardcoded string while the real measurement above regressed.
+    const marked = await settles(readSel, t0)
+    return { ok: true, positional, marked }
+  } finally {
+    release()
+    window.fetch = realFetch
+  }
 }, READ_TOAST)
 
 assert(discrimination.ok, `discrimination case ran (${discrimination.reason ?? 'ok'})`)

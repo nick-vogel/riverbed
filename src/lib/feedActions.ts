@@ -96,9 +96,10 @@ export const addFeedForUser = async (
   // caught before this was written.
   let fetched: FetchResult | null = null
   if (!subreddit) {
-    fetched = await fetchFeed({ url: feedUrl, scope: 'interactive' })
+    fetched = await fetchFeed({ url: feedUrl, scope: 'interactive', discover: true })
     if (fetched.error || !fetched.items) {
-      const discovered = await fetchAndDiscover(feedUrl, 'interactive')
+      // A whole page is not asked for again. A refused or broken answer is: the next may be good.
+      const discovered = fetched.discovered ?? (await fetchAndDiscover(feedUrl, 'interactive'))
       if (!discovered.feedUrl) {
         return { ok: false, error: fetched.error || discovered.error || 'not a feed' }
       }

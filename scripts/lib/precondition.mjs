@@ -30,8 +30,6 @@
 //
 // A gate that cleans up through its OWN exit path instead of a `finally` cannot
 // use this module, because the throw would fly straight past that path.
-// `gate-retirement.mjs` is the one such gate, and it carries its own
-// `preconditionOrExit` for the purpose.
 export class PreconditionFailed extends Error {
   constructor(message) {
     super(message)

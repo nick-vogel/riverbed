@@ -18,7 +18,7 @@
 //
 // The other consumers are covered by real gates elsewhere and are checked here
 // only for the property no other gate can see:
-//   - src/app/_frontend/demo.tsx  -> gate-demo.mjs (golden capture diff)
+//   - src/app/_frontend/DemoPage.tsx -> gate-demo.mjs (golden capture diff)
 //   - video/Walkthrough.tsx       -> video/Walkthrough.test.ts (body once) +
 //                                    a real Remotion bundle
 import { execFileSync } from 'node:child_process'
@@ -123,6 +123,7 @@ for (const file of videoFiles) {
 }
 const SRC_ENTRIES = [
   'src/app/_frontend/demo.tsx',
+  'src/app/_frontend/DemoPage.tsx',
   'src/app/_frontend/readerFixtureAdapter.ts',
   'src/app/_frontend/reader.tsx',
 ]
@@ -166,9 +167,9 @@ for (const [file, bundled] of Object.entries(BROWSER_BUNDLED)) {
 // number of capture paths is a property of the code, so the code is where it is
 // read.
 {
-  const demoSrc = readFileSync('src/app/_frontend/demo.tsx', 'utf8')
-  assert(!/renderBody\s*\(/.test(demoSrc), 'demo.tsx no longer builds a capture of its own')
-  assert(!/demo-capture/.test(demoSrc), "demo.tsx no longer renders the hand-built capture block")
+  const demoSrc = readFileSync('src/app/_frontend/DemoPage.tsx', 'utf8')
+  assert(!/renderBody\s*\(/.test(demoSrc), 'DemoPage.tsx no longer builds a capture of its own')
+  assert(!/demo-capture/.test(demoSrc), "DemoPage.tsx no longer renders the hand-built capture block")
   // The positive control for both absences: the capture path still exists, in
   // the adapter. Without it these two pass on a build that lost captures
   // entirely.
