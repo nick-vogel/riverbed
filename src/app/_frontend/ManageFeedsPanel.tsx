@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { Feed, Folder, Subscription } from '../../payload-types'
+import type { Domain, Feed, Subscription } from '../../payload-types'
 import { moveSubscriptionFolder, refreshFeedNow, renameSubscription, unsubscribeFeed } from '../../lib/feedManageActions'
 import { asVoidHandler } from '../../lib/asVoidHandler'
 import { isFeedFailing } from '../../lib/feedHealth'
 import { REFRESH_REDDIT_NOTICE, throttledNoticeFor } from '../../lib/feedScheduleCopy'
 import { isRedditUrl } from '../../lib/redditHostClass'
 import { FailingMark } from './FailingMark'
+import type { FolderOption } from './reader/adapter'
 import { EmptyState } from './reader/EmptyState'
 import { FeedIcon } from './reader/FeedIcon'
 import { Button } from '@/components/ui/button'
@@ -19,7 +20,27 @@ import { Input } from '@/components/ui/input'
 // Deliberately out of scope (not in AC 16's verify): bulk multi-select and a
 // "refresh all" action.
 
-type Sub = Omit<Subscription, 'feed'> & { feed: Feed }
+// The fields each read asks for. The types below come from the same lists, so a field
+// that is used and not asked for does not compile. An optional field that a helper takes
+// is the exception: `scripts/gate-reddit-manage-state.mjs` covers `rateLimitedAt`.
+const SUB_FIELDS = ['title', 'folder', 'feed'] as const satisfies (keyof Subscription)[]
+const FEED_FIELDS = ['title', 'url', 'siteUrl', 'domain', 'consecutiveFailures', 'rateLimitedAt'] as const satisfies (keyof Feed)[]
+const only = (param: string, fields: readonly string[]) => fields.map((field) => `&${param}[${field}]=true`).join('')
+// `limit=0` is every row. This list has no paging, so a cap would hide feeds.
+const SUBS_READ =
+  '/api/subscriptions?limit=0&depth=2&sort=-createdAt' +
+  only('select', SUB_FIELDS) +
+  only('populate[feeds]', FEED_FIELDS) +
+  only('populate[folders]', ['name']) +
+  // Payload builds `url` from `filename`, and answers null when that was not read.
+  only('populate[domains]', ['url', 'filename'])
+const FOLDERS_READ = `/api/folders?limit=0&depth=0&sort=name${only('select', ['name'])}`
+
+type SubFeed = Pick<Feed, 'id' | Exclude<(typeof FEED_FIELDS)[number], 'domain'>> & {
+  domain?: string | null | Pick<Domain, 'id' | 'url'>
+}
+type Sub = Pick<Subscription, 'id' | 'title'> & { folder?: string | null | FolderOption; feed: SubFeed }
+
 type GroupBy = 'folder' | 'flat'
 
 const selectClass =
@@ -36,9 +57,9 @@ function faviconUrlOf(sub: Sub): string | null {
   return domain && typeof domain === 'object' ? (domain.url ?? null) : null
 }
 
-export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
+export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: (leftFeedId?: string) => void }) {
   const [subs, setSubs] = useState<Sub[]>([])
-  const [folders, setFolders] = useState<Folder[]>([])
+  const [folders, setFolders] = useState<FolderOption[]>([])
   const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number> | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -60,10 +81,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     setLoadFailed(false)
     try {
       const [subsRes, foldersRes, unreadJson] = await Promise.all([
-        // `limit=0` is every row. This list has no paging, so a cap would hide feeds.
-        fetch('/api/subscriptions?limit=0&depth=2&sort=-createdAt', { credentials: 'include' }),
-        fetch('/api/folders?limit=0&sort=name', { credentials: 'include' }),
-        fetch('/app-reader/unread', { credentials: 'include' })
+        fetch(SUBS_READ, { credentials: 'include' }),
+        fetch(FOLDERS_READ, { credentials: 'include' }),
+        fetch('/app-reader/unread?counts=only', { credentials: 'include' })
           .then((res) => (res.ok ? res.json() : null))
           .catch(() => null),
       ])
@@ -95,9 +115,10 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
 
   // After any mutation, reload the panel AND let the host (the reader) reconcile
   // its sidebar tree, so a rename/move/unsubscribe shows there immediately.
-  const reload = async () => {
+  // `leftFeedId` is the feed that was just unsubscribed from.
+  const reload = async (leftFeedId?: string) => {
     await refresh()
-    onChanged?.()
+    onChanged?.(leftFeedId)
   }
 
   // Each action starts by clearing what the last one said.
@@ -159,8 +180,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     if (leaving.current.has(id)) return
     leaving.current.add(id)
     clearMessages()
+    const feedId = subs.find((s) => s.id === id)?.feed?.id
     const ok = await unsubscribeFeed(id).catch(() => false)
-    if (ok) await reload()
+    if (ok) await reload(feedId === undefined ? undefined : String(feedId))
     else {
       leaving.current.delete(id)
       setError('Unsubscribe did not complete. Try again.')

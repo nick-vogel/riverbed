@@ -53,8 +53,19 @@ const service = new TurndownService({
 
 service.use([tables, strikethrough, taskListItems])
 
+// The second converter, for an article whose first note is not sure to be read as it is meant
+// (`noteCheck.ts`). Its own rules are at `convertArticleToWords`.
+const plainService = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-' })
+plainService.use([tables, strikethrough, taskListItems])
+
+const addToBoth: TurndownServiceType['addRule'] = (key, rule) => {
+  plainService.addRule(key, rule)
+  return service.addRule(key, rule)
+}
+
 // Never useful in a vault note, and Readability does not always strip them.
 service.remove(['script', 'style', 'noscript'])
+plainService.remove(['script', 'style', 'noscript'])
 
 // Tables the GFM plugin will not render itself are handled here. Registered
 // AFTER .use() on purpose: addRule unshifts, so this is consulted before both
@@ -96,7 +107,7 @@ const isHeadingRow = (row: Element | null | undefined): boolean => {
   return Array.from(row.childNodes).every((cell) => cell.nodeName === 'TH')
 }
 
-service.addRule('tablesTheGfmPluginCannotRender', {
+addToBoth('tablesTheGfmPluginCannotRender', {
   filter: (node) =>
     node.nodeName === 'TABLE' && !isHeadingRow((node as HTMLTableElement).rows?.[0]),
   replacement: (content) => (content.trim() ? `\n\n${content.trim()}\n\n` : ''),
@@ -111,9 +122,47 @@ service.addRule('tablesTheGfmPluginCannotRender', {
 // the built-in `image` rule matches every <img> first and the removal never
 // runs. A caught regression, not a hypothetical: `remove(['img'])` left
 // `![A chart](https://…)` in the output.
-service.addRule('stripImages', {
+addToBoth('stripImages', {
   filter: 'img',
   replacement: () => '',
+})
+
+// Entities decode through turndown's DOM, which is correct HTML semantics but
+// leaves `&nbsp;` as a literal U+00A0. That character LOOKS like a space and is
+// not one, so it silently breaks every markdown construct that needs real
+// whitespace — a fence opener, a list marker, a table delimiter row — and the
+// break is invisible in a diff. The no-break space family is normalized to
+// plain spaces; zero-width characters are deliberately NOT touched, since U+200D
+// is load-bearing inside emoji sequences.
+const NO_BREAK_SPACES = /[\u00A0\u202F\u2007]/g
+
+// Where the words of a link hold a paragraph break, a heading or another link, a note reads
+// no link there and shows its address and title as text. So a title is one line, a tag, a
+// link or a backtick written in either stays words, and an address with a space does not go
+// in angle brackets where the two would read as a tag, as `<a b>` does.
+const escapeLinkDestination = (destination: string): string => {
+  const clean = destination.replace(/[\0-\x1F\x7F]+/g, '').replace(NO_BREAK_SPACES, ' ')
+  const escaped = clean.replace(/[\\<>()`]/g, '\\$&')
+  if (!escaped.includes(' ')) return escaped
+  const readsAsTag = /^(?:[a-z](?![a-z\d+.-]*:)|[/!?])/i.test(escaped)
+  return readsAsTag ? escaped.replaceAll(' ', '%20') : `<${escaped}>`
+}
+
+const noteAddress = (link: Element): string => escapeLinkDestination(link.getAttribute('href') ?? '')
+
+const escapeLinkTitle = (title: string): string =>
+  collapseLineBreaks(title)
+    .replace(/["\\`]/g, '\\$&')
+    .replace(/<(?=[a-z/!?])/gi, '\\<')
+    .replace(/\]\(/g, ']\\(')
+
+service.addRule('inlineLink', {
+  filter: (node) => node.nodeName === 'A' && Boolean(node.getAttribute('href')),
+  replacement: (content, node) => {
+    const link = node as Element
+    const title = escapeLinkTitle(link.getAttribute('title') ?? '')
+    return `[${content}](${noteAddress(link)}${title && ` "${title}"`})`
+  },
 })
 
 // An image wrapped in a link is the real hazard. `remove(['img'])` deletes the
@@ -128,6 +177,37 @@ service.addRule('imageOnlyLink', {
     (node.textContent ?? '').trim() === '',
   replacement: () => '',
 })
+
+// A link the note can open: a web page, a mail address, a phone number, or an address
+// with no scheme of its own. Any other link keeps its words and loses its address.
+// The scheme is judged on the address the note holds, as the note will read it: a markdown
+// reader takes off the angle brackets, decodes entities and drops the backslashes before
+// punctuation, and spaces and control characters are not part of a scheme.
+const NOTE_SCHEMES = /^(?:https?|mailto|tel):/i
+const BACKSLASHES_BEFORE_PUNCTUATION = /\\+(?=[!-/:-@[-`{-~])/g
+const decodeHtmlEntities = (text: string, doc: Document | null): string => {
+  if (!doc || !text.includes('&')) return text
+  const el = doc.createElement('textarea')
+  el.innerHTML = text
+  return el.textContent ?? text
+}
+const hasOtherScheme = (address: string, doc: Document | null): boolean => {
+  const seen = decodeHtmlEntities(address.replace(/^</, ''), doc)
+    .replace(BACKSLASHES_BEFORE_PUNCTUATION, '')
+    .replace(/[\0-\x20\x7F-\x9F\s]+/g, '')
+  return /^[a-z][a-z\d+.-]*:/i.test(seen) && !NOTE_SCHEMES.test(seen)
+}
+service.addRule('linkWithOtherScheme', {
+  filter: (node) => node.nodeName === 'A' && hasOtherScheme(noteAddress(node), node.ownerDocument),
+  replacement: (content) => content,
+})
+
+// Words that show a tag stay words. turndown escapes what markdown reads and leaves `<`,
+// so an article about `<img>` would put a real one in the note. Only where a tag can
+// start, so `1 < 2` is untouched, and at the end of a text node, because the next node's
+// words join on to it. Code never comes through here.
+const escapeMarkdown = service.escape.bind(service)
+service.escape = (text) => escapeMarkdown(text).replace(/<(?=[a-z/!?]|$)/gi, '\\<')
 
 // No <figure> rule is needed, and deliberately so. Once the <img> and its
 // wrapping link are gone, a <figure>'s remaining children convert on their own,
@@ -163,15 +243,6 @@ service.addRule('fencedPre', {
   },
 })
 
-// Entities decode through turndown's DOM, which is correct HTML semantics but
-// leaves `&nbsp;` as a literal U+00A0. That character LOOKS like a space and is
-// not one, so it silently breaks every markdown construct that needs real
-// whitespace — a fence opener, a list marker, a table delimiter row — and the
-// break is invisible in a diff. The no-break space family is normalized to
-// plain spaces; zero-width characters are deliberately NOT touched, since U+200D
-// is load-bearing inside emoji sequences.
-const NO_BREAK_SPACES = /[\u00A0\u202F\u2007]/g
-
 // Convert Readability-cleaned article HTML to markdown.
 //
 // TOTAL BY CONTRACT, meaning it must never throw for any input. turndown genuinely
@@ -193,6 +264,60 @@ export const convertArticleHtml = (html: string): string => {
   }
 }
 
+// The plain form. It keeps every word, link, heading, list and table, and no code: what was code is
+// words. So no `<` is needed in it, and the only brackets are those of its own links, whose
+// addresses hold nothing that markdown reads. That holds for every reader, and for any cut.
+const inWords = (text: string): string => {
+  // turndown looks for a mark that starts a line at the very start of the text.
+  const words = text.trimStart()
+  const escaped = escapeMarkdown(words.replace(/&(?=#?\w+;)/g, '&amp;'))
+    .replace(/\\([[\]`])/g, (_, mark: string) => `&#${mark.charCodeAt(0)};`)
+    .replaceAll('|', '\\|')
+    .replace(/^~/, '\\~')
+    // Right before a link it would make the link a picture, and hide its words.
+    .replace(/!$/, '&#33;')
+  return text.slice(0, text.length - words.length) + escaped
+}
+plainService.escape = inWords
+
+plainService.addRule('codeInWords', {
+  filter: 'code',
+  replacement: (_content, node) => inWords((node.textContent ?? '').replace(/\s+/g, ' ').trim()),
+})
+plainService.addRule('codeBlockInWords', {
+  filter: 'pre',
+  replacement: (_content, node) => {
+    const lines = (node.textContent ?? '').trim().split(/\r\n?|\n/)
+    return `\n\n${lines.map((line) => inWords(line.trim())).join('  \n')}\n\n`
+  },
+})
+
+const plainAddress = (link: Element): string =>
+  (link.getAttribute('href') ?? '')
+    .replace(/[\0-\x1F\x7F]+/g, '')
+    .trim()
+    .replace(/[\s\\<>()[\]`"|]/g, (mark) => encodeURIComponent(mark).replace('(', '%28').replace(')', '%29'))
+plainService.addRule('plainLink', {
+  filter: 'a',
+  replacement: (content, node) => {
+    const link = node as Element
+    const address = plainAddress(link)
+    if (!content.trim() || !address || hasOtherScheme(address, link.ownerDocument)) return content
+    const title = inWords(collapseLineBreaks(link.getAttribute('title') ?? '')).replaceAll('"', '&quot;')
+    return `[${content}](${address}${title && ` "${title}"`})`
+  },
+})
+
+/** The article with its code as words. Total, as `convertArticleHtml` is. */
+export const convertArticleToWords = (html: string): string => {
+  if (typeof html !== 'string' || html.trim() === '') return ''
+  try {
+    return plainService.turndown(html).replace(NO_BREAK_SPACES, ' ').replaceAll('<', '&lt;')
+  } catch {
+    return ''
+  }
+}
+
 // A pathological source URL could eat the whole budget on its own, so the part
 // of the marker that varies with input is bounded before anything else.
 const MAX_MARKER_URL = 200
@@ -207,7 +332,9 @@ const boundedUrl = (sourceUrl: string): string => {
   // Through cutTo, not a bare slice: `sourceUrl` is the feed item's link, so it
   // is untrusted input, and an IRI containing an astral character split here
   // would seal a lone surrogate mid-marker where nothing downstream can trim it.
-  return url.length > MAX_MARKER_URL ? `${cutTo(url, MAX_MARKER_URL - 1)}…` : url
+  const bounded = url.length > MAX_MARKER_URL ? `${cutTo(url, MAX_MARKER_URL - 1)}…` : url
+  // An address holds none of these as they are, and the marker's own brackets stand around it.
+  return bounded.replace(/[<>[\]]/g, encodeURIComponent)
 }
 
 const buildMarker = (sourceUrl: string): string => `\n\n[Truncated. Full article at ${boundedUrl(sourceUrl)}]`

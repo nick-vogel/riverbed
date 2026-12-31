@@ -1,8 +1,9 @@
 import { parentPort } from 'node:worker_threads'
 
-import { convertArticleHtml } from './articleToMarkdown'
-import type { ArticleJob, ArticleJobAnswer } from './articleWorker'
-import { extractFromHtml } from './extractFromHtml'
+import { convertArticleHtml, convertArticleToWords } from './articleToMarkdown'
+import type { ArticleJob, ArticleJobAnswer, ArticleWorkerMessage } from './articleWorker'
+import { extractFromHtml, loadJsdom } from './extractFromHtml'
+import { liveSpotsOf } from './noteCheck'
 
 // The worker thread's whole script. `articleWorker.ts` starts it and sends one job
 // at a time. It is bundled on its own, so an import here never reaches the server's
@@ -15,6 +16,8 @@ const MAX_OUTPUT = 4_000_000
 
 const work = (job: ArticleJob): ArticleJobAnswer => {
   if (job.kind === 'convert') return { status: 'ok', output: convertArticleHtml(job.html) }
+  if (job.kind === 'words') return { status: 'ok', output: convertArticleToWords(job.html) }
+  if (job.kind === 'check') return { status: 'ok', output: JSON.stringify(liveSpotsOf(job.note)) }
   const parsed = extractFromHtml(job.html, job.url)
   return parsed.status === 'ok'
     ? { status: 'ok', output: parsed.html }
@@ -28,6 +31,15 @@ const run = (job: ArticleJob): ArticleJobAnswer => {
     : answer
 }
 
-parentPort?.on('message', (job: ArticleJob) => {
-  parentPort?.postMessage(run(job))
+const warm = (): void => {
+  try {
+    loadJsdom()
+  } catch {
+    // The page that follows meets the same error, and gets its answer from there.
+  }
+}
+
+parentPort?.on('message', (message: ArticleWorkerMessage) => {
+  if (message.kind === 'warm') warm()
+  else parentPort?.postMessage(run(message))
 })

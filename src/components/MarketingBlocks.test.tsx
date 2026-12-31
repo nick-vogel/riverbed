@@ -8,10 +8,12 @@
 // what the route stores or how it answers. `scripts/gate-waitlist.mjs` covers that.
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { AlertTriangle } from 'lucide-react'
 import { hydrateRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { resolveLucideIcon } from '../lib/lucideIcon'
 import { applyThemePref } from '../providers/Theme/shared'
 import { stubMatchMedia } from '../test/renderDom'
 import { MarketingBlocks } from './MarketingBlocks'
@@ -114,7 +116,7 @@ describe('the hero video for a visitor who asks for less motion', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play walkthrough video' }))
     await act(async () => applyThemePref('dark'))
     expect({ file: video.getAttribute('src'), plays: video.autoplay }).toEqual({
-      file: '/video/riverbed-walkthrough-dark.mp4',
+      file: '/video/riverbed-walkthrough-2-dark.mp4',
       plays: true,
     })
   })
@@ -137,5 +139,33 @@ it('serves both hero posters without choosing one, because the server cannot kno
     light: 'url(/video/riverbed-walkthrough-light-poster.jpg)',
     dark: 'url(/video/riverbed-walkthrough-dark-poster.jpg)',
     chosen: '',
+  })
+})
+
+// `src/lib/lucideIcon.test.ts` covers which names resolve, and to what.
+describe('an icon an editor picked by name', () => {
+  const library = renderToString(<AlertTriangle size={20} />)
+
+  it('is drawn from its shapes as the library draws it, in both blocks that take one', async () => {
+    const icon = await resolveLucideIcon('AlertTriangle')
+    const html = renderToString(
+      <MarketingBlocks
+        blocks={[
+          { blockType: 'featureSection', heading: 'Features', bodyHtml: '', features: [{ label: 'One', icon }] },
+          { blockType: 'capabilityGrid', heading: 'Grid', items: [{ title: 'Two', icon }] },
+        ]}
+      />,
+    )
+    expect(html.split(library)).toHaveLength(3)
+  })
+
+  it('is left out when the name resolved to nothing, and the text beside it stays', () => {
+    const { container } = render(
+      <MarketingBlocks
+        blocks={[{ blockType: 'featureSection', heading: 'Features', bodyHtml: '', features: [{ label: 'One', icon: null }] }]}
+      />,
+    )
+    expect(container.querySelector('svg')).toBeNull()
+    expect(screen.getByText('One')).toBeDefined()
   })
 })

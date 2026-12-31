@@ -50,7 +50,10 @@ export type SummaryFolder = {
 export type SummaryItem = {
   id: string
   title: string
+  /** At most the first `LIST_SUMMARY_MAX` characters. `/app-items/:id/open` answers with all of it. */
   summary?: string | null
+  /** Set only on a summary the list cut. */
+  summaryCut?: true
   url?: string | null
   publishedAt?: string | null
   // Arrival time, not publication time: the tiebreak when two items share a
@@ -59,6 +62,21 @@ export type SummaryItem = {
   feedId: string
   feedTitle: string
 }
+
+// The longest summary the list sends (riverbed#95). A row shows at most three lines,
+// about 1,070 characters in a window 2560 px wide, and some feeds put the whole
+// article in the summary.
+const LIST_SUMMARY_MAX = 1500
+
+const listSummary = (summary: string | null | undefined): Pick<SummaryItem, 'summary' | 'summaryCut'> => {
+  if (!summary || summary.length <= LIST_SUMMARY_MAX) return { summary }
+  // A cut inside a surrogate pair leaves half a character, so drop that half.
+  const start = summary.slice(0, LIST_SUMMARY_MAX).replace(/[\uD800-\uDBFF]$/, '')
+  return { summary: `${start}…`, summaryCut: true }
+}
+
+type UnreadCounts = { ok: true; folders: SummaryFolder[]; totalUnread: number }
+
 // Every branch carries `cursor`, because a list read is the ONE seam that
 // advances the probe cursor. If a branch could omit it, a client refreshing into
 // that branch would have to keep its old cursor and would re-report an arrival
@@ -133,35 +151,28 @@ export function feedScopeWithFloors(feedIds: string[], floorByFeed: Map<string, 
   return { or: [{ feed: { in: unfloored } }, ...floored] }
 }
 
-type ItemsModel = Payload['db']['collections'][string]
+type Model = Payload['db']['collections'][string]
 
 /**
- * Unread counts for every feed, from ONE aggregation, or `null` when the adapter
- * exposes no Mongoose model and the caller has to count another way.
- *
- * `payload.count` applies the collection's read access and this does not, so
- * `feedIds` must already be the caller's own subscribed feeds. Feeds with no
- * unread item are absent from the map.
- *
- * The match is `feedScopeWithFloors` written in Mongo's own terms, and the two
- * must keep admitting the same documents or a badge disagrees with its list.
- * `aggregate` does no schema casting, so every id and date is converted here.
+ * A collection's Mongoose model, and the cast from a Payload id to that model's
+ * OWN ObjectId class. The one this repo can import comes from `mongodb`, a
+ * different BSON major than mongoose's driver, which refuses it. `null` when the
+ * adapter exposes no model.
  */
-async function aggregateUnreadCounts(opts: {
-  payload: Payload
-  feedIds: string[]
-  floorByFeed: Map<string, string | null>
-  actedItemIds: string[]
-}): Promise<Map<string, number> | null> {
-  const { payload, feedIds, floorByFeed, actedItemIds } = opts
-  const model = (payload.db as Partial<Payload['db']> | undefined)?.collections?.items as ItemsModel | undefined
-  // The model's OWN ObjectId class. The one this repo can import comes from
-  // `mongodb`, a different BSON major than mongoose's driver, which refuses it.
+function mongoModel(payload: Payload, slug: 'items' | 'item-states') {
+  const model = (payload.db as Partial<Payload['db']> | undefined)?.collections?.[slug] as Model | undefined
   const ObjectId = model?.base?.Types?.ObjectId
   if (!model || !ObjectId) return null
+  return { model, toId: (id: string | number) => (/^[0-9a-f]{24}$/i.test(String(id)) ? new ObjectId(String(id)) : id) }
+}
 
-  const toId = (id: string) => (/^[0-9a-f]{24}$/i.test(id) ? new ObjectId(id) : id)
-
+/**
+ * `feedScopeWithFloors` written in Mongo's own terms, for the reads that go to
+ * the model. The two must keep admitting the same documents, or a badge or a
+ * scoped list disagrees with the river. `feedIds` must not be empty: Mongo
+ * refuses an empty `$or`.
+ */
+function mongoFeedScope(feedIds: string[], floorByFeed: Map<string, string | null>, toId: (id: string) => unknown) {
   const unfloored: string[] = []
   const floored: Record<string, unknown>[] = []
   for (const id of feedIds) {
@@ -175,11 +186,34 @@ async function aggregateUnreadCounts(opts: {
       })
     }
   }
+  return { $or: [...(unfloored.length > 0 ? [{ feed: { $in: unfloored.map(toId) } }] : []), ...floored] }
+}
+
+/**
+ * Unread counts for every feed, from ONE aggregation, or `null` when the adapter
+ * exposes no Mongoose model and the caller has to count another way.
+ *
+ * `payload.count` applies the collection's read access and this does not, so
+ * `feedIds` must already be the caller's own subscribed feeds. Feeds with no
+ * unread item are absent from the map.
+ *
+ * `aggregate` does no schema casting, so every id and date is converted first.
+ */
+async function aggregateUnreadCounts(opts: {
+  payload: Payload
+  feedIds: string[]
+  floorByFeed: Map<string, string | null>
+  actedItemIds: string[]
+}): Promise<Map<string, number> | null> {
+  const { payload, feedIds, floorByFeed, actedItemIds } = opts
+  const items = mongoModel(payload, 'items')
+  if (!items) return null
+  const { model, toId } = items
 
   const rows = await model.aggregate<{ _id: unknown; count: number }>([
     {
       $match: {
-        $or: [...(unfloored.length > 0 ? [{ feed: { $in: unfloored.map(toId) } }] : []), ...floored],
+        ...mongoFeedScope(feedIds, floorByFeed, toId),
         ...(actedItemIds.length > 0 ? { _id: { $nin: actedItemIds.map(toId) } } : {}),
       },
     },
@@ -231,8 +265,10 @@ async function unreadCountsByFeed(opts: {
  * Uses a lean Mongoose projection when available so a user with tens of
  * thousands of read items does not pay for Payload's per-document `afterRead`
  * hydration loop just to pluck `item` ids, and lets Mongo serve the query
- * directly from the `{ user, readAt, item }` index. Falls back to the Local API
- * when no Mongoose model is present.
+ * directly from the `{ user, readAt, item }` index. `$ne: null` alone, because an
+ * `$exists` beside it makes Mongo fetch every document. The planner can still pick
+ * an index that fetches, once a reader has a row marked unread again. Falls back
+ * to the Local API when no Mongoose model is present.
  *
  * `ItemStates.access.read` is `ownerOnly` and the collection carries no
  * `afterRead` hooks, so filtering by `user.id` here is access-equivalent.
@@ -257,7 +293,7 @@ export async function readActedItemIds(opts: {
     const rawId = String(user.id)
     const userId = /^[0-9a-f]{24}$/i.test(rawId) ? new ObjectId(rawId) : user.id
     const rows = await model
-      .find({ user: userId, readAt: { $exists: true, $ne: null } }, { item: 1, _id: 0 })
+      .find({ user: userId, readAt: { $ne: null } }, { item: 1, _id: 0 })
       .lean()
     return rows.map((row) => String(row.item))
   }
@@ -275,6 +311,68 @@ export async function readActedItemIds(opts: {
   })
   return actedStates.docs.map((d) => String(relId(d.item)))
 }
+
+/**
+ * The unread item ids of `feedIds`, from the states of those feeds' items alone,
+ * or `null` when there is no Mongoose model. The cost follows the size of the
+ * scope and not everything the reader has ever read.
+ *
+ * Both reads skip Payload, whose per-document work made a folder of 14 feeds
+ * slower than reading the history. So no access control runs here: `feedIds` must
+ * be the caller's own subscriptions, and the ids are for an access-checked read.
+ */
+async function unreadIdsInFeeds(opts: {
+  payload: Payload
+  user: { id: string | number }
+  feedIds: string[]
+  floorByFeed: Map<string, string | null>
+}): Promise<string[] | null> {
+  const { payload, user, feedIds, floorByFeed } = opts
+  const items = mongoModel(payload, 'items')
+  const states = mongoModel(payload, 'item-states')
+  if (!items || !states) return null
+  if (feedIds.length === 0) return []
+
+  const inScope = await items.model.find(mongoFeedScope(feedIds, floorByFeed, items.toId), { _id: 1 }).lean<{ _id: unknown }[]>()
+  const read = await states.model
+    .find(
+      { user: states.toId(user.id), item: { $in: inScope.map((row) => row._id) }, readAt: { $ne: null } },
+      { item: 1, _id: 0 },
+    )
+    .lean<{ item?: unknown }[]>()
+  const readIds = new Set(read.map((row) => String(row.item)))
+  return inScope.map((row) => String(row._id)).filter((id) => !readIds.has(id))
+}
+
+/**
+ * The unread items of `feedIds`, as the `where` of an access-checked read. The
+ * list and mark-all both ask this, so neither can cover an item the other does not.
+ *
+ * `floorByFeed` holds every feed the reader follows. A scope that is all of them
+ * excludes the read history instead, because there the ids are the slower read.
+ *
+ * An item stored after this returns can be missing from the read that uses it, so
+ * a caller that issues a cursor takes the cursor first.
+ */
+export async function unreadItemsWhere(opts: {
+  payload: Payload
+  req: PayloadRequest
+  user: { id: string | number }
+  feedIds: string[]
+  floorByFeed: Map<string, string | null>
+}): Promise<Where> {
+  const { feedIds, floorByFeed } = opts
+  const unreadIds = feedIds.length < floorByFeed.size ? await unreadIdsInFeeds(opts) : null
+  if (unreadIds) return { id: { in: unreadIds } }
+  return notYetRead(feedIds, floorByFeed, await readActedItemIds(opts))
+}
+
+const notYetRead = (feedIds: string[], floorByFeed: Map<string, string | null>, actedItemIds: string[]): Where => ({
+  and: [
+    feedScopeWithFloors(feedIds, floorByFeed),
+    ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
+  ],
+})
 
 /**
  * The cursor a list read issues: the newest ARRIVAL in scope, read or not.
@@ -378,7 +476,7 @@ export function listWindowFloor(docs: { publishedAt?: string | null }[], limit: 
   return typeof oldest === 'string' && oldest.length > 0 ? oldest : null
 }
 
-export async function computeUnreadSummary(opts: {
+type SummaryRequest = {
   payload: Payload
   req: PayloadRequest
   user: { id: string | number }
@@ -390,9 +488,27 @@ export async function computeUnreadSummary(opts: {
    * the cursor. Ignored when `scope` is set.
    */
   listScope?: ReadScope
-}): Promise<UnreadSummary> {
+}
+
+/**
+ * `countsOnly` is the sidebar's folders and counts with no list, and it ignores both
+ * scopes. It issues no cursor and no window, because it showed no article: a client
+ * that took either from it would call an arrival seen that it never listed.
+ */
+export async function computeUnreadSummary(opts: SummaryRequest & { countsOnly: true }): Promise<UnreadCounts>
+export async function computeUnreadSummary(opts: SummaryRequest): Promise<UnreadSummary>
+export async function computeUnreadSummary(
+  opts: SummaryRequest & { countsOnly?: boolean },
+): Promise<UnreadSummary | UnreadCounts> {
   const { payload, req, user } = opts
   const { feed: scopeFeed = null, folder: scopeFolder = null } = opts.scope ?? {}
+  const isScoped = Boolean(scopeFeed || scopeFolder)
+
+  // The river needs the whole history whatever the subscriptions say, so it does
+  // not wait for them. A scope does: they decide whether it needs the history.
+  const history = isScoped ? null : readActedItemIds({ payload, req, user })
+  // It is awaited below. This is for when the subscriptions fail first.
+  history?.catch(() => {})
 
   const subs = await payload.find({
     collection: 'subscriptions',
@@ -452,6 +568,38 @@ export async function computeUnreadSummary(opts: {
   const floorByFeed = floorsFromSubscriptions(subs.docs)
 
   const feedIds = [...feedById.keys()]
+
+  const sidebarOf = (countByFeed: Map<string, number>): Omit<UnreadCounts, 'ok'> => {
+    // Ungrouped feeds (folderId null) all key to the same '' bucket.
+    const folderMap = new Map<string, SummaryFolder>()
+    for (const feed of feedById.values()) {
+      const key = feed.folderId ?? ''
+      if (!folderMap.has(key)) folderMap.set(key, { folderId: feed.folderId, folderName: feed.folderName ?? '', feeds: [], folderUnread: 0 })
+      const unreadCount = countByFeed.get(feed.id) ?? 0
+      folderMap.get(key)!.feeds.push({
+        feedId: feed.id,
+        subscriptionId: feed.subscriptionId,
+        feedTitle: feed.title,
+        feedUrl: feed.url,
+        unreadCount,
+        faviconUrl: feed.faviconUrl,
+        subscribedAt: feed.subscribedAt,
+        failing: feed.failing,
+      })
+    }
+    const folders: SummaryFolder[] = [...folderMap.values()].map((f) => ({
+      ...f,
+      folderUnread: f.feeds.reduce((sum, x) => sum + x.unreadCount, 0),
+    }))
+    return { folders, totalUnread: [...countByFeed.values()].reduce((sum, x) => sum + x, 0) }
+  }
+
+  if (opts.countsOnly) {
+    if (feedIds.length === 0) return { ok: true, folders: [], totalUnread: 0 }
+    const actedItemIds = await (history ?? readActedItemIds({ payload, req, user }))
+    return { ok: true, ...sidebarOf(await unreadCountsByFeed({ payload, req, feedIds, floorByFeed, actedItemIds })) }
+  }
+
   if (feedIds.length === 0) {
     // No subscriptions: nothing can be outside a window that holds nothing, so
     // the floor is null rather than "now".
@@ -460,7 +608,6 @@ export async function computeUnreadSummary(opts: {
 
   // Optional scope: a scoped request returns THAT scope's unread items in full
   // (up to a generous cap), instead of the global newest-500 river.
-  const isScoped = Boolean(scopeFeed || scopeFolder)
   const SCOPE_LIMIT = 5000
   const RIVER_LIMIT = 500
 
@@ -488,6 +635,10 @@ export async function computeUnreadSummary(opts: {
   // the read already showed it, which is a redundant dot the next read clears.
   // That is the direction the deleted `cursorFromItems` was careful to fail in,
   // and the plan's Step 2 is explicit about not trading it away.
+  //
+  // A scope narrower than the reader's feeds needs no history: its list asks for
+  // the unread ids itself, below, which is after the cursor as well.
+  const narrowed = isScoped && inScope.length < floorByFeed.size
   const [cursor, actedItemIds] = await Promise.all([
     newestArrivalCursor({
       payload,
@@ -496,22 +647,18 @@ export async function computeUnreadSummary(opts: {
       floorByFeed,
       fallback: new Date().toISOString(),
     }),
-    readActedItemIds({ payload, req, user }),
+    narrowed ? [] : (history ?? readActedItemIds({ payload, req, user })),
   ])
 
   const readList = async (
     listFeedIds: string[],
     limit: number,
+    where: Where = notYetRead(listFeedIds, floorByFeed, actedItemIds),
   ): Promise<{ items: SummaryItem[]; windowFloor: string | null }> => {
     if (listFeedIds.length === 0) return { items: [], windowFloor: null }
     const unread = await payload.find({
       collection: 'items',
-      where: {
-        and: [
-          feedScopeWithFloors(listFeedIds, floorByFeed),
-          ...(actedItemIds.length > 0 ? [{ id: { not_in: actedItemIds } }] : []),
-        ],
-      },
+      where,
       depth: 0,
       pagination: false,
       limit,
@@ -528,7 +675,7 @@ export async function computeUnreadSummary(opts: {
         return {
           id: String(item.id),
           title: item.title ?? '',
-          summary: item.summary,
+          ...listSummary(item.summary),
           url: item.url,
           publishedAt: item.publishedAt,
           createdAt: item.createdAt,
@@ -547,7 +694,11 @@ export async function computeUnreadSummary(opts: {
   // unchanged by navigation, so skip the per-feed count queries and folder
   // grouping and return early.
   if (isScoped) {
-    const { items, windowFloor } = await readList(inScope, SCOPE_LIMIT)
+    const { items, windowFloor } = await readList(
+      inScope,
+      SCOPE_LIMIT,
+      narrowed ? await unreadItemsWhere({ payload, req, user, feedIds: inScope, floorByFeed }) : undefined,
+    )
     // Scoped to the same feeds the list was, because the probe scopes itself the
     // same way — a cursor from a wider scope would sit ahead of this view and
     // swallow arrivals in it.
@@ -566,34 +717,10 @@ export async function computeUnreadSummary(opts: {
     listScopeFeedIds ? readList(listScopeFeedIds, SCOPE_LIMIT) : null,
   ])
 
-  // Ungrouped feeds (folderId null) all key to the same '' bucket.
-  const folderMap = new Map<string, SummaryFolder>()
-  for (const feed of feedById.values()) {
-    const key = feed.folderId ?? ''
-    if (!folderMap.has(key)) folderMap.set(key, { folderId: feed.folderId, folderName: feed.folderName ?? '', feeds: [], folderUnread: 0 })
-    const unreadCount = countByFeed.get(feed.id) ?? 0
-    folderMap.get(key)!.feeds.push({
-      feedId: feed.id,
-      subscriptionId: feed.subscriptionId,
-      feedTitle: feed.title,
-      feedUrl: feed.url,
-      unreadCount,
-      faviconUrl: feed.faviconUrl,
-      subscribedAt: feed.subscribedAt,
-      failing: feed.failing,
-    })
-  }
-  const folders: SummaryFolder[] = [...folderMap.values()].map((f) => ({
-    ...f,
-    folderUnread: f.feeds.reduce((sum, x) => sum + x.unreadCount, 0),
-  }))
-  const totalUnread = [...countByFeed.values()].reduce((sum, x) => sum + x, 0)
-
   return {
     ok: true,
-    folders,
+    ...sidebarOf(countByFeed),
     items,
-    totalUnread,
     cursor,
     windowFloor,
     ...(listScopeRead ? { listScopeItems: listScopeRead.items } : {}),

@@ -38,7 +38,8 @@
 // the regression check that the SDK still resolves without them.
 //
 // NOT IN CI, deliberately. It needs a full production build, and every pull request
-// already pays three minutes for the one it has.
+// already pays three minutes for the one it has. The one part CI does run is the stop:
+// `gate-clean-exit.mjs` needs no database, and runs beside that build.
 //
 // Usage, from this worktree, after `pnpm build`:
 //
@@ -46,8 +47,12 @@
 //   node scripts/gate-production-boot.mjs --s3
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { get } from 'node:http'
 import { join } from 'node:path'
+import { brotliDecompressSync } from 'node:zlib'
 
+import { describeStop, slowMailServer, stopAndTime, withSignalHandling } from './lib/clean-exit.mjs'
+import { versionsCollectionForSlug } from './lib/collection-taxonomy.mjs'
 import {
   describeHolder,
   laneBaseUrl,
@@ -216,7 +221,7 @@ const DUMMY_S3 = {
 // lane-scoped keeps the inherited value and falls back only to boot the process at
 // all.
 const childEnv = {
-  ...process.env,
+  ...withSignalHandling(process.env),
   NODE_ENV: 'production',
   PORT: String(port),
   MONGODB_URL: mongo,
@@ -264,6 +269,16 @@ if (wantS3) {
     `--s3 supplies every variable src/lib/storage.ts requires (missing: ${absent.join(', ') || 'none'})`,
   )
 }
+
+// This gate's own mail server, and not the lane's Mailpit: it is slow on purpose, so the
+// stop at the end lands while a mail is being sent (riverbed#126).
+const mail = await slowMailServer({ delayMs: 1_500 })
+Object.assign(childEnv, {
+  SMTP_HOST: '127.0.0.1',
+  SMTP_PORT: String(mail.port),
+  SMTP_USER: '',
+  WAITLIST_NOTIFY_TO: 'operator@example.com',
+})
 
 // --- boot --------------------------------------------------------------------
 
@@ -388,6 +403,120 @@ assert(rendered(root), 'the application root returns a rendered page')
 const admin = await probe('/admin')
 assert(admin.status === 200, `the admin panel answers 200 (got ${admin.status})`)
 assert(rendered(admin), 'the admin panel returns a rendered page')
+
+// --- the Brotli copies (riverbed#109) ----------------------------------------
+//
+// `compressPublicAssets` in `vite.config.ts` writes a `.br` file beside each public
+// text file, and the server sends it to a client that accepts Brotli. If the option
+// stops working, the build still exits 0 and every page still renders, only larger.
+// So the check is on the bytes this server sends, not on the config.
+//
+// `node:http` and not `fetch`: `fetch` decodes the body and hides its size.
+//
+// It never rejects. A throw here would end this process and leave the built server
+// running on the lane's port.
+const rawGet = (path, acceptEncoding) =>
+  new Promise((resolve) => {
+    const failed = (err) => resolve({ status: `no response (${err.message})`, headers: {}, body: Buffer.alloc(0) })
+    const req = get(`${origin}${path}`, { headers: { 'accept-encoding': acceptEncoding } }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
+      res.on('error', failed)
+    })
+    req.on('error', failed)
+  })
+
+const decoded = (body) => {
+  try {
+    return brotliDecompressSync(body)
+  } catch {
+    return Buffer.alloc(0)
+  }
+}
+
+// The largest file of each kind, because a file under 1,024 bytes gets no copy.
+const ASSETS = join(REPO_ROOT, '.output', 'public', 'assets')
+const assetNames = existsSync(ASSETS) ? readdirSync(ASSETS) : []
+const largest = (ext) =>
+  assetNames
+    .filter((name) => name.endsWith(ext))
+    .sort((a, b) => statSync(join(ASSETS, b)).size - statSync(join(ASSETS, a)).size)[0]
+
+for (const [ext, type] of [
+  ['.js', /^text\/javascript/],
+  ['.css', /^text\/css/],
+]) {
+  const name = largest(ext)
+  assert(name !== undefined, `the build has a ${ext} file to ask for`)
+  if (name === undefined) continue
+  const plain = readFileSync(join(ASSETS, name))
+
+  // What Chrome sends.
+  const br = await rawGet(`/assets/${name}`, 'gzip, deflate, br, zstd')
+  assert(
+    br.status === 200 && br.headers['content-encoding'] === 'br',
+    `${name} arrives as Brotli in a browser (got ${br.status}, ${br.headers['content-encoding'] ?? 'no encoding'})`,
+  )
+  assert(
+    br.body.length < plain.length && decoded(br.body).equals(plain),
+    `its Brotli copy is smaller and decodes to the same file (${br.body.length} of ${plain.length} bytes)`,
+  )
+  assert(type.test(br.headers['content-type'] ?? ''), `it keeps its type (got ${br.headers['content-type']})`)
+  assert(
+    /immutable/.test(br.headers['cache-control'] ?? ''),
+    `it keeps the long cache header (got ${br.headers['cache-control']})`,
+  )
+
+  // A shared cache that stored one answer must not give it to the other client.
+  const gzipOnly = await rawGet(`/assets/${name}`, 'gzip')
+  assert(
+    gzipOnly.headers['content-encoding'] === undefined && gzipOnly.body.equals(plain),
+    `a client without Brotli gets the plain file (got ${gzipOnly.headers['content-encoding'] ?? 'no encoding'})`,
+  )
+  for (const [who, res] of [['Brotli', br], ['plain', gzipOnly]]) {
+    assert(
+      /accept-encoding/i.test(res.headers.vary ?? ''),
+      `the ${who} answer says Vary: Accept-Encoding (got ${res.headers.vary ?? 'none'})`,
+    )
+  }
+}
+
+// --- the stop (riverbed#126) -------------------------------------------------
+//
+// A signup, then SIGTERM while its two mails are being sent. Nothing sends them again, so
+// the server has to finish them. Then it has to end by itself: the requests above opened
+// the database, and its sockets used to keep the process alive until Docker killed it.
+//
+// The signup also proves that the two halves share one list. The build bundles
+// `src/lib/runningWork.ts` more than once, and only a real build shows that.
+const signup = `gate-waitlist-stop-${Date.now()}@example.com`
+// An address of its own, so that repeated runs do not spend one hourly allowance.
+const visitorIp = `198.18.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`
+const joined = await fetch(`${origin}/app-waitlist`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-forwarded-for': visitorIp },
+  body: JSON.stringify({ email: signup, sourcePage: '/' }),
+}).then((res) => res.status, (err) => err.message)
+assert(joined === 200, `a waitlist signup is accepted (got ${joined})`)
+for (let i = 0; i < 100 && mail.counts.started === 0; i++) await new Promise((r) => setTimeout(r, 50))
+assert(
+  mail.counts.started === 1 && mail.counts.delivered === 0,
+  `the stop comes while the first mail is being sent (${mail.counts.started} started, ${mail.counts.delivered} delivered)`,
+)
+
+const stopped = await stopAndTime(server)
+const afterMail = Math.round(performance.now() - mail.counts.lastAt)
+assert(mail.counts.delivered === 2, `the stopping server still sends both mails (${mail.counts.delivered} of 2)`)
+assert(stopped.signal === null && stopped.code === 0, `it then ends by itself with code 0 (${describeStop(stopped)})`)
+assert(afterMail < 2_000, `it ends in under 2 seconds after the last mail (${afterMail}ms)`)
+mail.close()
+
+const cleaner = new MongoClient(mongo)
+const row = await cleaner.db().collection('waitlists').findOneAndDelete({ email: signup })
+if (row) await cleaner.db().collection(versionsCollectionForSlug('waitlist')).deleteMany({ parent: row._id })
+await cleaner.db().collection('waitlistLimits').deleteOne({ ip: visitorIp })
+await cleaner.close()
 
 if (failures) dumpLog()
 await stop()

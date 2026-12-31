@@ -26,15 +26,16 @@ export const Route = createRootRoute({
       // and every heading token derives from it. Dropping the link left /admin
       // asking for a font nothing served, and its headings render in the browser
       // default serif because that token carries no generic fallback. /admin now
-      // gets Geist from `src/payload-overrides.css`, loaded by
-      // src/app/_payload.tsx. That route loads two other sheets first, and BOTH
+      // gets Geist from `src/payload-overrides.css`, linked from the head of
+      // src/app/_payload.tsx. That route links two other sheets first, and BOTH
       // matter: `src/payload-foundation.css` is ours (a barrel of @imports into
       // @payloadcms/ui, and the file through which `tokens.css` (and
       // `typography.css` with its `'Inter'` token) actually enter), then
-      // `@payloadcms/ui/css/app.css`.
-      // `src/lib/adminFonts.test.ts` pins the override sheet, its import, and
-      // the order. Do not "clean up" a font load from this file, or an @import
-      // from that barrel, without checking /admin first.
+      // `@payloadcms/ui/css/app.css`. The public pages get the same tokens from
+      // `src/frontend-base.css`, linked from src/app/_frontend.tsx.
+      // `src/lib/adminFonts.test.ts` pins the three admin links and their order.
+      // Do not "clean up" a font load from this file, or an @import from that
+      // barrel, without checking /admin first.
       // Favicon set — broad coverage. Safari desktop does not reliably render SVG
       // favicons and iOS Home Screen uses apple-touch-icon (not the manifest), so
       // PNG + ICO carry the load and SVG is a progressive enhancement.

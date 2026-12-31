@@ -155,7 +155,7 @@ export const runScopeRefresh = async (
       if (index >= feedIds.length) return
 
       try {
-        const feed = await payload.findByID({ collection: 'feeds', id: feedIds[index], overrideAccess: true })
+        const feed = await payload.findByID({ collection: 'feeds', id: feedIds[index], depth: 0, overrideAccess: true })
 
         // AC 11. A Reddit-hosted feed makes no request on this path. Recorded
         // as a fact with every flag false, so `aggregateOutcome` sees it

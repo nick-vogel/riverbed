@@ -1,8 +1,12 @@
+import { Worker } from 'node:worker_threads'
+
 import { describe, expect, it } from 'vitest'
 
 import { ordinaryPage } from './__fixtures__/ordinaryPage'
 import { convertArticleHtml } from './articleToMarkdown'
+import type { ArticleWorkerMessage } from './articleWorker'
 import { runArticleJob } from './articleWorker'
+import workerScript from './articleWorker.entry.ts?worker-source'
 import { ITEMS_EXTRACTED_HTML_MAX } from './captureLimits'
 import { extractFromHtml } from './extractFromHtml'
 
@@ -66,5 +70,49 @@ describe('runArticleJob: converting to markdown', () => {
       { owner: 'a', budgetMs: PLENTY },
     )
     expect(result).toEqual({ status: 'failed', reason: 'the result is too long', retryable: false })
+  })
+})
+
+// The real script on a thread of its own, with a line added before or after it. The pool
+// drops a message that nobody waits for, so only the thread itself can show these.
+describe('the worker script, when it is told to warm up', () => {
+  const send = async (code: string, messages: ArticleWorkerMessage[], answers: number): Promise<unknown[]> => {
+    const worker = new Worker(code, { eval: true, workerData: { hostUrl: import.meta.url } })
+    try {
+      return await new Promise((resolve, reject) => {
+        const got: unknown[] = []
+        worker.on('error', reject)
+        worker.on('message', (answer) => {
+          got.push(answer)
+          if (got.length === answers) resolve(got)
+        })
+        for (const message of messages) worker.postMessage(message)
+      })
+    } finally {
+      await worker.terminate()
+    }
+  }
+  // Runs after the script's own listener, for the same message.
+  const REPORT = `;require('node:worker_threads').parentPort.on('message', ({ kind }) => {
+    const loaded = Object.keys(require('node:module')._cache).some((file) => file.includes('/jsdom/'))
+    require('node:worker_threads').parentPort.postMessage({ after: kind, jsdom: loaded })
+  })`
+  const NO_JSDOM = `const loader = require('node:module'), load = loader._load
+    loader._load = (name, ...rest) => { if (name === 'jsdom') throw new Error('no jsdom'); return load(name, ...rest) };`
+
+  it('loads jsdom and sends no answer', async () => {
+    const convert = { kind: 'convert', html: '<p>x</p>' } as const
+    expect(await send(workerScript + REPORT, [convert, { kind: 'warm' }], 3)).toEqual([
+      { status: 'ok', output: 'x' },
+      { after: 'convert', jsdom: false },
+      { after: 'warm', jsdom: true },
+    ])
+  })
+
+  it('stays up when jsdom cannot load, and gives the page its normal answer', async () => {
+    const page = { kind: 'extract', html: ordinaryPage, url: URL } as const
+    const failed = { status: 'failed', reason: 'extraction produced no article' }
+    expect(await send(NO_JSDOM + workerScript, [page], 1)).toEqual([failed])
+    expect(await send(NO_JSDOM + workerScript, [{ kind: 'warm' }, page], 1)).toEqual([failed])
   })
 })

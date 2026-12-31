@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { UNGROUPED_FOLDER } from '../../lib/ungroupedFolder'
 import { renderDom } from '../../test/renderDom'
+import { ROW_HEIGHTS } from './reader/shared'
 import { MARK_ROUTE } from './readerRoutePaths'
 
 const FEED = 'feed-1'
@@ -224,6 +225,52 @@ describe('an article answer that arrives late', () => {
     await held[1].answer('<p>first words</p>')
     await held[0].fail()
     expect(within(sheet()!).queryByText('first words')).not.toBeNull()
+  })
+})
+
+describe('an article that could not be extracted, with a long summary', () => {
+  const NOTE = 'This is only the start of the summary. The rest did not load.'
+  const START = 'The start of a long summary…'
+  const WHOLE = 'The start of a long summary, and the end of it.'
+  let answer: (res: Response) => Promise<void>
+
+  const openCut = async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    routes['/app-items/item-0/open'] = () =>
+      new Promise<Response>((resolve) => {
+        answer = async (res) => {
+          resolve(res)
+          await advance(50)
+        }
+      })
+    const items = unreadItems().map((item, i) => (i === 0 ? { ...item, url: null, summary: START, summaryCut: true } : item))
+    routes['/app-reader/unread'] = () => Response.json({ ...unreadPage(), items })
+    await mountReader(undefined, { unread: { ...unreadPage(), items } })
+    await press('j')
+    await press('Enter')
+  }
+  const fallback = () => screen.queryByTestId('article-fallback')?.textContent
+
+  it('shows the whole summary from the answer, and does not call it cut', async () => {
+    await openCut()
+    await answer(Response.json({ ok: true, status: 'failed', summary: WHOLE }))
+    expect(fallback()).toBe(WHOLE)
+  })
+
+  it.each([
+    ['fails', () => new Response('<html>Error</html>', { status: 500 })],
+    ['answers without a summary', () => Response.json({ ok: true, status: 'failed' })],
+  ])('shows the start and says the rest did not load when the request %s', async (_name, response) => {
+    await openCut()
+    await answer(response())
+    expect(fallback()).toBe(START + NOTE)
+  })
+
+  it('stays closed when the answer comes after the sheet was closed', async () => {
+    await openCut()
+    await press('Escape')
+    await answer(Response.json({ ok: true, status: 'failed', summary: WHOLE }))
+    expect(sheet()).toBeNull()
   })
 })
 
@@ -651,6 +698,122 @@ describe('Undo of Mark all read', () => {
   })
 })
 
+describe('the Outbox while its tab is hidden', () => {
+  const save = (over: Record<string, unknown> = {}) => ({
+    id: 'save-1',
+    itemId: 'item-0',
+    title: 'Article 0',
+    why: 'why one',
+    status: 'pending',
+    savedAt: new Date().toISOString(),
+    feedTitle: 'Outlet',
+    ...over,
+  })
+  let outbox: () => Response
+  const reads = () => requests.filter((r) => r === '/app-reader/outbox').length
+  const shown = () => screen.queryAllByTestId('outbox-item').map((el) => `${el.dataset.saveId} ${el.dataset.status}`)
+
+  const setHidden = async (hidden: boolean) => {
+    Object.defineProperty(document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await advance(50)
+  }
+  const openOutbox = async () => {
+    window.localStorage.setItem('riverbed:view', 'outbox')
+    await mountReader()
+    requests = []
+  }
+
+  beforeEach(() => {
+    outbox = () => Response.json({ items: [save()] })
+    routes['/app-reader/outbox'] = () => outbox()
+  })
+  afterEach(() => {
+    // The page's own copies, so jsdom's answers come back from the prototype.
+    Reflect.deleteProperty(document, 'visibilityState')
+    Reflect.deleteProperty(document, 'hidden')
+  })
+
+  it('asks for nothing, reads at once on return, and then polls every four seconds again', async () => {
+    await openOutbox()
+    await advance(3_000)
+    await setHidden(true)
+    await advance(60_000)
+    expect(reads()).toBe(0)
+
+    outbox = () => Response.json({ items: [save({ status: 'error' }), save({ id: 'save-2' })] })
+    await setHidden(false)
+    expect(reads()).toBe(1)
+    expect(shown()).toEqual(['save-1 error', 'save-2 pending'])
+    await advance(3_900)
+    expect(reads()).toBe(1)
+    await advance(8_000)
+    expect(reads()).toBe(3)
+  })
+
+  it('takes the failure notice down on return, and raises it for a read that fails on return', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const NOTICE = 'Could not refresh the outbox. The list may be out of date.'
+    const answers = outbox
+    await openOutbox()
+    outbox = () => new Response(null, { status: 500 })
+    await advance(4_000)
+    expect(notices()).toEqual([NOTICE])
+    await setHidden(true)
+    outbox = answers
+    await advance(60_000)
+    expect(notices()).toEqual([NOTICE])
+    await setHidden(false)
+    expect(notices()).toEqual([])
+
+    await setHidden(true)
+    outbox = () => new Response(null, { status: 500 })
+    await setHidden(false)
+    expect(notices()).toEqual([NOTICE])
+  })
+
+  it('starts the poll of a tab that opened hidden when it is first shown', async () => {
+    await setHidden(true)
+    await openOutbox()
+    await advance(60_000)
+    expect(reads()).toBe(0)
+    await setHidden(false)
+    expect(reads()).toBe(1)
+    await advance(8_000)
+    expect(reads()).toBe(3)
+  })
+
+  it('still reads after a retry that ends while the tab is hidden, and only once', async () => {
+    outbox = () => Response.json({ items: [save({ status: 'error' })] })
+    let finish = () => {}
+    routes['/api/saves/save-1'] = () => new Promise((resolve) => (finish = () => resolve(Response.json({ ok: true }))))
+    await openOutbox()
+    await click(screen.getByTestId('outbox-retry'))
+    expect(shown()).toEqual(['save-1 syncing'])
+    await setHidden(true)
+    outbox = () => Response.json({ items: [save()] })
+    finish()
+    await advance(60_000)
+    expect(reads()).toBe(1)
+    expect(shown()).toEqual(['save-1 pending'])
+  })
+
+  it('stops for good in another view, also after the tab comes back', async () => {
+    await openOutbox()
+    await setHidden(true)
+    await setHidden(false)
+    expect(reads()).toBe(1)
+    await click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.queryByTestId('outbox-list')).toBeNull()
+    requests = []
+    await setHidden(true)
+    await setHidden(false)
+    await advance(8_000)
+    expect(reads()).toBe(0)
+  })
+})
+
 describe('Try again on a failed add', () => {
   it('leaves the open Add feed dialog open, with the address in it', async () => {
     const address = 'https://down.invalid/feed'
@@ -691,10 +854,9 @@ describe('Try again on a failed add', () => {
 // drives it in Chromium and WebKit, and `scripts/gate-mode.mjs` the plain scroll.
 // `repro/shape-live.mjs` there does the same for the page changing shape.
 describe('River and a list that moves by itself', () => {
-  const CARD = 100
-  const SCREEN = 300
+  const CARD = ROW_HEIGHTS.list.comfortable
+  const SCREEN = CARD * 3
   const TOTAL = 12
-  let scrolled: number
   let columns: number
   /** Pixels added above every card from this one on. */
   let grown: { from: number; by: number }
@@ -703,9 +865,10 @@ describe('River and a list that moves by itself', () => {
   let marked: string[]
   let observers: Set<ScrollingObserver>
 
+  const scrolled = () => screen.getByTestId('unread-list').scrollTop
   const topOf = (el: Element) => {
     const at = screen.queryAllByTestId('unread-item').indexOf(el as HTMLElement)
-    return Math.floor(at / columns) * CARD + (at >= grown.from ? grown.by : 0) - scrolled
+    return Math.floor(at / columns) * CARD + (at >= grown.from ? grown.by : 0) - scrolled()
   }
 
   /** Reports a change of visibility, and the first look at a card, as a browser does. */
@@ -750,13 +913,13 @@ describe('River and a list that moves by itself', () => {
     await advance(50)
   }
   const setScroll = (top: number) => {
-    scrolled = top
     screen.getByTestId('unread-list').scrollTop = top
   }
   const scrollTo = async (top: number) => {
     setScroll(top)
     await look()
   }
+  const scrollBy = (by: number) => scrollTo(scrolled() + by)
   /** One frame in which the page changes shape: a browser reports sizes first, then visibility. */
   const reshape = async (change: () => void) => {
     change()
@@ -775,10 +938,12 @@ describe('River and a list that moves by itself', () => {
     await mountReader(undefined, { layout, defaultMode, unread: page() })
     await look()
   }
-  const reloads: [string, () => Promise<void>][] = [
-    ['Refresh', () => click(screen.getByTestId('refresh-scope'))],
+  /** Each reload, and the first article on the list after it: only a refresh drops the read ones. */
+  const reloads: [string, string, () => Promise<void>][] = [
+    ['Refresh', 'item-2', () => click(screen.getByTestId('refresh-scope'))],
     [
       'an add that is still running',
+      'item-0',
       async () => {
         routes['/app-feeds/add'] = () => Response.json({ ok: true, addId: 'pending' })
         routes['/api/feed-adds/pending'] = () => Response.json({ status: 'running' })
@@ -791,7 +956,6 @@ describe('River and a list that moves by itself', () => {
   ]
 
   beforeEach(() => {
-    scrolled = 0
     columns = 1
     grown = { from: 0, by: 0 }
     marked = []
@@ -826,36 +990,36 @@ describe('River and a list that moves by itself', () => {
   })
 
   describe.each(['grid', 'list'] as const)('in the %s', (layout) => {
-    it.each(reloads)('leaves the articles on screen unread when %s moves them up', async (_name, reload) => {
+    it.each(reloads)('leaves the articles on screen unread when the list is replaced by %s', async (_name, first, reload) => {
       await mountRiver(layout, 'river')
       await scrollTo(CARD * 2 + 10)
       expect(marked).toEqual(['item-0', 'item-1'])
 
       await reload()
-      expect(rows()[0]).toBe('item-2')
+      expect(rows()[0]).toBe(first)
       await look()
       expect(marked).toEqual(['item-0', 'item-1'])
     })
 
-    it.each(reloads)('still marks what is scrolled past right after %s', async (_name, reload) => {
+    it.each(reloads)('still marks what is scrolled past right after %s', async (_name, _first, reload) => {
       await mountRiver(layout, 'river')
       await scrollTo(CARD + 10)
       expect(marked).toEqual(['item-0'])
 
       await reload()
-      // item-1 went above the screen with the reload. item-2 and item-3 stayed on it,
-      // and leave it before the observer has reported on the new list.
-      await scrollTo(CARD * 3 + 10)
-      expect(marked).toEqual(['item-0', 'item-2', 'item-3'])
+      // item-1 and item-2 are on the screen, and leave it before the observer has
+      // reported on the new list.
+      await scrollBy(CARD * 2)
+      expect(marked).toEqual(['item-0', 'item-1', 'item-2'])
     })
   })
 
-  it('leaves an article unread that a reload put just above the screen while the list was scrolling', async () => {
+  it('leaves an article unread that went above the screen just before a refresh', async () => {
     await mountRiver('list', 'river')
     await scrollTo(CARD * 2 + 10)
     setScroll(CARD * 3)
     await click(screen.getByTestId('refresh-scope'))
-    await scrollTo(CARD * 3 + 10)
+    await scrollBy(10)
     expect(marked).toEqual(['item-0', 'item-1'])
   })
 

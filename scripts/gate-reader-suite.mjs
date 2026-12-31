@@ -80,8 +80,8 @@
 //
 // THE FAST SUBSET (--fast), and why it is derived rather than hand-picked
 //
-// The full suite takes roughly forty minutes. gate-retirement.mjs waits out windows
-// the app specifies in seconds, and a wait shortened on the gate's side alone
+// The full suite takes roughly forty minutes. Some gates wait out windows the app
+// specifies in seconds, and a wait shortened on the gate's side alone
 // produces failures that are pure artifacts and, worse, can manufacture a false PASS.
 // lib/page-clock.mjs is the safe way to make such a gate fast: it moves the page's
 // own clock, so the app's window and the gate's wait still agree. A suite nobody runs
@@ -110,9 +110,9 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawnSync } from 'node:child_process'
 import { SUITES, gateFiles, pickOnly, readerMembers } from './lib/gate-suites.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
+import { runToExit } from './lib/run-child.mjs'
 import { assertLaneEnv, baseUrl, listVars, mailpitUrl, mongoUrl, requireLane } from './lib/lane.mjs'
 
 // Run in THIS checkout whatever directory the caller stands in. The explicit
@@ -323,9 +323,8 @@ await requireLane({ server: true, mail: true })
 
 // The purge, once, before the suite.
 console.log('--- purge-gate-residue.mjs --apply ---')
-const purge = spawnSync('node', [join(SCRIPTS_DIR, 'purge-gate-residue.mjs'), '--apply'], {
+const purge = await runToExit('node', [join(SCRIPTS_DIR, 'purge-gate-residue.mjs'), '--apply'], {
   stdio: 'inherit',
-  env: process.env,
   // See SCRIPTS_DIR: a child inherits the PARENT's directory, and these scripts
   // read `src/**` relatively, so the path alone is not enough.
   cwd: REPO_ROOT,
@@ -342,7 +341,7 @@ for (const [i, m] of selected.entries()) {
   const label = `[${i + 1}/${selected.length}] ${m.file}`
   console.log(`\n=== ${label} ===`)
   const t0 = Date.now()
-  const run = spawnSync('node', [join(SCRIPTS_DIR, m.file)], { stdio: 'inherit', env: process.env, cwd: REPO_ROOT })
+  const run = await runToExit('node', [join(SCRIPTS_DIR, m.file)], { stdio: 'inherit', cwd: REPO_ROOT })
   const ms = Date.now() - t0
 
   // On a failure, probe the server before moving on and record its health with
@@ -369,8 +368,8 @@ for (const [i, m] of selected.entries()) {
   // could rescue the run would quietly convert real intermittent regressions
   // into green, which is the failure mode retries are notorious for. A red suite
   // stays red; the report just tells you which kind of red it is.
-  // Not retried above RETRY_MAX_MS: the retirement gate runs for minutes, so a genuine
-  // regression there would add a second multi-minute run to a 40-minute
+  // Not retried above RETRY_MAX_MS: a genuine regression in a gate that runs for
+  // minutes would add a second multi-minute run to a 40-minute
   // suite before reporting anything. The recorded timings are already loaded, so
   // the threshold costs nothing to apply.
   const RETRY_MAX_MS = Number(process.env.RETRY_MAX_MS || 120_000)
@@ -381,7 +380,7 @@ for (const [i, m] of selected.entries()) {
     )
   } else if (run.status !== 0) {
     console.log(`    retrying once to classify (this cannot make the run green)…`)
-    const again = spawnSync('node', [join(SCRIPTS_DIR, m.file)], { stdio: 'inherit', env: process.env, cwd: REPO_ROOT })
+    const again = await runToExit('node', [join(SCRIPTS_DIR, m.file)], { stdio: 'inherit', cwd: REPO_ROOT })
     retry = again.status
     console.log(
       retry === 0

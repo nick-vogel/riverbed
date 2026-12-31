@@ -200,7 +200,7 @@ origin check is self-consistent, and no gate asserts the literal host) and nothi
 lane needs `node scripts/seed-blog-posts.mjs` and `node scripts/seed-marketing-copy.mjs` first.
 `gate-a11y.mjs` needs `node scripts/seed-marketing-copy.mjs` too.
 
-**6. `/demo` carries its OWN copy of the reader's mutation machinery.** `demo.tsx` imports many
+**6. `/demo` carries its OWN copy of the reader's mutation machinery.** `DemoPage.tsx` imports many
 modules from `_frontend/reader/`, so a change to one of THOSE propagates and the demo gates must run
 for it. But it imports nothing from `reader.tsx` itself and holds its own `mark`, so a mutation
 confined to `reader.tsx` leaves every `gate-demo-*` assertion green. **A demo assertion is available
@@ -279,6 +279,9 @@ validated, written up, and sent to the Payload team — the fallback is a delive
   `kept-on-purpose`, `hazard`, `restored`). That module also owns the fixture predicates, so the two
   cleanup tools cannot disagree about what a fixture is, and `collection-taxonomy.test.mjs` fails the
   build when a collection appears that nobody has classified. Add a collection, classify it there.
+- Server work that goes on after its request (a job, a mail) goes through `trackRunningWork` in
+  `src/lib/runningWork.ts`. A server that is told to stop waits only for open requests and for
+  what is registered there, then ends itself (`src/lib/cleanExitPlugin.ts`, riverbed#126).
 - Every `scripts/gate-*.mjs` file has a home: a suite, a CI step, or `MANUAL_GATES` with the reason
   nothing runs it. The lists are in `scripts/lib/gate-suites.mjs`, and `gate-suites.test.mjs` fails
   the build on a gate with none. A gate in the request suite runs in CI, so it never reads a live site.

@@ -10,6 +10,9 @@ updated: 2026-08-26
 
 # Phase 6 — read-row retirement (RVBD-18)
 
+**Removed 2026-12-30 (riverbed#87).** This plan was built and shipped, and what it built is gone: read
+articles now stay until a refresh. Read it as history. AC 20 of the spec says what is true now and why.
+
 River auto-reads a row as you scroll past it, and the row then sits on the list, dimmed, until a
 reload. This phase drains the list between reloads without anything visible ever moving under the
 reader.

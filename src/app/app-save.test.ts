@@ -168,6 +168,87 @@ describe('POST /app-save — re-saving an item that already has a save', () => {
   })
 })
 
+describe('POST /app-save: code that a reader of the note may not take as code', () => {
+  // `*a` stays open in the template, so emphasis can end inside the code.
+  const HTML = '<p>b <code>c* &lt;i&gt;</code></p>'
+  const templates = (body: string) =>
+    find.mockImplementation(async ({ collection }: { collection: string }) =>
+      collection === 'saves' ? { docs: [EXISTING_SAVE] } : collection === 'capture-templates' ? { docs: [{ body, filenamePattern: 'YYYY.md' }] } : { docs: [] },
+    )
+  const stored = () => update.mock.calls.find(([args]) => args.collection === 'saves')?.[0].data
+
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    findByID.mockResolvedValue({ ...ITEM, extractedHtml: HTML })
+    update.mockResolvedValue(EXISTING_SAVE)
+  })
+
+  it('is stored as code where nothing around it can end in it', async () => {
+    templates('# {{title}}\n\n{{content}}')
+    await call()
+    expect(stored().renderedMarkdown).toBe('# An article\n\nb `c* <i>`')
+  })
+
+  it('is stored as words where the template leaves something open', async () => {
+    templates('*a {{content}}')
+    await call()
+    expect(stored().renderedMarkdown).toBe('*a b c\\* &lt;i>')
+  })
+
+  it('is stored as words in the copy that is kept when the item could not be stored', async () => {
+    templates('{{content}}')
+    findByID.mockResolvedValue({ ...ITEM, extractionStatus: 'none', extractedHtml: null })
+    vi.mocked(fetchPageHtml).mockResolvedValue({ html: 'the page', finalUrl: ITEM.url })
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'ok', output: '<p>https://example.com/<code>&lt;i&gt;</code></p>' })
+    update.mockImplementation(async ({ collection }: { collection: string }) => {
+      if (collection === 'items') throw new Error('database away')
+      return EXISTING_SAVE
+    })
+    updateOne.mockRejectedValue(new Error('database away'))
+    await call()
+    expect(stored().articleMarkdown).toBe('https://example.com/&lt;i>')
+    expect(stored().renderedMarkdown).toBe('https://example.com/&lt;i>')
+  })
+
+  it('is stored in the safest form in the copy too when no worker is free to look', async () => {
+    templates('{{content}}')
+    findByID.mockResolvedValue({ ...ITEM, extractionStatus: 'none', extractedHtml: null })
+    vi.mocked(fetchPageHtml).mockResolvedValue({ html: 'the page', finalUrl: ITEM.url })
+    vi.mocked(runArticleJob)
+      .mockResolvedValueOnce({ status: 'ok', output: HTML })
+      .mockResolvedValueOnce({ status: 'ok', output: 'b `<i>`' })
+      .mockResolvedValueOnce({ status: 'failed', reason: 'busy', retryable: true })
+    update.mockImplementation(async ({ collection }: { collection: string }) => {
+      if (collection === 'items') throw new Error('database away')
+      return EXISTING_SAVE
+    })
+    updateOne.mockRejectedValue(new Error('database away'))
+    await call()
+    expect(stored().articleMarkdown).toBe('b `&lt;i>`')
+  })
+
+  it('is the copy that the save kept, not the article that could not be converted', async () => {
+    find.mockImplementation(async ({ collection }: { collection: string }) =>
+      collection === 'saves'
+        ? { docs: [{ ...EXISTING_SAVE, articleMarkdown: 'kept `c* <i>`' }] }
+        : { docs: collection === 'capture-templates' ? [{ body: '*a {{content}}', filenamePattern: 'YYYY.md' }] : [] },
+    )
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'timed out', retryable: false })
+    await call()
+    expect(stored().renderedMarkdown).toBe('*a kept `c* &lt;i>`')
+  })
+
+  it('is stored in the safest form when no worker is free to look', async () => {
+    templates('{{content}}')
+    vi.mocked(runArticleJob)
+      .mockResolvedValueOnce({ status: 'ok', output: 'b `<i>`' })
+      .mockResolvedValueOnce({ status: 'failed', reason: 'busy', retryable: true })
+    expect((await call()).status).toBe(200)
+    expect(stored().renderedMarkdown).toBe('b `&lt;i>`')
+  })
+})
+
 describe('POST /app-save: an article that could not be extracted at save time', () => {
   const itemWrites = () =>
     [...update.mock.calls, ...updateOne.mock.calls].filter(([args]) => args.collection === 'items').map(([args]) => args.data)

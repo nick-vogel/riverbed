@@ -1,4 +1,4 @@
-import { type Collection, MongoClient } from 'mongodb'
+import { type Collection, MongoClient, type ObjectId } from 'mongodb'
 
 import { resolveMongoUrl } from './mongoUrl'
 
@@ -14,6 +14,7 @@ import { resolveMongoUrl } from './mongoUrl'
 export const appDb = new MongoClient(resolveMongoUrl()).db()
 
 const indexed = new Set<string>()
+const uniqueKeyIndexed = new Map<string, Promise<void>>()
 
 /** Built on first use. `scripts/check-indexes.mjs` asserts they are really there. */
 export const ensureWindowIndexes = async (
@@ -24,6 +25,38 @@ export const ensureWindowIndexes = async (
   await collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
   await collection.createIndex({ [keyField]: 1 }, { unique: true })
   indexed.add(collection.collectionName)
+}
+
+const deduplicateByKey = async (collection: Collection, keyField: string): Promise<void> => {
+  const groups = await collection
+    .aggregate<{ ids: ObjectId[] }>([
+      { $sort: { count: -1, lastRequest: -1, _id: 1 } },
+      { $group: { _id: `$${keyField}`, ids: { $push: '$_id' }, total: { $sum: 1 } } },
+      { $match: { total: { $gt: 1 } } },
+    ])
+    .toArray()
+  const extras = groups.flatMap((g) => g.ids.slice(1))
+  if (extras.length > 0) await collection.deleteMany({ _id: { $in: extras } })
+}
+
+export const ensureUniqueKeyIndex = (collection: Collection, keyField: string): Promise<void> => {
+  const cacheKey = `${collection.collectionName}:${keyField}`
+  const existing = uniqueKeyIndexed.get(cacheKey)
+  if (existing) return existing
+  const pending = (async () => {
+    try {
+      await collection.createIndex({ [keyField]: 1 }, { unique: true })
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 11000) throw err
+      await deduplicateByKey(collection, keyField)
+      await collection.createIndex({ [keyField]: 1 }, { unique: true })
+    }
+  })().catch((err) => {
+    uniqueKeyIndexed.delete(cacheKey)
+    throw err
+  })
+  uniqueKeyIndexed.set(cacheKey, pending)
+  return pending
 }
 
 const expiry = (windowSeconds: number) => new Date(Date.now() + windowSeconds * 1000)

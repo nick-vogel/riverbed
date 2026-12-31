@@ -139,9 +139,9 @@ const feedId = (
 // rather than a particular row, so a leg cannot consume one.
 //
 // ⚠ RAISED FROM THREE TO SIX BY RVBD #142, because the legs that CONSUME a row
-// now outnumber the fixture. A save retires its row from the unread list and
-// legs G and H make one each; leg O marks a row read, which retires another; leg
-// Q opens one, and River's auto-read retires that too. Three items ran out
+// now outnumber the fixture. A save takes its row off the unread list and
+// legs G and H make one each; leg O marks a row read, which takes another; leg
+// Q opens one, and River's auto-read uses that one up too. Three items ran out
 // partway through leg O, and the symptom was not a FAIL but a 30 second timeout
 // on a list that was simply empty, which reads as a broken gate rather than as a
 // gate that ran out of fixtures.

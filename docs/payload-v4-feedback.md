@@ -1419,6 +1419,53 @@ is open upstream (payloadcms/payload#19296).
 **In this app:** nothing changed. Media is under the "Folders" sidebar tab, not to be confused with
 the reader's own Folders collection, which stays in the nav under "Riverbed".
 
+### 26. The TanStack Start template's admin CSS imports load on every page of the app
+
+**Versions:** `@payloadcms/ui@4.0.0-beta.15`, `@payloadcms/tanstack-start@4.0.0-beta.15`,
+`@tanstack/react-start@1.169.2`, Vite 8.
+**Found:** 2026-12-30, riverbed#98.
+
+**Expected:** a page outside `/admin` does not load the admin stylesheet. The adapter already
+lazy-loads the admin JavaScript for that reason.
+
+**Actual:** the scaffold imports the admin sheets as side effects in `src/app/_payload.tsx`
+(`import '@payloadcms/ui/css/app.css'`). TanStack Start keeps the route files in the client's entry
+chunk, so the build puts the CSS there too and its start manifest lists it under `__root__`. Every
+page then blocks its first paint on it: 415 KB raw, 58 KB gzipped on our build.
+
+**Repro:** build an app from the template with one page outside `/admin`, start it, and read the
+stylesheet links of that page. Or read `routes.__root__.css` in
+`.output/server/_tanstack-start-manifest_v-*.mjs`.
+
+**Workaround:** import each sheet with `?url` and return it from the `/_payload` route's `head()`.
+
+**A second, smaller gap:** `app.css` holds about 60 lines of global element rules and also imports the
+whole component bundle, and `preflight.css` is not in the package's `exports`. An app that wants
+Payload's base styles without its components has to copy the first and reach into `dist` for the
+second. An exported base sheet would remove both.
+
+### 27. Selecting an upload's `url` without its `filename` answers `url: null`, with no warning
+
+Seen on `payload@4.0.0-beta.15`, MongoDB 7, over REST, on 2026-12-31.
+
+**Repro**, on an upload collection `domains` with one stored file, and a `feeds` document whose
+`domain` points at it:
+
+1. `GET /api/domains/<id>?select[url]=true` answers `{ "url": null, "id": "..." }`.
+2. `GET /api/feeds?depth=1&select[domain]=true&populate[domains][url]=true` answers the same null
+   inside `domain`.
+3. Add `&populate[domains][filename]=true` and `url` is the file's address.
+
+**Expected:** a selected field has its value, or the select brings what the field needs.
+
+**Cause, from the source:** `payload/dist/uploads/getBaseFields.js` computes `url` in an `afterRead`
+hook from `data?.filename`, and `generateFilePathOrURL` returns null with no filename.
+`payload/dist/utilities/appendUploadSelectFields.js` adds `filename` to a select, but nothing in
+`payload/dist` calls it on the read path.
+
+**Workaround:** ask for `filename` beside `url`. The generated types do not catch it, and neither
+does a unit test with a stubbed server. `scripts/gate-favicons.mjs` does.
+
 ## Not yet tested (flagging so silence isn't read as "works")
 
 - Containerized production deploy on a real host. The image half is now verified: a multi-stage

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { runArticleJob } from './articleWorker'
+import { runArticleJob, warmArticleWorker } from './articleWorker'
 import { EXTRACTION_BUDGET_MS } from './boundedExtraction'
 import { extractArticle } from './extraction'
 import { extractFromHtml } from './extractFromHtml'
@@ -9,7 +9,7 @@ import { fetchPageHtml } from './feedFetcher'
 // Spied, not stubbed: the real worker parses, except where a test scripts its answer.
 vi.mock('./articleWorker', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./articleWorker')>()
-  return { ...actual, runArticleJob: vi.fn(actual.runArticleJob) }
+  return { ...actual, runArticleJob: vi.fn(actual.runArticleJob), warmArticleWorker: vi.fn() }
 })
 
 // Only `fetchPageHtml` is replaced; every other export delegates to the real
@@ -95,6 +95,12 @@ describe('extractArticle: the parse runs off the event loop, under the budget', 
     vi.mocked(fetchPageHtml).mockResolvedValue({ html: wrap(para(1)), finalUrl: 'https://example.com/a' })
     vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'ok', output: 'from the worker' })
     expect(await extractArticle('https://example.com/a', 'u1')).toEqual({ status: 'ok', html: 'from the worker' })
+  })
+
+  it('does not warm the worker, because a save and an outbox poll come through here too', async () => {
+    vi.mocked(fetchPageHtml).mockResolvedValue({ html: wrap(para(1)), finalUrl: 'https://example.com/a' })
+    await extractArticle('https://example.com/a', 'u1')
+    expect(warmArticleWorker).not.toHaveBeenCalled()
   })
 
   it('gives the parse the same budget a save gets', async () => {

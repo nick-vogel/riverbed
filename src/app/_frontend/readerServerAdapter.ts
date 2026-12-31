@@ -327,7 +327,7 @@ export async function fetchOutbox(): Promise<{ items?: OutboxSave[] }> {
  * `fetchAllFolders` call site covers every one of them.
  */
 export async function fetchAllFolders(): Promise<{ docs?: unknown[] } | null> {
-  const res = await fetch('/api/folders?limit=200&sort=name', { credentials: 'include' })
+  const res = await fetch('/api/folders?limit=200&sort=name&depth=0&select[name]=true', { credentials: 'include' })
   return jsonOrThrow<{ docs?: unknown[] }>(res)
 }
 
@@ -366,20 +366,24 @@ export async function sendMarkAllUndo(itemIds: unknown[]): Promise<{ restored?: 
   return res.json().catch(() => null)
 }
 
+// One save, for a request that ignores the answer. Without the query Payload answers
+// with the whole save, article included. An empty `select` does not work over REST.
+const saveRoute = (saveId: string) => `/api/saves/${saveId}?depth=0&select[id]=true`
+
 // Retry an errored save: clear its `syncError` through the owner-scoped Payload
 // REST PATCH. This does NOT re-trigger delivery — an un-acked save was never
 // removed from the bridge client's pending set, so the client already retries it
 // on its next poll; clearing the error just returns the reader's badge to
 // pending. Swallows its own failure, exactly as the call site did.
 export async function clearSaveSyncError(saveId: string): Promise<void> {
-  await fetch(`/api/saves/${saveId}`, jsonInit('PATCH', { syncError: null })).catch(() => null)
+  await fetch(saveRoute(saveId), jsonInit('PATCH', { syncError: null })).catch(() => null)
 }
 
 // Remove a save from the outbox: deletes the Save doc, owner-scoped. Swallows
 // its own failure, exactly as the call site did, because the optimistic drop has
 // already happened and the reload reconciles.
 export async function deleteSave(saveId: string): Promise<void> {
-  await fetch(`/api/saves/${saveId}`, { method: 'DELETE', credentials: 'include' }).catch(() => null)
+  await fetch(saveRoute(saveId), { method: 'DELETE', credentials: 'include' }).catch(() => null)
 }
 
 // The Undo behind "Removed from outbox": recreates the save from its item and
@@ -416,10 +420,15 @@ export async function resaveFromOutbox(itemId: string | null, why: string): Prom
  *
  * The wrapper collapses both into one throw, which is why the call site needs
  * one catch and not two.
+ *
+ * `summary` comes with a `failed` answer and is the whole one, which the list may
+ * have cut.
  */
-export async function openItemContent(itemId: string): Promise<{ status?: string; html?: string } | null> {
+export async function openItemContent(
+  itemId: string,
+): Promise<{ status?: string; html?: string; summary?: string } | null> {
   const res = await fetch(`/app-items/${itemId}/open`, { method: 'POST', credentials: 'include' })
-  return jsonOrThrow<{ status?: string; html?: string }>(res)
+  return jsonOrThrow<{ status?: string; html?: string; summary?: string }>(res)
 }
 
 // The requests behind the four views RVBD #116 extracted: settings, account,
