@@ -3,11 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { countingPayload, oneItem } from '../test/countingPayload'
 import { fetchFeed } from './feedFetcher'
 import { runPollCycle } from './pollFeeds'
+import { runScopeRefresh } from './scopeRefresh'
 import { storeFeedItem } from './storeFeedItem'
 
-// What a poll reads, with the real Payload over the in-memory database of
-// `test/countingPayload.ts`. That file says what it leaves unproven. A poll ignores what
-// each of its writes answers, so none of them loads the feed or the domain behind the row.
+// What a poll and a manual refresh read, with the real Payload over the in-memory
+// database of `test/countingPayload.ts`. A poll ignores what each of its writes answers,
+// so none of them loads the feed or the domain behind the row.
+//
+// WHAT THIS CANNOT OBSERVE. `test/countingPayload.ts` lists the limits of the database.
+// Against a real Mongo, `node scripts/gate-poll.mjs` runs the poll and
+// `node scripts/gate-kick-refresh.mjs` runs the manual refresh.
 
 vi.mock('./feedClaim', () => ({ claimFeedForFetch: vi.fn(async () => true) }))
 vi.mock('./feedFetcher', () => ({ fetchFeed: vi.fn() }))
@@ -45,5 +50,29 @@ describe('what a poll reads', () => {
     ])
     expect(db.reads()).not.toContain('find domains')
     expect(db.reads().filter((read) => read === 'find feeds')).toHaveLength(3)
+  })
+})
+
+describe('what a refresh reads', () => {
+  it('reads each feed by itself and loads no domain', async () => {
+    db.rows.feeds.push({
+      id: 'f2',
+      title: 'Second Feed',
+      url: 'https://second.example/rss',
+      canonicalUrl: 'https://second.example/rss',
+      domain: 'd1',
+      consecutiveFailures: 0,
+    })
+    db.rows.subscriptions.push({ id: 'sub2', user: 'follower', feed: 'f2' })
+    vi.mocked(fetchFeed).mockResolvedValue({ status: 304, notModified: true, items: [] } as never)
+
+    expect(await runScopeRefresh(db.payload, { userId: 'follower' })).toEqual({ status: 'ok', feeds: 2, newItems: 0 })
+
+    expect(db.rows.feeds).toEqual([
+      expect.objectContaining({ domain: 'd1', lastManualRefreshAt: expect.any(String) }),
+      expect.objectContaining({ domain: 'd1', lastManualRefreshAt: expect.any(String) }),
+    ])
+    // Two for each feed: the refresh reads it, and the write of the result reads it again.
+    expect(db.reads().sort()).toEqual(['find feeds', 'find feeds', 'find feeds', 'find feeds', 'find subscriptions'])
   })
 })
