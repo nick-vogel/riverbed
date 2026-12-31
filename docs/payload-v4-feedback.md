@@ -1446,6 +1446,28 @@ whole component bundle, and `preflight.css` is not in the package's `exports`. A
 Payload's base styles without its components has to copy the first and reach into `dist` for the
 second. An exported base sheet would remove both.
 
+### 27. Selecting an upload's `url` without its `filename` answers `url: null`, with no warning
+
+Seen on `payload@4.0.0-beta.15`, MongoDB 7, over REST, on 2026-12-31.
+
+**Repro**, on an upload collection `domains` with one stored file, and a `feeds` document whose
+`domain` points at it:
+
+1. `GET /api/domains/<id>?select[url]=true` answers `{ "url": null, "id": "..." }`.
+2. `GET /api/feeds?depth=1&select[domain]=true&populate[domains][url]=true` answers the same null
+   inside `domain`.
+3. Add `&populate[domains][filename]=true` and `url` is the file's address.
+
+**Expected:** a selected field has its value, or the select brings what the field needs.
+
+**Cause, from the source:** `payload/dist/uploads/getBaseFields.js` computes `url` in an `afterRead`
+hook from `data?.filename`, and `generateFilePathOrURL` returns null with no filename.
+`payload/dist/utilities/appendUploadSelectFields.js` adds `filename` to a select, but nothing in
+`payload/dist` calls it on the read path.
+
+**Workaround:** ask for `filename` beside `url`. The generated types do not catch it, and neither
+does a unit test with a stubbed server. `scripts/gate-favicons.mjs` does.
+
 ## Not yet tested (flagging so silence isn't read as "works")
 
 - Containerized production deploy on a real host. The image half is now verified: a multi-stage

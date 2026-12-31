@@ -240,6 +240,12 @@ const [broken] = await drawnIcons()
 assert(broken.glyph && !broken.icon, `(d) an icon that does not load becomes the neutral glyph (${JSON.stringify(broken)})`)
 await page.unroute('**/app-favicons*')
 
+// Manage Feeds reads its own feeds, so an icon it does not ask for is missing there alone (riverbed#132).
+await page.goto(`${BASE}/feeds`, { waitUntil: 'networkidle' })
+const panelIcon = page.locator(`[data-testid="sub-row"][data-feed-id="${arsFeedId}"] [data-testid="feed-favicon"]`)
+const panelIconSrc = await panelIcon.getAttribute('src', { timeout: 5_000 }).catch(() => null)
+assert(panelIconSrc === arsRow.faviconUrl, `(a) Manage Feeds draws the same icon (${panelIconSrc})`)
+
 // ---- (e) refresh past the TTL picks up a changed icon ----
 const arsDomainDoc = domainsArs.json.docs[0]
 const beforeUrl = arsDomainDoc.url

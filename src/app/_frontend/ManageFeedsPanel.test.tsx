@@ -35,6 +35,33 @@ it('draws the stored icon, and the neutral glyph for a feed with none', async ()
   expect(screen.getAllByTestId('feed-glyph')).toHaveLength(1)
 })
 
+// The list of articles is no part of this panel (riverbed#132). The stub answers as the
+// route does: the counts come with the articles unless they are asked for alone.
+it('reads the counts without the articles, when it opens and after an edit', async () => {
+  let unread = 4
+  let articlesSent = 0
+  const tree = () => [{ folderId: null, folderName: '', folderUnread: unread, feeds: [{ feedId: 'feed-1', unreadCount: unread }] }]
+  vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+    const url = new URL(input, 'http://localhost')
+    if (init?.method) return Promise.resolve(Response.json({ doc: { id: 'sub-1' } }))
+    if (url.pathname === '/api/folders') return Promise.resolve(Response.json({ docs: [] }))
+    if (url.pathname === '/api/subscriptions') {
+      const feed = { id: 'feed-1', title: 'The Verge', url: 'https://verge.invalid/feed' }
+      return Promise.resolve(Response.json({ docs: [{ id: 'sub-1', feed, folder: null }] }))
+    }
+    if (url.searchParams.get('counts') === 'only') return Promise.resolve(Response.json({ ok: true, folders: tree(), totalUnread: unread }))
+    articlesSent += unread
+    return Promise.resolve(Response.json({ ok: true, folders: tree(), totalUnread: unread, items: Array(unread).fill({}) }))
+  })
+  renderDom(<ManageFeedsPanel />, 1280)
+  expect((await screen.findByTestId('feed-unread-count')).textContent).toBe('4')
+
+  unread = 9
+  fireEvent.change(screen.getByRole('combobox', { name: 'Move The Verge' }), { target: { value: '' } })
+  await waitFor(() => expect(screen.getByTestId('feed-unread-count').textContent).toBe('9'))
+  expect(articlesSent).toBe(0)
+})
+
 // A read that failed is not an empty list (riverbed#38).
 describe('when the feeds cannot be loaded', () => {
   const feed = { id: 'feed-1', title: 'The Verge', url: 'https://verge.invalid/feed' }
