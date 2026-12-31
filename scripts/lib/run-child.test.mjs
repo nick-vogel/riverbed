@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { runToExit } from './run-child.mjs'
+import { codeOf } from './source-scan.mjs'
 
 // eng-pipeline#53. Every launcher that runs one child (the env wrapper, the dev
 // launcher) hands its exit status back to pnpm, and passes Ctrl-C on. A launcher
@@ -170,34 +171,45 @@ process.exit(run.status)`
   })
 })
 
-/** Does this source launch a blocking child and, further down, send the app a request? */
-const requestsAfterBlockingChild = (source) => {
-  const code = source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n')
-    .filter((line) => !line.trim().startsWith('//'))
-    .join('\n')
-  return /(?<![.\w$])(spawnSync|execSync|execFileSync)\s*\([\s\S]*(?<![.\w$])(fetch|api|health|adminLogin)\s*\(/.test(code)
+const BLOCKING_SPAWN = /(?<![.\w$])(spawnSync|execSync|execFileSync)\s*\(/
+const HTTP_REQUEST = /(?<![.\w$])(fetch|api|health|adminLogin|pageResponse)\s*\(/
+const REQUEST_AFTER_SPAWN = new RegExp(`${BLOCKING_SPAWN.source}[\\s\\S]*${HTTP_REQUEST.source}`)
+const SYNC_AFTER_LAST_REQUEST = new Set(['gate-outbox-doc.mjs'])
+
+const blocksInHttpScript = (source) => {
+  const code = codeOf(source)
+  return BLOCKING_SPAWN.test(code) && HTTP_REQUEST.test(code)
 }
 
-// Reads source text in file order, so it does not see a request made through a helper
-// of another name, or a blocking child inside a function called later.
+const requestsAfterBlockingChild = (source) => REQUEST_AFTER_SPAWN.test(codeOf(source))
+
 describe('a script that sends requests after running a child', () => {
   const SCRIPTS_DIR = join(import.meta.dirname, '..')
 
   it.each([
     ["spawnSync('node', [])\nawait health(url)", true],
     ["execSync('node seed.mjs')\ndoc = await api('GET', '/pages')", true],
-    ["await fetch(url)\nspawnSync('node', [])", false],
+    ["const read = () => fetch(url)\nspawnSync('node', [])\nawait read()", true],
+    ["for (const g of gates) {\n  await fetch(url)\n  spawnSync('node', [g])\n}", true],
     ["await runToExit('node', [])\nawait fetch(url)", false],
-  ])('is recognised by the order of the two: %j', (source, expected) => {
-    expect(requestsAfterBlockingChild(source)).toBe(expected)
+    ["spawnSync('node', [])\nconsole.log('no http here')", false],
+  ])('flags a script that both spawns synchronously and makes HTTP requests: %j', (source, expected) => {
+    expect(blocksInHttpScript(source)).toBe(expected)
   })
 
   it('never blocks on that child', () => {
     const blocking = readdirSync(SCRIPTS_DIR)
       .filter((f) => f.endsWith('.mjs'))
-      .filter((f) => requestsAfterBlockingChild(readFileSync(join(SCRIPTS_DIR, f), 'utf8')))
+      .filter((f) => !SYNC_AFTER_LAST_REQUEST.has(f))
+      .filter((f) => blocksInHttpScript(readFileSync(join(SCRIPTS_DIR, f), 'utf8')))
     expect(blocking, 'use runToExit from lib/run-child.mjs').toEqual([])
+  })
+
+  it('keeps the one exempted script free of HTTP calls after its sync spawn', () => {
+    for (const file of SYNC_AFTER_LAST_REQUEST) {
+      const source = readFileSync(join(SCRIPTS_DIR, file), 'utf8')
+      expect(blocksInHttpScript(source), `${file} no longer needs an exemption`).toBe(true)
+      expect(requestsAfterBlockingChild(source), `${file} now makes requests after a sync spawn`).toBe(false)
+    }
   })
 })
