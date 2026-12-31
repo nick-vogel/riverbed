@@ -6,9 +6,13 @@ import { runPollCycle } from './pollFeeds'
 import { runScopeRefresh } from './scopeRefresh'
 import { storeFeedItem } from './storeFeedItem'
 
-// What a poll reads, with the real Payload over the in-memory database of
-// `test/countingPayload.ts`. That file says what it leaves unproven. A poll ignores what
-// each of its writes answers, so none of them loads the feed or the domain behind the row.
+// What a poll and a manual refresh read, with the real Payload over the in-memory
+// database of `test/countingPayload.ts`. A poll ignores what each of its writes answers,
+// so none of them loads the feed or the domain behind the row.
+//
+// WHAT THIS CANNOT OBSERVE. `test/countingPayload.ts` lists the limits of the database.
+// Against a real Mongo, `node scripts/gate-poll.mjs` runs the poll and
+// `node scripts/gate-kick-refresh.mjs` runs the manual refresh.
 
 vi.mock('./feedClaim', () => ({ claimFeedForFetch: vi.fn(async () => true) }))
 vi.mock('./feedFetcher', () => ({ fetchFeed: vi.fn() }))

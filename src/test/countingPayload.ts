@@ -24,8 +24,11 @@ import { evaluateWhere } from './evaluateWhere'
  * WHAT THIS CANNOT OBSERVE. The database adapter is a MODEL of the Mongo one. It
  * records one command per adapter call, and a `count` beside a paginated find, which is
  * what the Mongo adapter sends. It enforces no unique index, and it does not show the
- * queries of the sign-in. `node scripts/gate-optimistic-mark.mjs`, `gate-save.mjs` and
- * `gate-poll.mjs` run the same writes against Mongo.
+ * queries of the sign-in. `rest()` calls Payload's `handleEndpoints` directly, so it does
+ * not prove that the app mounts `/api` where the client asks for it, or how Mongo applies
+ * a `select` to an update or a delete. `node scripts/gate-optimistic-mark.mjs`,
+ * `gate-save.mjs`, `gate-poll.mjs`, `gate-kick-refresh.mjs`, `gate-outbox-doc.mjs` and
+ * `gate-outbox-view.mjs` run the same writes against Mongo.
  */
 type Row = Record<string, unknown> & { id: string }
 export type Rows = Record<string, Row[]>

@@ -4,8 +4,12 @@ import { countingPayload, FOLLOWER, oneItem, STRANGER } from '../../test/countin
 import { clearSaveSyncError, deleteSave } from './readerServerAdapter'
 
 // What Retry and Remove in the outbox make the server load and send, through Payload's
-// own REST routes over the in-memory database of `test/countingPayload.ts`. That file
-// says what it leaves unproven. Both ignore the answer, so it holds the id and no more.
+// own REST routes over the in-memory database of `test/countingPayload.ts`. Both
+// ignore the answer, so it holds the id and no more.
+//
+// WHAT THIS CANNOT OBSERVE. `test/countingPayload.ts` lists the limits of the database and
+// of the direct call to the routes. `node scripts/gate-outbox-view.mjs` clicks Retry and
+// Remove against a running server and a real Mongo.
 
 const SAVE = {
   id: 'save-1',
