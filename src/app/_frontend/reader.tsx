@@ -551,6 +551,8 @@ function ReaderPage() {
   // (see `loadUnread`), because `refreshScope` consults it after awaiting one.
   const foldersRef = useRef<FolderRow[]>(folders)
   foldersRef.current = folders
+  const countsServerGenRef = useRef(0)
+  const countsMutationGenRef = useRef(0)
   const loadSeqRef = useRef(0)
   const [listReads, setListReads] = useState(0)
   const staleListNoticesRef = useRef(new Set<string | number>())
@@ -1266,7 +1268,10 @@ function ReaderPage() {
         // read (AC 16a), and a render-time-only ref would still hold the
         // pre-read value at that point, so a feed unsubscribed in another tab
         // would decide the notice.
-        if (sorted) foldersRef.current = sorted
+        if (sorted) {
+          countsServerGenRef.current += 1
+          foldersRef.current = sorted
+        }
         // An answer at its limit that ends in an article with no date has no `windowFloor`.
         const capped =
           typeof j?.windowFloor === 'string' ||
@@ -1356,6 +1361,7 @@ function ReaderPage() {
   // counts, so any drift self-heals. A no-op if the feed isn't in view.
   const adjustUnreadCount = (feedId: string, delta: number) => {
     if (!foldersRef.current.some((f) => f.feeds.some((x) => x.feedId === feedId))) return
+    if (delta !== 0) countsMutationGenRef.current += 1
     setFolders((prev) =>
       prev.map((f) => {
         if (!f.feeds.some((x) => x.feedId === feedId)) return f
@@ -1637,17 +1643,24 @@ function ReaderPage() {
   }
 
   // The sidebar counts alone, for a scoped view: its own list read carries none.
-  const loadCounts = async (atSeq?: number) => {
-    const page = await fetchUnread({ feed: null, folder: null })
-    if (!page?.folders) throw new Error('the unread counts did not arrive')
-    // A newer read of one feed or folder brings no counts, so it does not make these old. One of All does.
-    const allIsShown = !selectedFeedRef.current && !selectedFolderRef.current
-    if (atSeq !== undefined && atSeq !== loadSeqRef.current && allIsShown) return
-    const sorted = sortFolders(page.folders)
-    setFolders(sorted)
-    foldersRef.current = sorted
-    setTotalUnread(page.totalUnread ?? 0)
-    dismissStaleListNotices()
+  const loadCounts = async ({ guarded = false }: { guarded?: boolean } = {}) => {
+    const maxAttempts = guarded ? 3 : 1
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const serverGen = countsServerGenRef.current
+      const mutationGen = countsMutationGenRef.current
+      const page = await fetchUnread({ feed: null, folder: null })
+      if (!page?.folders) throw new Error('the unread counts did not arrive')
+      if (guarded && countsServerGenRef.current !== serverGen) return false
+      if (guarded && countsMutationGenRef.current !== mutationGen) continue
+      countsServerGenRef.current += 1
+      const sorted = sortFolders(page.folders)
+      setFolders(sorted)
+      foldersRef.current = sorted
+      setTotalUnread(page.totalUnread ?? 0)
+      dismissStaleListNotices()
+      return true
+    }
+    return false
   }
 
   // Waits for whichever list read is newest. The first is always its own: one already
@@ -2412,6 +2425,7 @@ function ReaderPage() {
   const removeFeedRows = (feedId: string) => {
     const leaving = foldersRef.current.flatMap((f) => f.feeds).find((x) => x.feedId === feedId)
     if (leaving) {
+      countsMutationGenRef.current += 1
       adjustUnreadCount(feedId, -leaving.unreadCount)
       const withoutFeed = (rows: FolderRow[]) =>
         rows
@@ -3451,7 +3465,7 @@ function ReaderPage() {
     if (!placeNow || seq !== loadSeqRef.current || !swipeIsClean()) {
       const reload = loadUnreadQuietly({ restored: item.id })
       if (selectedFeedRef.current || selectedFolderRef.current) {
-        await loadCounts(loadSeqRef.current).catch((err) => console.error('loadCounts failed', err))
+        await loadCounts({ guarded: true }).catch((err) => console.error('loadCounts failed', err))
       }
       await reload
     }

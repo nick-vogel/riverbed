@@ -1128,15 +1128,30 @@ describe('Undo on a swipe', () => {
     expect(counts()).toEqual(FULL)
   })
 
-  /** An All read answers without the swipe, then the reader opens feed 1. */
-  const swipeMissedByAllRead = async () => {
+  /** An All read answers without the swipe, then the reader opens one feed. */
+  const swipeMissedByAllRead = async (feed = 'Outlet 1') => {
     await mount()
     const lists = holdLists()
     await startAdd()
     await swipeLeft('a2')
     await lists.at(-1)!()
     answerList = null
-    await click(screen.getByTitle('Outlet 1'))
+    await click(screen.getByTitle(feed))
+  }
+  /** Undo, with the counts it asks for held. They are what the server had when it was asked. */
+  const undoWithCountsHeld = async () => {
+    let send = () => {}
+    answerList = (url) => {
+      if (url.searchParams.get('feed')) return null
+      const answer = Response.json(page(null))
+      return new Promise((resolve) => (send = () => resolve(answer)))
+    }
+    await undo('a2')
+    answerList = null
+    return async () => {
+      send()
+      await advance(50)
+    }
   }
 
   it('counts right in one feed when an All read answered without the swipe', async () => {
@@ -1160,35 +1175,79 @@ describe('Undo on a swipe', () => {
 
   it('counts right in one feed when the running add reads that feed again before the counts arrive', async () => {
     await swipeMissedByAllRead()
-    let sendCounts = () => {}
-    answerList = (url) => {
-      if (url.searchParams.get('feed')) return null
-      const answer = Response.json(page(null))
-      return new Promise((resolve) => (sendCounts = () => resolve(answer)))
-    }
-    await undo('a2')
+    const sendCounts = await undoWithCountsHeld()
     await nextPoll()
-    sendCounts()
-    await advance(50)
+    await sendCounts()
     expect(counts()).toEqual({ all: 36, feeds: [18, 18], header: 18 })
   })
 
   it('does not let late counts replace those of a newer All read', async () => {
     await swipeMissedByAllRead()
-    let sendCounts = () => {}
-    answerList = (url) => {
-      if (url.searchParams.get('feed')) return null
-      const answer = Response.json(page(null))
-      return new Promise((resolve) => (sendCounts = () => resolve(answer)))
-    }
-    await undo('a2')
-    answerList = null
+    const sendCounts = await undoWithCountsHeld()
     readOnServer.add('a4')
     await click(screen.getByTestId('feed-row-all'))
     expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
-    sendCounts()
-    await advance(50)
+    await sendCounts()
     expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
+  })
+
+  it('does not let late counts replace those of a newer All read once another feed is open', async () => {
+    await swipeMissedByAllRead()
+    const sendCounts = await undoWithCountsHeld()
+    readOnServer.add('a4')
+    await click(screen.getByTestId('feed-row-all'))
+    await click(screen.getByTitle('Outlet 2'))
+    await sendCounts()
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 18 })
+  })
+
+  it('counts a swipe made while the counts after an Undo are on their way', async () => {
+    await swipeMissedByAllRead()
+    const sendCounts = await undoWithCountsHeld()
+    await swipeLeft('a4')
+    await sendCounts()
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 17 })
+  })
+
+  it('does not let late counts bring back a feed that was left since', async () => {
+    await swipeMissedByAllRead('Outlet 2')
+    const sendCounts = await undoWithCountsHeld()
+    await leaveFeedOne()
+    await click(screen.getByTitle('Outlet 2'))
+    await sendCounts()
+    expect(counts()).toEqual({ all: 18, feeds: [18], header: 18 })
+  })
+
+  it('keeps the counts on screen when the second read of them fails', async () => {
+    await swipeMissedByAllRead()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const sendCounts = await undoWithCountsHeld()
+    await swipeLeft('a4')
+    const before = counts()
+    answerList = (url) => (url.searchParams.get('feed') ? null : new Response('down', { status: 500 }))
+    await sendCounts()
+    expect(counts()).toEqual(before)
+    expect(logged).toHaveBeenCalledWith('loadCounts failed', expect.objectContaining({ status: 500 }))
+  })
+
+  it('stops reading the counts after three answers that each missed a swipe', async () => {
+    await swipeMissedByAllRead()
+    const reads: (() => void)[] = []
+    answerList = (url) => {
+      if (url.searchParams.get('feed')) return null
+      const answer = Response.json(page(null))
+      return new Promise((resolve) => reads.push(() => resolve(answer)))
+    }
+    await undo('a2')
+    let before = counts()
+    for (const id of ['a4', 'a6', 'a8']) {
+      await swipeLeft(id)
+      before = counts()
+      reads.at(-1)!()
+      await advance(50)
+    }
+    expect(reads).toHaveLength(3)
+    expect(counts()).toEqual(before)
   })
 
   it('shows the article in one feed when the counts did not arrive, and counts right again in All', async () => {
