@@ -3,6 +3,7 @@ import type { Payload, PayloadRequest } from 'payload'
 import type { User } from '../payload-types'
 
 import { cutTo } from './cutText'
+import { resolveFeedFavicon, siteKey } from './faviconResolver'
 import { addFeedForUser } from './feedActions'
 import { coercePostLimit } from './feedSeedLimit'
 import { FEED_URL_MAX, FEED_URL_TOO_LONG } from './feedUrlLimit'
@@ -129,6 +130,46 @@ const findOrCreateFolder = async (
       )
 }
 
+// The import's second pass, over the feeds it subscribed to. Never throws: an icon
+// that fails changes nothing in the report and never holds back `done`.
+//
+// ONE SITE AT A TIME, BY `siteKey` AND NOT BY HOST. An icon is stored per site, so
+// `www.example.com` and `feeds.example.com` asked together would both miss the stored
+// icon and both fetch it. In turn, the second links what the first one stored.
+const lookUpIcons = async (payload: Payload, feedIds: string[]): Promise<void> => {
+  try {
+    const missing = await payload.find({
+      collection: 'feeds',
+      where: { and: [{ id: { in: feedIds } }, { domain: { exists: false } }] },
+      select: { url: true, siteUrl: true },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    await runPerHost(
+      missing.docs,
+      OPML_IMPORT_CONCURRENCY,
+      // A feed with no key is never asked for an icon, so it holds no site.
+      ({ siteUrl, url }) => {
+        const site = siteKey(siteUrl || url)
+        return site ? [site] : []
+      },
+      async ({ id }) => {
+        try {
+          // Read again when its turn comes: the poll's backfill can have linked it by now.
+          const feed = await payload.findByID({ collection: 'feeds', id, depth: 0, overrideAccess: true })
+          if (!feed.domain) await resolveFeedFavicon(payload, feed, 'interactive')
+        } catch (err) {
+          payload.logger.warn(`feed ${id}: no icon lookup after its import (${String(err)})`)
+        }
+      },
+    )
+  } catch (err) {
+    payload.logger.warn(`import: no icon lookups (${String(err)})`)
+  }
+}
+
 // This used to take a `heartbeat` and thread it through the entry loop and down
 // into `addFeedForUser`, because a real 150-feed import runs far past the old
 // five-minute staleness bound and would otherwise be reclaimed WHILE ALIVE and
@@ -173,6 +214,9 @@ export const runOpmlImport = async (
   // an import doc written before this field existed carries no postLimit at all.
   const postLimit = coercePostLimit(doc.postLimit)
 
+  // A Set, because two rows can name one feed.
+  const feedIds = new Set<string>()
+
   const importEntry = async (entry: OpmlEntry): Promise<OpmlRowReport> => {
     // A skipped row and not a refused file: one bad line does not cost the others.
     if (entry.url.length > FEED_URL_MAX) {
@@ -184,8 +228,9 @@ export const runOpmlImport = async (
       // sharing a req would share a transaction, and one failing would roll back
       // or close it under the other.
       const req = await createPayloadRequest({ payload, user })
-      const result = await addFeedForUser(payload, req, user, entry.url, postLimit)
+      const result = await addFeedForUser(payload, req, user, entry.url, postLimit, { lookUpIcon: false })
       if (!result.ok) return { url: entry.url, status: 'skipped', reason: result.error }
+      feedIds.add(result.feedId)
       const folderName = entry.folder?.trim()
       if (folderName) {
         const folderId = await resolveFolderId(payload, req, user, folderName, folderCache)
@@ -217,6 +262,10 @@ export const runOpmlImport = async (
       report[index] = await importEntry(entry)
     },
   )
+
+  // After every subscription, so no feed waits for an icon to show. Before `done`,
+  // because the reader reloads for the last time there: a later icon would not show.
+  await lookUpIcons(payload, [...feedIds])
 
   await payload.update({
     collection: 'opml-imports',

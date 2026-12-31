@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { warmArticleWorker } from '../lib/articleWorker'
 import { extractArticle } from '../lib/extraction'
 
 // POST /app-items/:id/open, through its real handler.
@@ -14,6 +15,7 @@ vi.mock('../lib/appRouteAuth', () => ({
   authenticateAppRoute: vi.fn(async () => ({ payload: { findByID, update, db: { updateOne } }, user: { id: 'u1' }, req: {} })),
 }))
 vi.mock('../lib/extraction', () => ({ extractArticle: vi.fn() }))
+vi.mock('../lib/articleWorker', () => ({ warmArticleWorker: vi.fn() }))
 
 const open = async () => {
   const mod = await import('./app-items.$id.open')
@@ -61,5 +63,35 @@ describe('POST /app-items/:id/open: an extraction that failed', () => {
       expect(await open()).toMatchObject({ ok: true, status: 'failed', summary })
       expect(extractArticle).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('POST /app-items/:id/open: the worker is warmed while the page downloads', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(extractArticle).mockResolvedValue({ status: 'failed', reason: 'busy', retryable: true })
+  })
+
+  it('warms it once, before it asks for the page', async () => {
+    findByID.mockResolvedValue({ id: 'i1', url: 'https://example.com/a', extractionStatus: 'none' })
+    await open()
+    expect(warmArticleWorker).toHaveBeenCalledTimes(1)
+    const [warmed] = vi.mocked(warmArticleWorker).mock.invocationCallOrder
+    expect(warmed).toBeLessThan(vi.mocked(extractArticle).mock.invocationCallOrder[0])
+  })
+
+  it.each([
+    ['whose article is stored', { url: 'https://example.com/a', extractionStatus: 'ok', extractedHtml: '<p>x</p>' }],
+    ['with no address', { url: null, extractionStatus: 'none' }],
+  ])('leaves it alone for an item %s', async (_name, item) => {
+    findByID.mockResolvedValue({ id: 'i1', ...item })
+    await open()
+    expect(warmArticleWorker).not.toHaveBeenCalled()
+  })
+
+  it('leaves it alone for an item the reader cannot see', async () => {
+    findByID.mockRejectedValue(new Error('not found'))
+    await open()
+    expect(warmArticleWorker).not.toHaveBeenCalled()
   })
 })

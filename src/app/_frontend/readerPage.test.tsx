@@ -698,6 +698,122 @@ describe('Undo of Mark all read', () => {
   })
 })
 
+describe('the Outbox while its tab is hidden', () => {
+  const save = (over: Record<string, unknown> = {}) => ({
+    id: 'save-1',
+    itemId: 'item-0',
+    title: 'Article 0',
+    why: 'why one',
+    status: 'pending',
+    savedAt: new Date().toISOString(),
+    feedTitle: 'Outlet',
+    ...over,
+  })
+  let outbox: () => Response
+  const reads = () => requests.filter((r) => r === '/app-reader/outbox').length
+  const shown = () => screen.queryAllByTestId('outbox-item').map((el) => `${el.dataset.saveId} ${el.dataset.status}`)
+
+  const setHidden = async (hidden: boolean) => {
+    Object.defineProperty(document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await advance(50)
+  }
+  const openOutbox = async () => {
+    window.localStorage.setItem('riverbed:view', 'outbox')
+    await mountReader()
+    requests = []
+  }
+
+  beforeEach(() => {
+    outbox = () => Response.json({ items: [save()] })
+    routes['/app-reader/outbox'] = () => outbox()
+  })
+  afterEach(() => {
+    // The page's own copies, so jsdom's answers come back from the prototype.
+    Reflect.deleteProperty(document, 'visibilityState')
+    Reflect.deleteProperty(document, 'hidden')
+  })
+
+  it('asks for nothing, reads at once on return, and then polls every four seconds again', async () => {
+    await openOutbox()
+    await advance(3_000)
+    await setHidden(true)
+    await advance(60_000)
+    expect(reads()).toBe(0)
+
+    outbox = () => Response.json({ items: [save({ status: 'error' }), save({ id: 'save-2' })] })
+    await setHidden(false)
+    expect(reads()).toBe(1)
+    expect(shown()).toEqual(['save-1 error', 'save-2 pending'])
+    await advance(3_900)
+    expect(reads()).toBe(1)
+    await advance(8_000)
+    expect(reads()).toBe(3)
+  })
+
+  it('takes the failure notice down on return, and raises it for a read that fails on return', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const NOTICE = 'Could not refresh the outbox. The list may be out of date.'
+    const answers = outbox
+    await openOutbox()
+    outbox = () => new Response(null, { status: 500 })
+    await advance(4_000)
+    expect(notices()).toEqual([NOTICE])
+    await setHidden(true)
+    outbox = answers
+    await advance(60_000)
+    expect(notices()).toEqual([NOTICE])
+    await setHidden(false)
+    expect(notices()).toEqual([])
+
+    await setHidden(true)
+    outbox = () => new Response(null, { status: 500 })
+    await setHidden(false)
+    expect(notices()).toEqual([NOTICE])
+  })
+
+  it('starts the poll of a tab that opened hidden when it is first shown', async () => {
+    await setHidden(true)
+    await openOutbox()
+    await advance(60_000)
+    expect(reads()).toBe(0)
+    await setHidden(false)
+    expect(reads()).toBe(1)
+    await advance(8_000)
+    expect(reads()).toBe(3)
+  })
+
+  it('still reads after a retry that ends while the tab is hidden, and only once', async () => {
+    outbox = () => Response.json({ items: [save({ status: 'error' })] })
+    let finish = () => {}
+    routes['/api/saves/save-1'] = () => new Promise((resolve) => (finish = () => resolve(Response.json({ ok: true }))))
+    await openOutbox()
+    await click(screen.getByTestId('outbox-retry'))
+    expect(shown()).toEqual(['save-1 syncing'])
+    await setHidden(true)
+    outbox = () => Response.json({ items: [save()] })
+    finish()
+    await advance(60_000)
+    expect(reads()).toBe(1)
+    expect(shown()).toEqual(['save-1 pending'])
+  })
+
+  it('stops for good in another view, also after the tab comes back', async () => {
+    await openOutbox()
+    await setHidden(true)
+    await setHidden(false)
+    expect(reads()).toBe(1)
+    await click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.queryByTestId('outbox-list')).toBeNull()
+    requests = []
+    await setHidden(true)
+    await setHidden(false)
+    await advance(8_000)
+    expect(reads()).toBe(0)
+  })
+})
+
 describe('Try again on a failed add', () => {
   it('leaves the open Add feed dialog open, with the address in it', async () => {
     const address = 'https://down.invalid/feed'
