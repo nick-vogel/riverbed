@@ -1373,6 +1373,30 @@ describe('Undo on a swipe', () => {
     expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
   })
 
+  it.each([
+    ['the mark before it', 1],
+    ['the marks before and after it', 2],
+  ])('counts a saved article as read when the server refused %s', async (_name, presses) => {
+    routes['/app-save'] = () => {
+      readOnServer.add('a2')
+      return Response.json({ ok: true, save: { id: 's1' }, state: { readAt: new Date().toISOString() } })
+    }
+    const pressM = async () => {
+      fireEvent.keyDown(document.body, { key: 'm' })
+      await advance(50)
+    }
+    await mount()
+    await press('a2', 'open-item')
+    holdMarks()
+    await pressM()
+    await click(screen.getByTestId('save-top'))
+    fireEvent.change(screen.getAllByTestId('why-input').at(-1)!, { target: { value: 'because' } })
+    await click(screen.getAllByTestId('confirm-save').at(-1)!)
+    if (presses === 2) await pressM()
+    for (let i = 0; i < presses; i += 1) await waiting[i].refuse()
+    expect(counts()).toEqual({ all: 35, feeds: [17, 18], header: 35 })
+  })
+
   const leaveFeedOne = async () => {
     serveUnsubscribe()
     await click(screen.getByTestId('manage-feeds-link'))

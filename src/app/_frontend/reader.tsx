@@ -3773,7 +3773,10 @@ function ReaderPage() {
     const body: unknown = outcome.result
     if (typeof body !== 'object' || body === null || !('save' in body)) return
     const json = body as SaveResponse
-    setStateById((prev) => ({ ...prev, [itemId]: { readAt: json.state?.readAt ?? null } }))
+    const savedReadAt = json.state?.readAt ?? null
+    const markChain = markChainRef.current.get(itemId)
+    if (markChain) markChain.readAt = savedReadAt
+    setStateById((prev) => ({ ...prev, [itemId]: { readAt: savedReadAt } }))
     // AC 23: a broken template falls back to the default, but the user must
     // SEE that it fell back, not just have the save silently succeed as if
     // their custom template rendered.
