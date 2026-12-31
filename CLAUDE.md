@@ -200,7 +200,7 @@ origin check is self-consistent, and no gate asserts the literal host) and nothi
 lane needs `node scripts/seed-blog-posts.mjs` and `node scripts/seed-marketing-copy.mjs` first.
 `gate-a11y.mjs` needs `node scripts/seed-marketing-copy.mjs` too.
 
-**6. `/demo` carries its OWN copy of the reader's mutation machinery.** `demo.tsx` imports many
+**6. `/demo` carries its OWN copy of the reader's mutation machinery.** `DemoPage.tsx` imports many
 modules from `_frontend/reader/`, so a change to one of THOSE propagates and the demo gates must run
 for it. But it imports nothing from `reader.tsx` itself and holds its own `mark`, so a mutation
 confined to `reader.tsx` leaves every `gate-demo-*` assertion green. **A demo assertion is available

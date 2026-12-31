@@ -12,7 +12,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderDom } from '../../test/renderDom'
-import { DemoBody } from './demo'
+import { DemoBody } from './DemoPage'
 import type { MarkAction } from './reader/adapter'
 
 /** Set per test: the next this-many saves are refused by the adapter. */

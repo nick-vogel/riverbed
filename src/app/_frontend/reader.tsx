@@ -3718,10 +3718,10 @@ function ReaderPage() {
     // request), so a failed save is not counted as one — and never at
     // optimistic-apply time. The reader and /demo share
     // `SavePrompt`, and the caller owning `onConfirm` is the only thing keeping
-    // these two events apart — see the matching note in `demo.tsx`'s `runSave`.
+    // these two events apart — see the matching note in `DemoPage.tsx`'s `runSave`.
     //
     // ⚠ THE PAIR IS CITED BY SYMBOL, NOT BY FILE ALONE. `demo.tsx` was a
-    // hand-built replica when this note was written and is the real reader now,
+    // hand-built replica when this note was written and shows the real reader now,
     // so "the matching note in demo.tsx" pointed at a file that had been
     // rewritten around it. A file reference still resolves after the thing it
     // described is gone, which is why the repo's rule is file AND symbol.

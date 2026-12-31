@@ -8,7 +8,7 @@
 // `DEMO_BANNER_COPY` and this gate follows it.
 //
 // ⚠ THE CONSTANT IS READ OUT OF THE SOURCE FILE, and there is no better option.
-// `demo.tsx` is a TSX route module, so a Node gate cannot import it. Reading the
+// `DemoPage.tsx` is a TSX module, so a Node gate cannot import it. Reading the
 // declaration is what makes the comparison a real one rather than the gate
 // restating the sentence and comparing it to itself.
 //
@@ -35,18 +35,18 @@ import { requireLane } from './lib/lane.mjs'
 import { precondition } from './lib/precondition.mjs'
 
 const BASE = (await requireLane({ server: true })).base
-const ROUTE_SOURCE = 'src/app/_frontend/demo.tsx'
+const PAGE_SOURCE = 'src/app/_frontend/DemoPage.tsx'
 
 // The declaration, as written. Single-quoted and on its own line, which is how
-// the route file declares it; a reformat that breaks this match fails the gate
+// the page's file declares it; a reformat that breaks this match fails the gate
 // loudly rather than silently comparing `undefined`.
-const source = readFileSync(ROUTE_SOURCE, 'utf8')
+const source = readFileSync(PAGE_SOURCE, 'utf8')
 const declared = source.match(/export const DEMO_BANNER_COPY\s*=\s*\n?\s*'([^']*)'/)?.[1] ?? null
 
 // `declared` is the oracle every assertion below compares the rendered banner
 // against, so a match that has stopped matching aborts the run instead of being
 // scored. See `scripts/lib/precondition.mjs`.
-precondition(declared !== null, `DEMO_BANNER_COPY is declared in ${ROUTE_SOURCE}`)
+precondition(declared !== null, `DEMO_BANNER_COPY is declared in ${PAGE_SOURCE}`)
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
