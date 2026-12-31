@@ -69,7 +69,12 @@ const makeFeed = async (title) =>
   (
     await api('POST', '/feeds', {
       token: adminToken,
-      body: { canonicalUrl: `gate-manage-feeds-${stamp}-${title}.invalid/f`, url: `https://gate-manage-feeds-${stamp}-${title}.invalid/f`, title },
+      body: {
+        canonicalUrl: `gate-manage-feeds-${stamp}-${title}.invalid/f`,
+        url: `https://gate-manage-feeds-${stamp}-${title}.invalid/f`,
+        siteUrl: `https://gate-manage-feeds-${stamp}-${title}.invalid/home`,
+        title,
+      },
     })
   ).json?.doc?.id
 
@@ -309,8 +314,40 @@ const subBGone = await ctx.request.get(`${BASE}/api/subscriptions/${subB.id}`)
 assert(subBGone.status() >= 400, `sidebar: subscription B actually deleted (${subBGone.status()})`)
 
 // Entry point 2: the Manage Feeds panel, at /feeds
+const panelReads = new Map()
+const notePanelRead = (r) => {
+  const url = new URL(r.url())
+  if (r.request().method() === 'GET') panelReads.set(url.pathname, { query: url.search, body: r.json().catch(() => null) })
+}
+page.on('response', notePanelRead)
 await page.goto(`${BASE}/feeds`, { waitUntil: 'networkidle' })
 await sleep(500)
+page.off('response', notePanelRead)
+
+// ---- the panel's reads carry what it shows and no more (riverbed#132) ----
+const readBody = async (path) => (await panelReads.get(path)?.body) ?? {}
+const fieldsOf = (docs) => [...new Set((docs ?? []).flatMap((d) => Object.keys(d ?? {})))].sort().join()
+const { docs: subDocs } = await readBody('/api/subscriptions')
+const { docs: folderDocs } = await readBody('/api/folders')
+const countsRead = await readBody('/app-reader/unread')
+assert(fieldsOf(folderDocs) === 'id,name', `panel: a folder comes with its name alone (${fieldsOf(folderDocs)})`)
+assert(fieldsOf(subDocs) === 'feed,folder,id,title', `panel: a subscription comes with what its row shows (${fieldsOf(subDocs)})`)
+const feedFields = fieldsOf(subDocs?.map((s) => s.feed)).split(',')
+assert(
+  !['canonicalUrl', 'etag', 'nextDueAt', 'updatedAt'].some((f) => feedFields.includes(f)),
+  `panel: a feed comes without its poll record (${feedFields})`,
+)
+assert(
+  Array.isArray(countsRead.folders) && !('items' in countsRead),
+  `panel: the counts come without the articles (${panelReads.get('/app-reader/unread')?.query}, keys ${Object.keys(countsRead)})`,
+)
+const panelText = await page.locator(`[data-testid="sub-row"][data-feed-id="${feedC}"]`).innerText()
+assert(
+  panelText.includes('panel-rename-move') && panelText.includes(`gate-manage-feeds-${stamp}-panel-rename-move.invalid/home`),
+  `panel: a row shows the feed's own title and its site (${JSON.stringify(panelText.slice(0, 160))})`,
+)
+const panelCount = await page.locator(`[data-testid="sub-row"][data-feed-id="${feedC}"] [data-testid="feed-unread-count"]`).innerText()
+assert(panelCount === '2', `panel: a row shows its unread count (${panelCount})`)
 
 // ---- rename (AC 16) ----
 const panelRowC = `[data-testid="sub-row"][data-feed-id="${feedC}"]`
@@ -371,6 +408,38 @@ await page.reload({ waitUntil: 'networkidle' })
 await sleep(600)
 assert((await page.locator('[data-testid="manage-feeds-panel"]').count()) === 1, 'in-reader: Manage Feeds view survives a reload')
 assert((await page.locator('[data-testid="feed-row-all"]').count()) === 1, 'in-reader: sidebar still present after reload')
+
+// ---- an edit in the panel, with another feed selected (riverbed#132) ----
+// The list read of one feed brings no sidebar, so the sidebar kept the old name, folder
+// and feed until the next read of All.
+const feedE = await makeFeed('scoped-edit')
+const subE = await subscribeTo(feedE)
+await addItems(feedE, 3)
+await page.goto(`${BASE}/reader?feed=${feedA}`, { waitUntil: 'networkidle' })
+await sleep(500)
+await page.click('[data-testid="manage-feeds-link"]')
+const panelRowE = `[data-testid="sub-row"][data-feed-id="${feedE}"]`
+const sideRowE = `[data-testid="feed-row"][data-feed-id="${feedE}"]`
+await page.waitForSelector(panelRowE)
+const allCount = async () => Number(await page.locator('[data-testid="all-unread-count"]').innerText())
+const allBefore = await allCount()
+assert((await page.locator(sideRowE).count()) === 1, 'scoped: the sidebar lists the feed before the edits')
+await page.click(`${panelRowE} [data-testid="rename-feed"]`)
+await page.fill(`${panelRowE} [data-testid="rename-input"]`, 'Renamed over one feed')
+await page.click(`${panelRowE} [data-testid="confirm-rename"]`)
+await sleep(600)
+assert((await page.getAttribute(sideRowE, 'title')) === 'Renamed over one feed', 'scoped: the sidebar shows the new name')
+await page.selectOption(`${panelRowE} [data-testid="move-folder-select"]`, alphaFolder.id)
+await sleep(600)
+assert(
+  (await page.locator(`[data-testid="folder-group"]:has([data-folder-id="${alphaFolder.id}"]) ${sideRowE}`).count()) === 1,
+  'scoped: the sidebar shows the feed in its new folder',
+)
+await page.click(`${panelRowE} [data-testid="unsubscribe"]`)
+await sleep(600)
+assert((await page.locator(sideRowE).count()) === 0, 'scoped: a feed that was left is gone from the sidebar')
+assert((await allCount()) === allBefore - 3, `scoped: and its articles from the total (${allBefore} to ${await allCount()})`)
+assert((await ctx.request.get(`${BASE}/api/subscriptions/${subE.id}`)).status() >= 400, 'scoped: and the server has it gone')
 
 await browser.close()
 // Per-run fixture cleanup (Asana 1217096119540802). Without this every run left
