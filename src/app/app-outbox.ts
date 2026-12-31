@@ -163,6 +163,7 @@ export const Route = createFileRoute('/app-outbox')({
 
         const { truncateRendered } = await import('../lib/articleToMarkdown')
         const { getConvertedMarkdown } = await import('../lib/conversionCache')
+        const { settleNote, settleStoredNote } = await import('../lib/settleNote')
         const { deriveExtractionState, renderCaptureBody } = await import('../lib/captureTemplate')
         const { EXTRACTION_BUDGET_MS } = await import('../lib/boundedExtraction')
         const { extractArticle } = await import('../lib/extraction')
@@ -249,12 +250,43 @@ export const Route = createFileRoute('/app-outbox')({
           }
 
           const item = itemOf(save)
+          const feedId = idOf(item?.feed)
+          const feed = feedId ? feedsById.get(feedId) : undefined
+
+          const render = (content: string, extractionStatus: Item['extractionStatus']) => {
+            const { markdown } = renderCaptureBody(templateDoc?.body, {
+              title: item?.title ?? '',
+              url: item?.url ?? '',
+              source: feed?.title ?? '',
+              published: item?.publishedAt ? new Date(item.publishedAt).toISOString().slice(0, 10) : '',
+              why: save.why,
+              // From the save's own createdAt, NEVER a fresh Date: `new Date()`
+              // here would make two identical polls return different bytes for
+              // any template naming {{savedAt}}.
+              savedAt: save.createdAt,
+              content,
+              extraction: deriveExtractionState({ extractionStatus, hasUrl: Boolean(item?.url), content }),
+            })
+            // Re-applied at render, not inherited from the save. Read-time
+            // rendering is what makes format changes retroactive, and it is also
+            // what removes the save-time bound from the equation: an entry whose
+            // snapshot was truncated under one template gets re-rendered here
+            // under another. Bounding at the same cap is what keeps the snapshot
+            // and the live render interchangeable for a bridge client.
+            return truncateRendered(markdown, SAVES_RENDERED_MARKDOWN_MAX, item?.url ?? '')
+          }
+          // A snapshot can be older than the check, and there is no article to render it from.
+          // While the check gets no fair try, the entry waits, as it does for a conversion.
+          const asStored = async () => {
+            const settled = await settleStoredNote(save.renderedMarkdown ?? '', render('', 'none'), String(user.id))
+            return settled === undefined ? null : { ...stored, renderedMarkdown: settled || stored.renderedMarkdown }
+          }
 
           // The item genuinely could not be loaded — deleted, most likely
           // (items.delete is isAdmin). Serve the snapshot rather than erroring
           // or dropping the entry: a bridge client must still be able to drain
           // a capture whose source article is gone.
-          if (!item) return stored
+          if (!item) return asStored()
 
           // RECORDED DECISION, not an oversight. When the item loads but
           // carries no extracted HTML while the stored snapshot does contain
@@ -269,9 +301,6 @@ export const Route = createFileRoute('/app-outbox')({
           //
           // A save whose article could still be had is another case. It waits.
           if (waitsForArticle(save, item) && !tried.has(String(save.id))) return null
-
-          const feedId = idOf(item.feed)
-          const feed = feedId ? feedsById.get(feedId) : undefined
 
           const html = item.extractionStatus === 'ok' ? item.extractedHtml ?? '' : ''
           const converted = html
@@ -290,36 +319,13 @@ export const Route = createFileRoute('/app-outbox')({
           // The article is there and its conversion was stopped, so a live render
           // would drop a body the snapshot may well hold. This is not the case the
           // decision above is about: there, an empty body is the honest answer.
-          if (content === null) return stored
+          if (content === null) return asStored()
 
-          const { markdown } = renderCaptureBody(templateDoc?.body, {
-            title: item.title ?? '',
-            url: item.url ?? '',
-            source: feed?.title ?? '',
-            published: item.publishedAt ? new Date(item.publishedAt).toISOString().slice(0, 10) : '',
-            why: save.why,
-            // From the save's own createdAt, NEVER a fresh Date: `new Date()`
-            // here would make two identical polls return different bytes for
-            // any template naming {{savedAt}}.
-            savedAt: save.createdAt,
-            content,
-            extraction: deriveExtractionState({
-              extractionStatus: heldArticle ? 'ok' : item.extractionStatus,
-              hasUrl: Boolean(item.url),
-              content,
-            }),
-          })
-
-          // Re-applied at render, not inherited from the save. Read-time
-          // rendering is what makes format changes retroactive, and it is also
-          // what removes the save-time bound from the equation: an entry whose
-          // snapshot was truncated under one template gets re-rendered here
-          // under another. Bounding at the same cap is what keeps the snapshot
-          // and the live render interchangeable for a bridge client.
-          return {
-            ...stored,
-            renderedMarkdown: truncateRendered(markdown, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? ''),
-          }
+          const renderedMarkdown = await settleNote(
+            { markdown: content, html: heldArticle ? null : html, owner: String(user.id) },
+            (article) => render(article, heldArticle ? 'ok' : item.extractionStatus),
+          )
+          return renderedMarkdown === undefined ? null : { ...stored, renderedMarkdown }
         }
 
         // One at a time. All at once, they would wait for each other, because an owner

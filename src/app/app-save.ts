@@ -113,9 +113,11 @@ export const Route = createFileRoute('/app-save')({
         // `extractionStatus` changes for this snapshot only: the item stays `ok`, and a
         // later poll converts it again when the conversion got no fair try.
         const { conversionStoppedNote, truncateRendered } = await import('../lib/articleToMarkdown')
+        const { withoutSpots } = await import('../lib/noteCheck')
+        const { settleNote } = await import('../lib/settleNote')
+        const owner = String(user.id)
         let content = ''
         if (extractedHtml) {
-          const owner = String(user.id)
           let converted: string | null | undefined
           if (storedArticle) {
             const { getConvertedMarkdown } = await import('../lib/conversionCache')
@@ -129,7 +131,8 @@ export const Route = createFileRoute('/app-save')({
           if (typeof converted === 'string') {
             content = converted
             if (!storedArticle && converted) {
-              articleMarkdown = truncateRendered(converted, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
+              const cut = (article: string) => truncateRendered(article, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
+              articleMarkdown = (await settleNote({ markdown: converted, html: extractedHtml, owner }, cut)) ?? cut(withoutSpots(converted))
               articlePending = false
             }
           } else {
@@ -157,34 +160,41 @@ export const Route = createFileRoute('/app-save')({
         if (heldArticle && (!content || extractionStatus === 'failed')) {
           content = heldArticle
           extractionStatus = 'ok'
+          extractedHtml = null
         }
 
         const { deriveExtractionState, renderCapture } = await import('../lib/captureTemplate')
-        const { markdown, filename, usedFallback } = renderCapture(
-          template,
-          {
-            title: item.title ?? '',
-            url: item.url ?? '',
-            source: feed?.title ?? '',
-            published,
-            why,
-            savedAt: savedAt.toISOString(),
-            content,
-            extraction: deriveExtractionState({
-              extractionStatus,
-              hasUrl: Boolean(item.url),
-              content,
-            }),
-          },
-          savedAt,
-        )
+        const capture = (article: string) =>
+          renderCapture(
+            template,
+            {
+              title: item.title ?? '',
+              url: item.url ?? '',
+              source: feed?.title ?? '',
+              published,
+              why,
+              savedAt: savedAt.toISOString(),
+              content: article,
+              extraction: deriveExtractionState({
+                extractionStatus,
+                hasUrl: Boolean(item.url),
+                content: article,
+              }),
+            },
+            savedAt,
+          )
+        const { filename, usedFallback } = capture(content)
 
         // The stored snapshot has to fit the field it is stored in. Now that
         // the default template carries {{content}}, a long article renders past
         // the cap, and Payload's maxLength failure is a 500 ON THE SAVE — the
         // one outcome this route promises cannot happen. Same constant, same
         // function, as the read-time render in GET /app-outbox.
-        const rendered = truncateRendered(markdown, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
+        const render = (article: string) =>
+          truncateRendered(capture(article).markdown, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
+        // This snapshot waits for no worker: when none is free, its article goes in the safest form.
+        const rendered =
+          (await settleNote({ markdown: content, html: extractedHtml, owner }, render)) ?? render(withoutSpots(content))
 
         // `suggestedFilename` is FROZEN at the first save and is the one field
         // an edit must not touch. It is rendered from `new Date()`, so

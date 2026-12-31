@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
-import { convertArticleHtml, truncateRendered } from './articleToMarkdown'
+import { conversionStoppedNote, convertArticleHtml, convertArticleToWords, truncateRendered } from './articleToMarkdown'
+import { extractFromHtml } from './extractFromHtml'
 
 const fixture = (name: string) =>
   readFileSync(fileURLToPath(new URL(`./__fixtures__/${name}`, import.meta.url)), 'utf8')
@@ -668,4 +669,151 @@ describe('truncateRendered: a long run of backticks that is not a fence', () => 
     expect(out.endsWith('[Truncated. Full article at https://example.com/a]')).toBe(true)
     expect(ms).toBeLessThan(ONE_PASS_MS)
   }, 60_000)
+})
+
+describe('convertArticleHtml: the words of an article stay words', () => {
+  it.each([
+    ['<p>Use &lt;img src=x&gt; or &lt;/p&gt; here</p>', 'Use \\<img src=x> or \\</p> here'],
+    ['<p>&lt;!-- a --&gt;</p>', '\\<!-- a -->'],
+    ['<p>&lt;<span>img src=x&gt;</span></p>', '\\<img src=x>'],
+    ['<p>1 &lt; 2 and a &lt;3</p>', '1 < 2 and a <3'],
+    ['<p>Use <code>&lt;img&gt;</code></p>', 'Use `<img>`'],
+    ['<pre>&lt;img&gt;</pre>', '```\n<img>\n```'],
+  ])('%s', (html, markdown) => {
+    expect(convertArticleHtml(html).trim()).toBe(markdown)
+  })
+})
+
+describe('convertArticleHtml: links', () => {
+  it.each(['https://example.com/a', 'http://example.com/a', 'mailto:a@example.com', 'tel:+100', '/a', '#a'])('keeps %s', (href) => {
+    expect(convertArticleHtml(`<p><a href="${href}">words</a></p>`)).toBe(`[words](${href})`)
+  })
+
+  it.each([
+    'https://example.com/a?b=1&amp;c=2',
+    'https://example.com/?a=1&amp;copy=2',
+    'a?to=b&amp;colon;c',
+    'https://example.com/a_(b)',
+  ])('keeps the address of %s', (href) => {
+    const address = href.replaceAll('&amp;', '&').replace(/[()]/g, '\\$&')
+    expect(convertArticleHtml(`<p><a href="${href}">words</a></p>`)).toBe(`[words](${address})`)
+  })
+
+  // A note reads an address once more: it decodes entities, drops the backslash before
+  // punctuation, and trims spaces. So the scheme is judged as the note will read it.
+  it.each([
+    'javascript:a',
+    ' java&#10;script:a',
+    '&#1;JavaScript:a',
+    'data:text/html,a',
+    'file:///a',
+    'other-app://a',
+    '&#xA0;other-app://a',
+    '&#x202F;other-app://a',
+    '&#x2007;other-app://a',
+    'other-app\\://a',
+    'other-app&amp;colon;//a',
+    'other-app&amp;#58;//a',
+    '&amp;#x6f;ther-app://a',
+    'other&amp;Tab;-app&amp;NewLine;://a',
+    'other-app&amp;co&#10;lon;//a',
+    'other-app&amp;#5&#10;8;//a',
+    'other-app&amp;#x&#9;3a;//a',
+    '&amp;#11&#13;1;ther-app://a',
+    'other&amp;T&#10;ab;-app://a',
+    'other-app&amp;&#1;c&#2;o&#127;lon;//a',
+    'other-app&amp;co&#10;lon;//a b',
+  ])(
+    'keeps only the words of %s',
+    (href) => {
+      expect(convertArticleHtml(`<p>one <a href="${href}">two <em>three</em></a></p>`)).toBe('one two _three_')
+    },
+  )
+
+  it('keeps only the words of a link to an app when the page has a base address no link can resolve against', () => {
+    const words = 'A paragraph of plain words, long enough to be read as the text of the article itself. '.repeat(6)
+    const page = `<html><head><title>A</title><base href="data:,"></head><body><article><h1>A</h1><p>${words}<a href="other-app&amp;co&#10;lon;//a">two</a></p></article></body></html>`
+    const extracted = extractFromHtml(page, 'https://example.com/a')
+    if (extracted.status !== 'ok') throw new Error(`the page was not read: ${extracted.status}`)
+    expect(extracted.html).toContain('<a href=')
+    expect(convertArticleHtml(extracted.html).trim()).toBe(`${words}two`)
+  })
+
+  it.each([
+    ['A "quoted" (and bracketed) title', 'A \\"quoted\\" (and bracketed) title'],
+    ['[PDF] 1 < 2 & more', '[PDF] 1 < 2 & more'],
+    ['a \\ b', 'a \\\\ b'],
+    ['a \\") <b>c</b>', 'a \\\\\\") \\<b>c\\</b>'],
+    ['a [b](/c)', 'a [b]\\(/c)'],
+    ['a `b', 'a \\`b'],
+    ['a\n  - b\r\n\r\n# c', 'a - b # c'],
+  ])('keeps the title %j as the title of its link', (title, markdown) => {
+    const attribute = title.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('\r', '&#13;')
+    expect(convertArticleHtml(`<p><a href="/a" title="${attribute}">words</a></p>`)).toBe(`[words](/a "${markdown}")`)
+  })
+
+  it('keeps a tag or a link in a title as words when the link is around whole paragraphs', () => {
+    const md = convertArticleHtml('<a href="/a" title="<b>c</b> [d](/e)"><p>one</p><p>two</p></a>')
+    expect(md).toBe('[\n\none\n\ntwo\n\n](/a "\\<b>c\\</b> [d]\\(/e)")')
+  })
+
+  it('keeps code after a link around whole paragraphs as code', () => {
+    const md = convertArticleHtml('<a href="/a?`" title="`"><p>one</p><p>two</p></a><p><code>&lt;b&gt;</code></p>')
+    expect(md).toBe('[\n\none\n\ntwo\n\n](/a?\\` "\\`")\n\n`<b>`')
+  })
+
+  it.each([
+    ['/a\\)b', '/a\\\\\\)b'],
+    ['/a\\<b\\>', '/a\\\\\\<b\\\\\\>'],
+    ['/a&#13;&#10;&#9;b', '/ab'],
+    ['https://example.com/a&#xA0;b', '<https://example.com/a b>'],
+    ['/a?`b', '/a?\\`b'],
+    ['a b', 'a%20b'],
+    ['?a: b', '?a:%20b'],
+    ['!a: b', '!a:%20b'],
+    ['#a b', '<#a b>'],
+    ['a b:c', 'a%20b:c'],
+    ['a%20b:c', 'a%20b:c'],
+  ])('keeps the whole address of %j inside its link', (href, address) => {
+    expect(convertArticleHtml(`<p><a href="${href}">words</a></p>`)).toBe(`[words](${address})`)
+  })
+})
+
+describe('convertArticleToWords', () => {
+  it.each([
+    ['a tag', '<p>Use &lt;b&gt;, 1 &lt; 2</p>', 'Use &lt;b>, 1 &lt; 2'],
+    ['code', '<p>Use <code>a_b&lt;T&gt; `x` [0]</code>.</p>', 'Use a\\_b&lt;T> &#96;x&#96; &#91;0&#93;.'],
+    ['a code block', '<p>a</p><pre>if (x) {\n    &lt;b&gt;\n\n# y\r- z\n}\n</pre>', 'a\n\nif (x) {  \n&lt;b>  \n  \n\\# y  \n\\- z  \n}'],
+    ['a code block in a list', '<ul><li>a<pre>b\nc</pre></li></ul>', '-   a\n    \n    b  \n    c'],
+    ['a bar in a table', '<table><tr><th>a</th></tr><tr><td><code>b | c</code></td></tr></table>', '| a |\n| --- |\n| b \\| c |'],
+    ['an entity that was written out', '<p>&amp;lt; is Q&amp;A</p>', '&amp;lt; is Q&A'],
+    ['a mark that would start a block', '<p>&nbsp;> a<br> - b</p><p><del>~~c</del></p>', '\\> a  \n\\- b\n\n~\\~~c~'],
+    ['headings, emphasis and lists', '<h2>a <em>b</em></h2><ol><li><strong>c</strong></li></ol>', '## a _b_\n\n1.  **c**'],
+    ['a link', '<p><a href="/a (b)?c=[d]" title="&quot;e&quot; &lt;f&gt;">g [h](/i)</a></p>', '[g &#91;h&#93;(/i)](/a%20%28b%29?c=%5Bd%5D "&quot;e&quot; &lt;f>")'],
+    ['a link after an exclamation mark', '<p>a!<a href="/b">c</a>! d</p>', 'a&#33;[c](/b)! d'],
+    ['a link with another scheme', '<p><a href="data:a">b</a> <a href="dat&amp;#97;:a">c</a></p>', 'b c'],
+    ['a link with no words', '<p>a <a href="/b"><img src="c.png"></a></p>', 'a'],
+  ])('%s', (_name, html, markdown) => {
+    expect(convertArticleToWords(html).trim()).toBe(markdown)
+  })
+
+  it('answers for any input', () => {
+    expect(convertArticleToWords(`${'<div>'.repeat(2000)}x`)).toBe('')
+    expect(convertArticleToWords(undefined as unknown as string)).toBe('')
+    expect(convertArticleToWords(' ')).toBe('')
+  })
+
+  it('takes a long article in one pass', async () => {
+    const html = '<p>a <code>&lt;b&gt;</code> <a href="/c">d</a></p>'.repeat(4_000)
+    expect(await cpuMs(() => convertArticleToWords(html))).toBeLessThan(ONE_PASS_MS)
+  })
+})
+
+describe('the source address in a marker', () => {
+  it('ends no bracket and starts no tag', () => {
+    const url = 'https://example.com/a](b)<c>'
+    const address = 'https://example.com/a%5D(b)%3Cc%3E'
+    expect(conversionStoppedNote(url)).toBe(`[This article could not be converted. Full article at ${address}]`)
+    expect(truncateRendered('a'.repeat(300), 200, url)).toContain(`\n\n[Truncated. Full article at ${address}]`)
+  })
 })
