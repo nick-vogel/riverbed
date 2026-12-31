@@ -221,7 +221,14 @@ await page.click('[data-testid="move-folder-trigger"]')
 await page.click('[data-testid="move-folder-new"]')
 await sleep(200)
 await page.fill('[data-testid="new-folder-input"]', 'Created via Menu')
-await page.click('[data-testid="confirm-new-folder"]')
+const fieldsOf = (docs) => [...new Set((docs ?? []).flatMap((d) => Object.keys(d ?? {})))].sort().join()
+const readerFolders = await waitForResponseOrNull(
+  (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/folders',
+  () => page.click('[data-testid="confirm-new-folder"]'),
+  'folder list after New folder',
+)
+const readerFolderFields = fieldsOf((await readerFolders?.json().catch(() => null))?.docs)
+assert(readerFolderFields === 'id,name', `sidebar: the reader's folder list comes with names alone (${readerFolderFields})`)
 await sleep(500)
 const subAAfterNewFolder = await ctx.request.get(`${BASE}/api/subscriptions/${subA.id}?depth=1`).then((r) => r.json())
 assert(
@@ -326,12 +333,13 @@ page.off('response', notePanelRead)
 
 // ---- the panel's reads carry what it shows and no more (riverbed#132) ----
 const readBody = async (path) => (await panelReads.get(path)?.body) ?? {}
-const fieldsOf = (docs) => [...new Set((docs ?? []).flatMap((d) => Object.keys(d ?? {})))].sort().join()
 const { docs: subDocs } = await readBody('/api/subscriptions')
 const { docs: folderDocs } = await readBody('/api/folders')
 const countsRead = await readBody('/app-reader/unread')
 assert(fieldsOf(folderDocs) === 'id,name', `panel: a folder comes with its name alone (${fieldsOf(folderDocs)})`)
 assert(fieldsOf(subDocs) === 'feed,folder,id,title', `panel: a subscription comes with what its row shows (${fieldsOf(subDocs)})`)
+const subFolderFields = fieldsOf(subDocs?.map((s) => s.folder))
+assert(subFolderFields === 'id,name', `panel: a subscription's folder comes with its name alone (${subFolderFields})`)
 const feedFields = fieldsOf(subDocs?.map((s) => s.feed)).split(',')
 assert(
   !['canonicalUrl', 'etag', 'nextDueAt', 'updatedAt'].some((f) => feedFields.includes(f)),
