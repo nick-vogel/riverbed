@@ -29,7 +29,6 @@
 // delegated: see src/lib/op.test.ts, which this gate runs as case 6. A
 // JavaScript-disabled page load cannot distinguish a guarded accessor from an
 // unguarded one, because with JS off no client code runs either way.
-import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -40,6 +39,7 @@ import ts from 'typescript'
 import { emptyCrossRunState } from './_fixture-cleanup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
+import { runToExit } from './lib/run-child.mjs'
 
 // Run in THIS checkout, whatever directory the caller is standing in. Must come
 // before any relative path or spawned child. See lib/repo-root.mjs.
@@ -329,8 +329,8 @@ assert(
 // empty or fully-skipped file exits 0 and would otherwise report green for a
 // guard nothing exercised.
 {
-  const vitest = spawnSync('npx', ['vitest', 'run', 'src/lib/op.test.ts'], { stdio: 'pipe', encoding: 'utf8' })
-  const output = (vitest.stdout || '') + (vitest.stderr || '')
+  const vitest = await runToExit('npx', ['vitest', 'run', 'src/lib/op.test.ts'])
+  const output = vitest.stdout + vitest.stderr
   const summary = output.match(/^\s*Tests\s+(.+)$/m)?.[1] || ''
   const passed = Number(summary.match(/(\d+)\s+passed/)?.[1] || 0)
   const failed = Number(summary.match(/(\d+)\s+failed/)?.[1] || 0)

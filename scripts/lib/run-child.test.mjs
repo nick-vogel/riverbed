@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -167,5 +167,37 @@ process.exit(run.status)`
     writeFileSync(fileOnPath, '')
     process.env.PATH = fileOnPath
     await expect(runToExit('no-such-command', [])).rejects.toMatchObject({ code: 'ENOTDIR' })
+  })
+})
+
+/** Does this source launch a blocking child and, further down, send the app a request? */
+const requestsAfterBlockingChild = (source) => {
+  const code = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n')
+  return /(?<![.\w$])(spawnSync|execSync|execFileSync)\s*\([\s\S]*(?<![.\w$])(fetch|api|health|adminLogin)\s*\(/.test(code)
+}
+
+// Reads source text in file order, so it does not see a request made through a helper
+// of another name, or a blocking child inside a function called later.
+describe('a script that sends requests after running a child', () => {
+  const SCRIPTS_DIR = join(import.meta.dirname, '..')
+
+  it.each([
+    ["spawnSync('node', [])\nawait health(url)", true],
+    ["execSync('node seed.mjs')\ndoc = await api('GET', '/pages')", true],
+    ["await fetch(url)\nspawnSync('node', [])", false],
+    ["await runToExit('node', [])\nawait fetch(url)", false],
+  ])('is recognised by the order of the two: %j', (source, expected) => {
+    expect(requestsAfterBlockingChild(source)).toBe(expected)
+  })
+
+  it('never blocks on that child', () => {
+    const blocking = readdirSync(SCRIPTS_DIR)
+      .filter((f) => f.endsWith('.mjs'))
+      .filter((f) => requestsAfterBlockingChild(readFileSync(join(SCRIPTS_DIR, f), 'utf8')))
+    expect(blocking, 'use runToExit from lib/run-child.mjs').toEqual([])
   })
 })
