@@ -14,6 +14,10 @@ import type { SummaryFolder, SummaryItem } from '@/lib/unreadSummary'
 // layout-shift flash on refresh (AC 24). The client still revalidates on mount,
 // so this data is the initial paint, not the source of truth.
 //
+// The list is only the START of it (riverbed#125): on a slow connection a page with
+// the whole list took longer to answer the first tap. The rest comes with that
+// revalidation.
+//
 // v3 (AC 1-4): the loader passes the URL's ?feed / ?folder scope through here so
 // the first paint is the SCOPED list, not All (scope survives refresh with no
 // All-flash). The sidebar's folders + counts are ALWAYS the unscoped summary
@@ -21,6 +25,8 @@ import type { SummaryFolder, SummaryItem } from '@/lib/unreadSummary'
 // and totalUnread and only swaps `items` for the scoped set. An invalid/unowned
 // scope id is ignored (falls back to All, no error) — the returned `scope`
 // reports the EFFECTIVE scope so the client initializes to match.
+const SEED_ITEMS = 100
+
 type ReaderBootstrap = {
   themeOverride: 'dark' | 'light' | null
   // SSR-seeded reading prefs so the FIRST paint uses the user's real layout +
@@ -28,7 +34,9 @@ type ReaderBootstrap = {
   layout: 'list' | 'grid' | null
   density: 'condensed' | 'comfortable' | 'full' | null
   defaultMode: 'river' | 'triage' | null
-  unread: { folders: SummaryFolder[]; items: SummaryItem[]; totalUnread: number } | null
+  // `cut` says that `items` is only the start of the list. Everything else here
+  // describes the full one.
+  unread: { folders: SummaryFolder[]; items: SummaryItem[]; totalUnread: number; cut: boolean } | null
   // The first probe cursor, issued here so the client never invents one from its
   // own clock (which skews against the server clock that mints `createdAt`).
   // Null only when unauthenticated, where there is no reader to poll.
@@ -121,8 +129,8 @@ export const getReaderBootstrapFn = createServerFn({ method: 'GET' })
 
     // Scoped seed: swap in the scope's items but keep the unscoped folders +
     // totalUnread for the sidebar. The list comes from the SAME query the
-    // client's /app-reader/unread endpoint runs for this scope, so the seed and
-    // the mount revalidation are identical — no reconcile flash.
+    // client's /app-reader/unread endpoint runs for this scope, so the seed is the
+    // start of what the mount revalidation brings — no reconcile flash.
     const scopeItems = 'listScopeItems' in base ? base.listScopeItems : undefined
     const items = effFeed || effFolder ? (scopeItems ?? []) : base.items
     // The cursor comes from the UNSCOPED summary even when the seed is scoped.
@@ -136,7 +144,12 @@ export const getReaderBootstrapFn = createServerFn({ method: 'GET' })
     // from, which is the mismatch the floor exists to close.
     const windowFloor = 'windowFloor' in base ? base.windowFloor : null
 
-    const unread = { folders: base.folders, items, totalUnread: base.totalUnread }
+    const unread = {
+      folders: base.folders,
+      items: items.slice(0, SEED_ITEMS),
+      totalUnread: base.totalUnread,
+      cut: items.length > SEED_ITEMS,
+    }
 
     return { themeOverride, layout, density, defaultMode, unread, allFolders, scope: { feed: effFeed, folder: effFolder }, cursor, windowFloor }
   })

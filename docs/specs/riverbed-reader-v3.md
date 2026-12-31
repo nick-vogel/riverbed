@@ -122,7 +122,7 @@ them live.
    in the All-scoped SSR seed (recent enough to be in All's first paint) but belongs to
    a DIFFERENT feed is absent from the scoped HTML — so the negative assertion can't
    pass vacuously. The existing FOUC gate (v2 AC 24) stays green.
-4. Unscoped `/reader` still SSR-loads All exactly as today; an invalid/stale
+4. Unscoped `/reader` still SSR-loads All, at most its first 100 articles (riverbed#125); an invalid/stale
    `?feed`/`?folder` id (nonexistent, or not owned by the user) falls back to All
    without an error surface. Check: gate case (bad id → All label, no error) +
    full-suite regression.
