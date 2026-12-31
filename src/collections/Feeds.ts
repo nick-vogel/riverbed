@@ -193,4 +193,7 @@ export const Feeds: CollectionConfig = {
     beforeDelete: [cascadeOnFeedDelete],
   },
   timestamps: true,
+  // Said out loud, because Payload keeps 100 old copies of each document when this key is
+  // missing. Nothing reads a feed's history, and every poll writes the feed twice.
+  versions: false,
 }

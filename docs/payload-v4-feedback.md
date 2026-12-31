@@ -1255,42 +1255,40 @@ our own stylesheet each passed while the panel was broken, because judging wheth
 wins means reimplementing the cascade. `scripts/gate-admin-fonts.mjs` measures the rendered result
 in a browser instead.
 
-### 22. A versions sidecar collection materializes and grows without a cap for a collection that declares no `versions` key
+### 22. RETRACTED: a collection with no `versions` key keeps history, up to 100 versions per document, and that is documented
 
-**Repro (`4.0.0-canary.27`, `@payloadcms/db-mongodb`):**
+**Corrected 2026-12-30 on `4.0.0-beta.15`** (nick-vogel/riverbed#135). This entry used to say that
+leaving out the `versions` key opts a collection out, that Payload wrote the history anyway, that
+nothing capped it, and that no `versions` endpoint existed. All four were wrong. There is no defect
+to report.
 
-1. Define any collection with no `versions` key in its config (e.g. `RefreshOutcomes`,
-   `PollOutcomes` in this repo).
-2. Write to it repeatedly via `payload.update`.
-3. `mongosh` the database: `db['_<slug>_versions'].countDocuments()`.
+**What Payload does.** A missing key means ON. `false` is the opt-out:
 
-**Expected:** no sidecar collection at all, since the collection opts out of versioning by
-omitting the key.
+- `payload/dist/collections/config/defaults.js`, `addDefaultsToCollectionConfig`:
+  `collection.versions = collection.versions ?? true`.
+- `payload/dist/collections/config/sanitize.js`: `true` becomes `{ drafts: false, maxPerDoc: 100 }`,
+  and `false` deletes the key.
+- `docs/versions/overview.mdx` at the `v4.0.0-beta.15` tag: "Versions are **enabled by default** for
+  every collection (`maxPerDoc: 100`, drafts disabled)."
 
-**Actual:** the sidecar collection exists and gains a row on every `payload.update`, with no cap.
-Measured on this repo's dev database: `refresh-outcomes` holds 2 live parent rows against 65 rows
-in `_refresh-outcomes_versions`, and every other collection we checked (`_feeds_versions`,
-`_items_versions`, `_dots-seen_versions`) shows the same pattern. `node_modules/payload/dist/
-collections/config/sanitize.js` sets `maxPerDoc = 100` and trims older versions down to it, but
-only inside the branch gated on `if (sanitized.versions)` — a falsy `versions` key skips both the
-row-writing decision AND the cap, yet the row still gets written elsewhere in the write path. So
-the collection is versioned in effect (the sidecar fills up) without being versioned in the config
-(no cap ever applies, and no `/api/<slug>/versions` endpoint is registered, so nothing can be read
-or pruned through the API either).
+The published `4.0.0-canary.27` package, which the old text was written against, has the same
+default and the same cap. The old text read the `if (sanitized.versions)` branch in `sanitize.js`
+and missed that `defaults.js` had already set the value.
 
-**Impact:** low correctness/security risk (the sidecar carries a superset of the same data, no new
-exposure), but unbounded growth on a collection written at a fixed cadence is a real storage
-concern over time — a singleton row like `PollOutcomes`, written every ~15 minutes, accrues
-roughly 2 sidecar rows per write with no ceiling and no API-level way to trim it.
+**Repro (`payload@4.0.0-beta.15`, `@payloadcms/db-mongodb@4.0.0-beta.15`, MongoDB 7.0.37):**
 
-**Workaround:** none found via the public API (no `versions` endpoint exists to prune from). A
-direct Mongo `deleteMany` against the sidecar collection, scoped to a retention window, is the
-only lever we found.
+1. Define a collection with no `versions` key, and update one document more than 100 times.
+2. `db['_<slug>_versions'].countDocuments({ parent: <id> })` stays at 100. Each update inserts one
+   row, looks up the row past the cap and deletes it.
+3. `GET /api/<slug>/versions` answers an admin with 200.
+4. Set `versions: false`. An update adds no row, and the same request answers 404.
 
-**Suggestion for Payload:** either skip creating/writing the sidecar entirely when `versions` is
-omitted or `false`, or apply the same `maxPerDoc` cap unconditionally regardless of the `versions`
-key's truthiness, so "no `versions` key" reliably means "no versioning overhead" rather than
-"versioning overhead with no cap and no accessor".
+The 65 rows for 2 documents that the old text measured are under the cap of 100 for each document.
+
+**What to know before you turn it off.** Payload deletes a document's versions with the document
+only while the collection has versions on (`if (collectionConfig.versions)` in `deleteByID.js` and
+`delete.js`). After `versions: false`, the rows already stored stay until somebody drops the
+`_<slug>_versions` collection by hand.
 
 ### 23. `@payloadcms/drizzle` imports `pg` but declares only `@types/pg`, so the app has to provide it
 

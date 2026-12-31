@@ -137,4 +137,6 @@ export const Items: CollectionConfig = {
     { fields: ['feed', 'createdAt'] },
   ],
   timestamps: true,
+  // Nothing reads an item's history. A missing key means ON (see `Feeds`).
+  versions: false,
 }

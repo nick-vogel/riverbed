@@ -274,8 +274,8 @@ export const cleanupFixtures = async ({ feeds, users } = {}) => {
       }
     }
 
-    // Payload keeps a version row per document; without this the drafts history
-    // outlives every fixture it described and grows without bound. The set is
+    // Payload keeps version rows per document, and an older database holds them for feeds
+    // and items too; without this the history outlives every fixture it described. The set is
     // `cleanedVersionsCollections()` and is not computed here: which histories
     // exist, and which of them may be deleted by the id of a parent this run is
     // also deleting, are both the taxonomy's facts, with the argument for the

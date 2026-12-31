@@ -1,0 +1,63 @@
+# Pre-PR review: riverbed#135 Every poll writes version history that nothing reads
+
+**Branch:** `riverbed-135-no-machine-history` vs `origin/main` (merge-base `fbb8c4cfe0e599f2ccd58ab9b2abbf75535ad077`, `Merge pull request #97 from nick-vogel/riverbed-96-staging-build`)
+**Reviewed at:** HEAD `65793248285b29d49468d4b28e892610653d420b` (`riverbed#135 Retract feedback entry 22: a missing versions key means on`), clean working tree (0 uncommitted files, 0 untracked files), 8 files total, +156 / -41
+**Reviewed against:** issue `nick-vogel/riverbed#135` ("Every poll writes version history that nothing reads"), PR `nick-vogel/riverbed#137`, `CLAUDE.md`, `.claude/rules/no-test-database.md`, and the global review rules (`comments-must-be-load-bearing`, `tests-can-go-red`, `tests-state-a-rule`, `whole-surface-of-a-change`, `leave-the-code-better`, `nearest-in-repo-precedent`, `test-every-fallback-path`, `measured-claims`). No prior `pre-pr-review-*.md` docs exist for `#135` (`--fresh` run).
+**Date:** 2026-12-30
+**Reviewer:** Gemini through Antigravity (Gemini Neon, high reasoning) + verify pass
+
+## What was verified and how
+
+| Check | Method | Result |
+| --- | --- | --- |
+| Typecheck | `pnpm typecheck` (`tsc --noEmit`) | Pass (exit 0) |
+| Typed lint | `pnpm lint` (`eslint .`) | Pass (exit 0; zero new `void` or `eslint-disable` directives in diff) |
+| Full unit suite | `pnpm test` (`node scripts/with-env.mjs test`) | Pass (168 files, 2,353 tests passed, including `src/collections/versions.test.ts` and `scripts/lib/collection-taxonomy.test.mjs`) |
+| Targeted new test | `pnpm exec vitest run src/collections/versions.test.ts` | Pass (3/3 tests passed in 1.56s) |
+| Payload `buildConfig` default-on vs opt-out | `node --input-type=module` running `buildConfig` from `payload@4.0.0-beta.15` on a collection without `versions` vs `versions: false`, plus inspection of `defaults.js`, `sanitize.js`, `saveVersion.js`, `enforceMaxVersions.js`, `findVersions.js`, `delete.js`, `deleteByID.js`, and `@payloadcms/db-mongodb/dist/createVersion.js` | Pass (missing `versions` resolves to `{"drafts":false,"maxPerDoc":100}`; `versions: false` deletes the key; `findVersions` throws `NotFound` (404) when disabled; `delete`/`deleteByID` skip `deleteCollectionVersions` when disabled; `updatedAt` on version docs is cast as a `Date`) |
+| Live CI run on HEAD `6579324` | `gh run view 52886366342 --repo nick-vogel/riverbed` + job logs for `request (1)` (`163727434398`) and `app` (`163727434074`) | Pass (all 10 jobs green: `typecheck`, `lint`, `unit (1..2)`, `build`, `app`, `request (1..3)`, `checks`; `gate-poll.mjs` passed in 14.4s with `subscriptions keep their history (5 rows)` and 0 version rows for 5 feeds, 9 items, and 1 poll-outcome; `gate-version-orphans.mjs`, `access-matrix.mjs`, and `check-indexes.mjs` all passed) |
+| Whole-surface version & taxonomy audit | `git grep` across `src/` and `scripts/` for `versions`, `_versions`, `findVersions`, `findVersionByID`, `restoreVersion`, `countVersions`, `collection-taxonomy`, `COLLECTIONS`, and all `feeds`/`poll-outcomes` write paths | Pass (zero application callers read version history of feeds, items, or poll outcomes; all cleanup tools and `residue-categories.mjs` treat `versions: 'old-rows'` as truthy so legacy rows still sweep while absent collections skip cleanly; `src/payload-types.ts` and `src/importMap.js` unaffected because `drafts` was already `false`) |
+| PR #137 acceptance criteria & `measured-claims` check | Inspected PR #137 body against issue #135 ACs 4 and 5 and `src/lib/pollFeeds.ts` / `src/lib/pollOutcome.ts` / Payload `enforceMaxVersions.js` | Pass (command deltas of 12 and 14 match 2 feed writes x 3 + 2 poll-outcome writes x 3 + 1 item insert x 2, explicitly scoped with ceilings; one-time `mongosh` clean-up has a 20-minute recency guard and PR deletes nothing) |
+| Em-dash & ASCII hygiene | `node scripts/gate-emdash-oracle.mjs` + filtered diff scan (`grep -E '^\+'` for non-ASCII) | Pass (10/10 oracle legs passed; all added lines across all 8 files are pure ASCII) |
+| Local live-Mongo gates (`gate-poll`, `gate-version-orphans`, etc.) | Not run locally | Do not start local infrastructure per Phase 3; already executed against real MongoDB 7 on HEAD `6579324` in CI run `52886366342` (`app` and `request (1..3)` jobs) |
+| Phase 4.5 base-checkout execution of `versions.test.ts` | Not executed in a `$BASE` worktree; verified via `git show "$BASE":...` + direct `buildConfig` check | Non-Claude review runs do not call `git worktree add`; inspected `$BASE` versions of `Feeds.ts`, `Items.ts`, `PollOutcomes.ts`, and `collection-taxonomy.mjs` via `git show` and confirmed Payload's `buildConfig` resolves omitted `versions` to truthy `{ drafts: false, maxPerDoc: 100 }`, making tests 1 and 2 red at `$BASE` |
+
+**Overall:** Every acceptance criterion in issue `nick-vogel/riverbed#135` holds across both commits (`dbfffb99b14e0ad6c77618748295673f5a144fca` and `65793248285b29d49468d4b28e892610653d420b`) and PR `#137`. `feeds`, `items`, and `poll-outcomes` declare `versions: false`, every other app collection keeps version history on (preserving account-deletion cleanup of old user-data rows), `scripts/lib/collection-taxonomy.mjs` marks the three as `versions: 'old-rows'` so cleanup tools still sweep pre-existing databases without breaking fresh ones, `src/collections/versions.test.ts` pins both the config and the taxonomy, `scripts/gate-poll.mjs` proves create and update on all three leave zero version rows on real MongoDB (with `subscriptions` as the positive control), and entry 22 of `docs/payload-v4-feedback.md` is accurately retracted against the installed `payload@4.0.0-beta.15` source. Local typecheck, lint, full unit suite (168 files, 2,353 tests), and full CI run `52886366342` all pass with zero Confirmed defects. The branch is ready to open / merge its PR as-is.
+
+## Confirmed Issues
+
+None.
+
+## Needs Further Investigation
+
+None.
+
+## Reviewed and Dismissed
+
+- `src/collections/versions.test.ts:50-58` (`matches what the cleanup tools are told` would pass green if run unchanged against `$BASE`) - not a tautology or removal test; it cross-checks two independent sources (`payload.config.ts` built by Payload vs `COLLECTIONS` in `scripts/lib/collection-taxonomy.mjs`) and passes at `$BASE` only because both files agreed on all 18 collections there. Reverting either side alone (for example keeping `collection-taxonomy.mjs` at `$BASE` while the collections have `versions: false`, or setting `versions: false` in the taxonomy and silently dropping legacy cleanup) turns it red immediately. Mirrors the accepted cross-check pattern in `src/lib/accountDelete.test.ts:149-151`.
+- `src/collections/versions.test.ts:23-48` (`is off for the three collections the poller writes` and `stays on for every other collection` look superficially like absence checks) - not removal tests under `tautology-audit.md`; in Payload v4, omitting `versions` silently re-enables 100-version history (`defaults.js:128`), and turning `versions` off on a user-data collection silently breaks account-deletion removal of old version rows (`delete.js:234,336`, `deleteByID.js:136`). Both tests guard live runtime invariants explicitly required by issue `#135` ACs 1 and 3.
+- `scripts/lib/collection-taxonomy.mjs:99,102,232` (`versions: 'old-rows'` on `feeds`, `items`, and `poll-outcomes`) - `'old-rows'` is truthy in JavaScript, so `collectionNames()`, `reasonFor()`, `versionsCollections()`, `cleanedVersionsCollections()`, `crossRunCollections()`, `scripts/purge-gate-residue.mjs`, `scripts/_fixture-cleanup.mjs`, `scripts/lib/residue-categories.mjs`, and `scripts/gate-version-orphans.mjs` all keep sweeping legacy rows when those collections exist while cleanly skipping them (`!present.has(coll)`) on fresh databases.
+- `scripts/gate-poll.mjs:135-141,299-334` (pre-existing version rows on an older database and create+update coverage) - emptying `poll-outcomes` before run 1 ensures run 1 exercises `create` (minting a fresh `_id` that cannot collide with pre-existing `_poll-outcomes_versions` rows) and runs 2 to 6 exercise `update`; feeds are created via `addFeed`/`POST /feeds` and updated via `patchFeed`/`runCron`; items are created by polling and updated by the admin `PATCH /items/:id` at line 305; `historyRows` matches strictly on the newly created parent IDs, and `subscriptions` provides a live positive control (`5 rows` in CI).
+- `src/collections/Feeds.ts:196-197` ("every poll writes the feed twice") - verified in `src/lib/pollFeeds.ts`: `fetchAndPersistFeed` updates the feed at line 311 (fetch observation) and `pollOne`'s `record()` updates it again at line 595 (scheduling bookkeeping).
+- `docs/payload-v4-feedback.md:1258-1291` (retraction of entry 22) - every cited file path, line, and behaviour (`defaults.js` `collection.versions ?? true`, `sanitize.js` `maxPerDoc: 100` and `delete sanitized.versions`, `findVersions.js` 404 when disabled, `saveVersion.js` + `enforceMaxVersions.js` insert-find-delete at cap, `delete.js` and `deleteByID.js` `if (collectionConfig.versions)`) matches the installed `payload@4.0.0-beta.15` package.
+- `src/payload-types.ts` and `src/importMap.js` left unchanged - verified in `payload/dist/collections/config/sanitize.js:264-289`: `versions: true` sets `drafts: false` and adds no `_status` or version fields to the collection schema, so changing to `versions: false` changes neither generated types nor the admin import map.
+- PR `#137` one-time `mongosh` clean-up guard (`+(...updatedAt ?? 0)`) - verified in `node_modules/payload/dist/versions/buildCollectionFields.js:27-32` and `node_modules/@payloadcms/db-mongodb/dist/createVersion.js` that `updatedAt` is declared `type: 'date'` and transformed to a BSON `Date` on write, so unary `+` evaluates to epoch milliseconds rather than `NaN`.
+
+## Minor / nits
+
+- `src/collections/versions.test.ts:12-17` - calls `vi.stubEnv('MONGODB_URL', ...)` in `beforeAll` without a matching `afterAll(() => vi.unstubAllEnvs())`. Every other `vi.stubEnv` test in `src/lib/` (`authCodeLimit.test.ts`, `feedFetcher.test.ts`, `op.test.ts`, `waitlistEmail.test.ts`) unstubs in teardown (noted in `feedFetcherRebind.test.ts:112-114`). Benign today because `vitest.config.ts` keeps Vitest's default `isolate: true`.
+- `scripts/gate-poll.mjs:313` - `idsIn` fetches full documents (`find({}).toArray()`) from `feeds`, `items`, `poll-outcomes`, and `subscriptions` without a projection (unlike `historyRows` at line 321, which projects `{ parent: 1 }`), and filters `historyRows` with `Array.prototype.includes` instead of a `Set`. Negligible on CI and lane databases (`gate-poll.mjs` ran in 14.4s in CI); only noticeable if run against a large database holding many extracted items.
+
+## Test quality
+
+Tests added: 3 unit tests in `src/collections/versions.test.ts` (plus 8 live-DB assertions in `scripts/gate-poll.mjs`) · green against `$BASE` (assert nothing new): 0 (tests 1 and 2 are red against `$BASE`'s omitted `versions` keys, verified via `git show "$BASE":...` and Payload `buildConfig`; test 3 cross-checks `payload.config` against `collection-taxonomy.mjs` and goes red on any drift between them, so it is a live invariant guard rather than a vacuous check; full base-checkout execution was not run because non-Claude reviews do not call `git worktree add`) · tautology / removal shapes found: 0. `src/collections/versions.test.ts` includes the `WHAT THIS CANNOT OBSERVE.` block required by `.claude/rules/no-test-database.md` pointing at `scripts/gate-poll.mjs`, and `scripts/gate-poll.mjs` includes a live positive control (`subscriptions`).
+
+## Before opening the PR
+
+- **CI readiness:** `pnpm typecheck`, `pnpm lint`, `pnpm test` (168 files, 2,353 tests), `node scripts/gate-emdash-oracle.mjs`, and full GitHub Actions CI run `52886366342` on HEAD `6579324` (`typecheck`, `lint`, `unit (1..2)`, `build`, `app`, `request (1..3)`, `checks`) all pass.
+- **Commit hygiene:** Working tree is clean aside from this review doc (`docs/reviews/riverbed-135/pre-pr-review-1.md`); commit it with `riverbed#135 pre-PR review 1` if keeping the review doc on the branch.
+- **Likely reviewer asks:** Follow the staging checklist already written in PR `#137` (confirm poll cycles do not grow the three version collections, verify the admin panel hides Versions on feeds/items while keeping it on saves, and run the one-time `mongosh` clean-up command at least 20 minutes after the release is live).
+
+## Verdict
+
+**Ready to open / merge the PR as-is.** Zero Confirmed defects (0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW) and all `nick-vogel/riverbed#135` acceptance criteria verified.

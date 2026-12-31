@@ -15,6 +15,7 @@ import { MongoClient } from 'mongodb'
 import { onExitCleanupFixtures } from './_fixture-cleanup.mjs'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
 import { atomFeed, pageNaming, serveFeedFixtures } from './lib/feed-fixture.mjs'
+import { collectionNameForSlug, versionsCollectionForSlug } from './lib/collection-taxonomy.mjs'
 import { assert, clearLoginLimits, failures, gateSetup } from './lib/gate-setup.mjs'
 import { mongoUrl, requireLane } from './lib/lane.mjs'
 
@@ -130,6 +131,14 @@ const runCron = async (auth = true) => {
 // before we lean on the route for everything else below)
 const noAuth = await runCron(false)
 assert(noAuth.status === 401 || noAuth.status === 403, `cron route rejects a request with no secret (${noAuth.status})`)
+
+// Empty the one-row cycle record, so that run 1 creates it and the later runs update it.
+{
+  const m = new MongoClient(MONGO)
+  await m.connect()
+  await m.db().collection(collectionNameForSlug('poll-outcomes')).deleteMany({})
+  await m.close()
+}
 
 // Setup: A subscribes to the three reference feeds; B also subscribes to
 // the shared one (AC 14 shared-feed check).
@@ -286,6 +295,43 @@ assert(
   Math.abs(new Date(discoveredAfterReset.nextDueAt).getTime() - discoveredResetExpectedDue) < 3 * 60_000,
   `discovered feed: interval back to the 5-minute override (not the stale backoff) after reset (got ${discoveredAfterReset.nextDueAt})`,
 )
+
+// NO VERSION HISTORY for feeds, items and the cycle record (riverbed#135). The runs above
+// created and updated the feeds and the cycle record, and created the items. The admin
+// edits one item here, for the write that no run makes.
+{
+  const editedTitle = `Gate Poll Edited ${stamp}`
+  const listed = await api('GET', `/items?where[feed][equals]=${shared.feedId}&limit=1`, { token: adminToken })
+  const edited = await api('PATCH', `/items/${listed.json?.docs?.[0]?.id}`, { token: adminToken, body: { title: editedTitle } })
+  assert(edited.json?.doc?.title === editedTitle, `the admin edited one polled item (${edited.status})`)
+
+  const m = new MongoClient(MONGO)
+  await m.connect()
+  const db = m.db()
+  const feedIds = [shared.feedId, conditional.feedId, discovered.feedId, skipId, brokenId].map(String)
+  const idsIn = async (slug, keep) =>
+    (await db.collection(collectionNameForSlug(slug)).find({}).toArray()).filter(keep).map((d) => String(d._id))
+  const written = {
+    feeds: await idsIn('feeds', (d) => feedIds.includes(String(d._id))),
+    items: await idsIn('items', (d) => feedIds.includes(String(d.feed))),
+    'poll-outcomes': await idsIn('poll-outcomes', () => true),
+    subscriptions: await idsIn('subscriptions', (d) => feedIds.includes(String(d.feed))),
+  }
+  const historyRows = async (slug) =>
+    (await db.collection(versionsCollectionForSlug(slug)).find({}, { projection: { parent: 1 } }).toArray()).filter(
+      (row) => written[slug].includes(String(row.parent)),
+    ).length
+  // The control: subscriptions keep their history, so a count that finds nothing there is
+  // a broken count.
+  const control = await historyRows('subscriptions')
+  assert(control >= written.subscriptions.length && control > 0, `subscriptions keep their history (${control} rows)`)
+  for (const slug of ['feeds', 'items', 'poll-outcomes']) {
+    assert(written[slug].length > 0, `${slug}: this gate wrote ${written[slug].length} document(s)`)
+    const rows = await historyRows(slug)
+    assert(rows === 0, `${slug}: those writes left no version row (${rows})`)
+  }
+  await m.close()
+}
 
 await fixture.close()
 await cleanupRun()
