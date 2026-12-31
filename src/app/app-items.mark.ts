@@ -46,20 +46,27 @@ export const applyItemStateAction = async (
   if (!build) return { ok: false, status: 400, error: 'invalid action' }
   const patch = build(new Date().toISOString())
 
-  const item = await payload.findByID({ collection: 'items', id: itemId, depth: 0, overrideAccess: false, req }).catch(() => null)
+  // `select: {}` loads the id alone, because an item can hold a whole article. The
+  // access rule is part of the query, so it does not need the fields it filters on.
+  const item = await payload
+    .findByID({ collection: 'items', id: itemId, depth: 0, select: {}, overrideAccess: false, req })
+    .catch(() => null)
   if (!item) return { ok: false, status: 404, error: 'not found' }
 
   const existing = await payload.find({
     collection: 'item-states',
     where: { and: [{ user: { equals: user.id } }, { item: { equals: itemId } }] },
     limit: 1,
+    depth: 0,
+    pagination: false,
+    select: {},
     overrideAccess: false,
     req,
   })
 
   let doc
   if (existing.docs[0]) {
-    doc = await payload.update({ collection: 'item-states', id: existing.docs[0].id, data: patch, overrideAccess: false, req })
+    doc = await payload.update({ collection: 'item-states', id: existing.docs[0].id, data: patch, depth: 0, overrideAccess: false, req })
   } else {
     // A fresh doc has no prior fields to preserve, so defaulting whatever this
     // action's patch doesn't specify is safe here — unlike the update()
@@ -68,6 +75,7 @@ export const applyItemStateAction = async (
       collection: 'item-states',
       where: { and: [{ user: { equals: user.id } }, { item: { equals: itemId } }] },
       create: { user: user.id, item: itemId, readAt: patch.readAt ?? null },
+      depth: 0,
       overrideAccess: false,
       req,
     })
@@ -75,7 +83,7 @@ export const applyItemStateAction = async (
     // The row the race produced carries the WINNER's `readAt`, so this action's
     // patch still has to be written onto it.
     doc = attempt.recovered
-      ? await payload.update({ collection: 'item-states', id: attempt.doc.id, data: patch, overrideAccess: false, req })
+      ? await payload.update({ collection: 'item-states', id: attempt.doc.id, data: patch, depth: 0, overrideAccess: false, req })
       : attempt.doc
   }
 

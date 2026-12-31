@@ -1,4 +1,4 @@
-import type { CollectionBeforeChangeHook, CollectionConfig } from 'payload'
+import type { CollectionAfterLogoutHook, CollectionBeforeChangeHook, CollectionConfig } from 'payload'
 
 import { adminOrSelf, isAdmin, isAdminUser } from '../../access/roles'
 
@@ -22,6 +22,12 @@ const assignRoleOnCreate: CollectionBeforeChangeHook = async ({ data, operation,
     data.role = 'reader'
   }
   return data
+}
+
+const signOutBetterAuth: CollectionAfterLogoutHook = async ({ req }) => {
+  if (req.user?._strategy !== 'better-auth' || !req.headers) return
+  const { auth } = await import('../../lib/auth')
+  await auth.api.signOut({ headers: req.headers })
 }
 
 export const Users: CollectionConfig = {
@@ -178,6 +184,7 @@ export const Users: CollectionConfig = {
     },
   ],
   hooks: {
+    afterLogout: [signOutBetterAuth],
     beforeChange: [assignRoleOnCreate],
   },
   timestamps: true,

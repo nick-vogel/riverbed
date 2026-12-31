@@ -137,8 +137,8 @@ const resolveIcon = async (siteUrl: string, scope: FetchScope): Promise<Resolved
   // a domain another feed already resolved keeps its icon.
   if (isRedditUrl(siteUrl)) return null
 
-  // The scope is THREADED, not hard-coded. `resolveFeedFavicon` has three
-  // callers and they are not all interactive: the add path and the manual
+  // The scope is THREADED, not hard-coded. The callers of `resolveFeedFavicon`
+  // are not all interactive: the add path, the OPML import and the manual
   // refresh route are, but `resolveMissingFavicons` is a background loop riding
   // the poll cycle. A hard-coded 'interactive' here made the backfill loop
   // exempt from every host-group budget, which is invisible today only because
@@ -183,8 +183,8 @@ export const resolveFeedFavicon = async (
   // records the same rule for the same reason: unsuppressed it is a compile
   // error, cast it is green tests.
   feed: Feed,
-  // REQUIRED, so each of the three callers has to state what it is. Defaulting
-  // it is how the background backfill loop came to claim it was interactive.
+  // REQUIRED, so each caller has to state what it is. Defaulting it is how the
+  // background backfill loop came to claim it was interactive.
   scope: FetchScope,
 ): Promise<void> => {
   let linked = false
@@ -375,16 +375,18 @@ export const revalidateDueDomains = async (payload: Payload): Promise<void> => {
   }
 }
 
-// Backfill favicons for SUBSCRIBED feeds that never got a domain linked. Bulk
-// OPML import resolves favicons inline (addFeedForUser), but the icon fetch is
-// best-effort and, under the load of importing dozens of feeds at once, often
-// fails or times out — so many real feeds end up with no domain and render the
-// RSS fallback until an individual refresh resolves them. This retries one feed
-// at a time (not under bulk load), so the fetch that failed during import
-// usually succeeds. Bounded to K per call and never throws, so it can ride the
-// poll cycle like revalidateDueDomains. A feed whose site genuinely has no
-// favicon stays domain-less, goes to the back of the line, and is asked again
-// once RETRY_MS has passed.
+// Backfill favicons for SUBSCRIBED feeds that never got a domain linked. A single
+// add looks its icon up inline (addFeedForUser), and an OPML import looks all of
+// them up in one pass after its last row (runOpmlImport). Both are best-effort and,
+// under the load of importing dozens of feeds at once, often fail or time out, so
+// many real feeds end up with no domain and render the RSS fallback until an
+// individual refresh resolves them. This retries one feed at a time (not under bulk
+// load), so the fetch that failed during import usually succeeds. It can ask one
+// site at the same time as an import's icon pass: the unique index on `domain` then
+// refuses the second record, and both feeds link the first. Bounded to K per call
+// and never throws, so it can ride the poll cycle like revalidateDueDomains. A feed
+// whose site genuinely has no favicon stays domain-less, goes to the back of the
+// line, and is asked again once RETRY_MS has passed.
 export const resolveMissingFavicons = async (payload: Payload): Promise<number> => {
   try {
     const feedIds = await subscribedFeedIds(payload)

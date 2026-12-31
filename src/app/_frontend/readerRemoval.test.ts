@@ -13,9 +13,8 @@ import {
 // clause rather than the function.
 //
 // Both boundary cases are here on purpose. The spanning case is the one the
-// issue asked to be STATED rather than discovered, and the touching case is the
-// one `isRetirable` in `readerRetirement.ts` already answers, so the two modules
-// would disagree at a pixel if this file did not pin it.
+// issue asked to be STATED rather than discovered, and the touching case is one
+// pixel away from it.
 
 const VIEWPORT_TOP = 500
 
@@ -27,9 +26,7 @@ describe('isFullyAboveViewport', () => {
   })
 
   // INCLUSIVE, and it has to be: a box whose bottom edge is exactly the viewport
-  // top occupies no visible pixel. `isRetirable` reads `bottom <= viewportTop`
-  // for the same reason, and a row the retirement pass judged fully above must
-  // not then be judged on screen by the removal helper it hands the row to.
+  // top occupies no visible pixel.
   it('accepts a box whose bottom edge touches the viewport top', () => {
     expect(isFullyAboveViewport(box('a', 400, VIEWPORT_TOP), VIEWPORT_TOP)).toBe(true)
   })

@@ -39,6 +39,7 @@
 /*
  * Unlayered on purpose: Payload declares these inside `@layer payload-default`,
  * and unlayered declarations beat layered ones regardless of source order.
+ * `src/frontend-base.css` repeats this rule for the public pages.
  */
 :root {
   --font-family-sans: 'Geist Sans', sans-serif;

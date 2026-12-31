@@ -166,20 +166,17 @@ export function ReaderItemList({
           className="grid"
           // allowlist: responsive column template + gap are computed layout values
           //
-          // ⚠ `overflowAnchor: 'none'` IS NOT A TWEAK. AC 28's read-row
-          // retirement removes whole grid rows from ABOVE the viewport and then
-          // holds the anchor card still by its own MEASURED compensation
-          // (`runGridRetirementPass` in `reader.tsx`). Chromium's scroll
-          // anchoring does the same job for free, WebKit implements none at all,
-          // and leaving both in play means the promise "the anchor card holds its
-          // viewport position" is kept by the browser on desktop Chrome and
-          // broken by a full row on every iPhone. Measured on this branch
-          // 2026-08-26 with a 3-column scroller: removing one row moved
-          // `scrollTop` 400 -> 244 with no script writing it under
-          // `overflow-anchor: auto`, and moved the anchor 156px under `none`.
-          // Opting out makes the app's own compensation the only mechanism, so
-          // one engine cannot flatter another's bug, and it is what lets
-          // `gate-retirement.mjs`'s grid anchor assertion discriminate at all.
+          // ⚠ `overflowAnchor: 'none'` IS NOT A TWEAK. When cards ABOVE the
+          // viewport leave, `reader.tsx` holds the first card on screen still by
+          // its own MEASURED correction. Chromium's scroll anchoring does the
+          // same job for free, WebKit implements none at all, and leaving both
+          // in play means that promise is kept by the browser on desktop Chrome
+          // and broken by a full row on every iPhone. Measured 2026-08-26 with a
+          // 3-column scroller: removing one row moved `scrollTop` 400 -> 244 with
+          // no script writing it under `overflow-anchor: auto`, and moved the
+          // anchor 156px under `none`. Opting out makes the app's own correction
+          // the only mechanism, so one engine cannot flatter another's bug, and
+          // it is what lets `gate-retirement.mjs`'s grid check discriminate at all.
           style={{ gridTemplateColumns: gridTemplate, gap: gridGap, overflowAnchor: 'none' }}
         >
           {visibleItems.map((item) => {
