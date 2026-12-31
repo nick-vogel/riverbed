@@ -131,4 +131,6 @@ export const PollOutcomes: CollectionConfig = {
   // `updatedAt` is the "cycle last finished at" answer, since the terminal write
   // is the last thing to touch the row.
   timestamps: true,
+  // Nothing reads an earlier cycle's row. A missing key means ON (see `Feeds`).
+  versions: false,
 }
