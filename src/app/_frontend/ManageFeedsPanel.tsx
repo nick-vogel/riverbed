@@ -36,7 +36,7 @@ function faviconUrlOf(sub: Sub): string | null {
   return domain && typeof domain === 'object' ? (domain.url ?? null) : null
 }
 
-export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
+export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: (leftFeedId?: string) => void }) {
   const [subs, setSubs] = useState<Sub[]>([])
   const [folders, setFolders] = useState<Folder[]>([])
   const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number> | null>(null)
@@ -95,9 +95,10 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
 
   // After any mutation, reload the panel AND let the host (the reader) reconcile
   // its sidebar tree, so a rename/move/unsubscribe shows there immediately.
-  const reload = async () => {
+  // `leftFeedId` is the feed that was just unsubscribed from.
+  const reload = async (leftFeedId?: string) => {
     await refresh()
-    onChanged?.()
+    onChanged?.(leftFeedId)
   }
 
   // Each action starts by clearing what the last one said.
@@ -159,8 +160,9 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     if (leaving.current.has(id)) return
     leaving.current.add(id)
     clearMessages()
+    const feedId = subs.find((s) => s.id === id)?.feed?.id
     const ok = await unsubscribeFeed(id).catch(() => false)
-    if (ok) await reload()
+    if (ok) await reload(feedId === undefined ? undefined : String(feedId))
     else {
       leaving.current.delete(id)
       setError('Unsubscribe did not complete. Try again.')
