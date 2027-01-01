@@ -63,14 +63,14 @@ import { createServer } from 'node:http'
 import { MongoClient, ObjectId } from 'mongodb'
 import { chromium } from 'playwright'
 import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { laneFixturePort, mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
 
 const BUDGET_MS = 5_000
 const ACCEL_WINDOW_MS = 90_000 // the spec's window; used only to bound the wait, never as the assertion
-const FIXTURE_PORT = 39282
+const FIXTURE_PORT = laneFixturePort(39282)
 
 let failures = 0
 const assert = (cond, m) => {

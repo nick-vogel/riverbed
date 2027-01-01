@@ -20,7 +20,7 @@ import { createServer } from 'node:http'
 import { MongoClient, ObjectId } from 'mongodb'
 import { addFeedAndWait, headerCall } from './lib/feed-add.mjs'
 import { assert, clearLoginLimits, failures, gateSetup } from './lib/gate-setup.mjs'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { laneFixturePort, mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const { cookieLogin } = gateSetup({ base: BASE, mailpit: MAILPIT })
@@ -53,7 +53,7 @@ await clearLoginLimits(MONGO)
 // no floor and every item is list-eligible for a new subscriber. A fixture that
 // tripped the floor would hide its own items and fail the mark-all coverage
 // below for a reason that looks nothing like the cause.
-const FIXTURE_PORT = 39281
+const FIXTURE_PORT = laneFixturePort(39281)
 const FIXTURE_ITEMS = 3
 
 const fixtureEntry = (n) => `

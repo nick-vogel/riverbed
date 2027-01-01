@@ -81,6 +81,12 @@ const LANE_SPAN = 199
 const MAILPIT_SMTP_BASE = 1025
 const MAILPIT_WEB_BASE = 8025
 
+/**
+ * How far apart two lanes' fixture ports are. The gates' own ports span 39281 to 39291,
+ * so a step of 20 keeps every gate of every lane on a port of its own.
+ */
+const FIXTURE_LANE_STEP = 20
+
 /** The three values that must be set together or not at all. */
 export const LANE_VARS = ['BASE_URL', 'MAILPIT_URL', 'MONGODB_URL']
 
@@ -289,6 +295,22 @@ function portOf(url) {
 /** The port `mailpitUrl()` resolves to, as a number. */
 export function mailpitPort({ env = process.env } = {}) {
   return portOf(mailpitUrl({ env }))
+}
+
+/** The port a gate serves its fixture feed on in a lane. `port` is the gate's own, kept by the main checkout. */
+export function fixturePortFor(name, port) {
+  return port + laneOffset(name) * FIXTURE_LANE_STEP
+}
+
+/**
+ * `fixturePortFor` for THIS WORKTREE, so two lanes can run one gate at once (riverbed#155).
+ *
+ * Derived, and not a free port from the system: the address is the identity of the feed
+ * document, so the same one on every run reuses that document, and a new one on every run
+ * would leave a feed and its items behind each time.
+ */
+export function laneFixturePort(port) {
+  return fixturePortFor(laneName(), port)
 }
 
 /**
