@@ -13,6 +13,7 @@ import {
   describeHolder,
   laneName,
   laneOf,
+  fixturePortFor,
   laneOffset,
   laneRoot,
   listVars,
@@ -134,6 +135,18 @@ describe('the port derivation', () => {
       expect(mailpitWebPortFor(name)).toBe(8025 + offset)
       expect(mailpitSmtpPortFor(name)).toBe(1025 + offset)
     }
+  })
+
+  // Two lanes that run the same gate each serve their own feed, and no gate of one lane
+  // lands on a port another gate of another lane uses.
+  it('gives each gate of each lane a fixture port of its own', () => {
+    const ports = [39281, 39282, 39284, 39285, 39286, 39288, 39291]
+    expect(ports.map((port) => fixturePortFor('riverbed', port))).toEqual(ports)
+    const lanes = new Map()
+    for (let i = 0; lanes.size < 199; i++) lanes.set(laneOffset(`lane-${i}`), `lane-${i}`)
+    const all = ['riverbed', ...lanes.values()].flatMap((name) => ports.map((port) => fixturePortFor(name, port)))
+    expect(new Set(all).size).toBe(all.length)
+    expect(Math.max(...all)).toBeLessThan(49_152)
   })
 
   // The main checkout keeps the block every document and every running container

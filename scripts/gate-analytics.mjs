@@ -37,7 +37,7 @@ import { MongoClient } from 'mongodb'
 import { chromium } from 'playwright'
 import ts from 'typescript'
 import { emptyCrossRunState } from './_fixture-cleanup.mjs'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { laneFixturePort, mongoUrl, requireLane } from './lib/lane.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
 import { runToExit } from './lib/run-child.mjs'
 
@@ -51,7 +51,7 @@ const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
 }
-const FIXTURE_PORT = 39291
+const FIXTURE_PORT = laneFixturePort(39291)
 
 /**
  * Fallback reader for the beacon target: process env first, then `.env`.

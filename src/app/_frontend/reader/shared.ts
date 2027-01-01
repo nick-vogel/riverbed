@@ -87,7 +87,15 @@ export function relativeTime(iso?: string | null): string {
   if (hr < 24) return `${hr}h`
   const day = Math.floor(hr / 24)
   if (day < 7) return `${day}d`
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return monthAndDay(new Date(iso))
+}
+
+const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+function monthAndDay(date: Date): string {
+  const day = new Date(0)
+  day.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate())
+  if (Number.isNaN(day.getTime())) return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return dayFormat.format(day)
 }
 
 // The opened-article headline. Shared because the reader's sheet and the demo's

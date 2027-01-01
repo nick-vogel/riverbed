@@ -31,11 +31,11 @@ import { MongoClient, ObjectId } from 'mongodb'
 import { chromium } from 'playwright'
 import { onExitCleanupFixtures } from './_fixture-cleanup.mjs'
 import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { laneFixturePort, mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
-const FIXTURE_PORT = 39284
+const FIXTURE_PORT = laneFixturePort(39284)
 
 let failures = 0
 const assert = (cond, m) => {
