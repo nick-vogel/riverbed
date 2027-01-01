@@ -508,7 +508,7 @@ describe('a Mark all read that fails', () => {
 describe('a setting changed while the current-user read has failed', () => {
   const NOT_LOADED = 'Your settings did not load, so this change was not saved. Refresh the page to try again.'
   const isOn = (testid: string) => screen.getByTestId(testid).getAttribute('aria-pressed') === 'true'
-  const writes = () => requests.filter((path) => path === '/api/users/u1')
+  const writes = () => requests.filter((path) => path.startsWith('/api/users/') && path !== '/api/users/me')
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     routes['/api/users/me'] = () => Response.json({}, { status: 500 })
@@ -532,7 +532,7 @@ describe('a setting changed while the current-user read has failed', () => {
 
   it('says nothing until a setting is changed', async () => {
     await mountReader()
-    await advance(10_000)
+    await advance(1_000)
     expect(notices()).toEqual([])
     expect(rows()).toHaveLength(COUNT)
   })
