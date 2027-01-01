@@ -112,8 +112,10 @@ jobs:
 
   # Beside Typecheck since the jobs were split, no longer after it. The lint is
   # type-aware, so it builds a full TypeScript program of its own, and a type error
-  # makes its findings nonsense. When both jobs are red, read Typecheck first: it
-  # has the real message. The rest of the reasoning is in
+  # makes its findings nonsense. ESLint uses TypeScript 5.7.3 and Typecheck runs 7, so
+  # this job checks the code with 5.7.3 first: on code only 7 knows, the lint finds
+  # nothing and says nothing (riverbed#158). When both jobs are red, read Typecheck
+  # first. When only this one is, read its first step. The rest of the reasoning is in
   # docs/specs/riverbed-71-typed-lint.md under "CI", and the measured cost is
   # recorded on #169.
   lint:
@@ -123,6 +125,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
+      - name: Typecheck with the version ESLint uses
+        run: node node_modules/typescript/bin/tsc --noEmit
       - name: Lint
         run: pnpm lint
 
