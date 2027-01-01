@@ -22,6 +22,10 @@ services:
       - riverbed-mongo:/data/db
   mailpit:
     image: axllent/mailpit
+    # Docker's own bridge, which needs no address range. A network per lane used one up,
+    # outlived `pnpm mail:down`, and after about 30 no lane could start a mailbox
+    # (riverbed#153). Mailpit talks to no other container, so it needs no network.
+    network_mode: bridge
     ports:
       - '${MAILPIT_SMTP_PORT:-1025}:1025'
       - '${MAILPIT_WEB_PORT:-8025}:8025'
