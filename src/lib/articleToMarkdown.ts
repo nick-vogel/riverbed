@@ -3,6 +3,7 @@ import type TurndownServiceType from 'turndown'
 
 import { collapseLineBreaks } from './captureTemplate'
 import { cutTo } from './cutText'
+import { withoutBareOther, withoutBareOtherAroundCode } from './noteCheck'
 
 // SERVER-ONLY. Do not import this module from a client bundle.
 //
@@ -243,6 +244,9 @@ service.addRule('fencedPre', {
   },
 })
 
+// On the whole article and not on each text node, because an address can stand in two of them.
+const withWordsForAddresses = (markdown: string): string => withoutBareOtherAroundCode(markdown, '\\:')
+
 // Convert Readability-cleaned article HTML to markdown.
 //
 // TOTAL BY CONTRACT, meaning it must never throw for any input. turndown genuinely
@@ -258,7 +262,7 @@ service.addRule('fencedPre', {
 export const convertArticleHtml = (html: string): string => {
   if (typeof html !== 'string' || html.trim() === '') return ''
   try {
-    return service.turndown(html).replace(NO_BREAK_SPACES, ' ')
+    return withWordsForAddresses(service.turndown(html).replace(NO_BREAK_SPACES, ' '))
   } catch {
     return ''
   }
@@ -312,7 +316,7 @@ plainService.addRule('plainLink', {
 export const convertArticleToWords = (html: string): string => {
   if (typeof html !== 'string' || html.trim() === '') return ''
   try {
-    return plainService.turndown(html).replace(NO_BREAK_SPACES, ' ').replaceAll('<', '&lt;')
+    return withWordsForAddresses(plainService.turndown(html).replace(NO_BREAK_SPACES, ' ').replaceAll('<', '&lt;'))
   } catch {
     return ''
   }
@@ -334,7 +338,7 @@ const boundedUrl = (sourceUrl: string): string => {
   // would seal a lone surrogate mid-marker where nothing downstream can trim it.
   const bounded = url.length > MAX_MARKER_URL ? `${cutTo(url, MAX_MARKER_URL - 1)}…` : url
   // An address holds none of these as they are, and the marker's own brackets stand around it.
-  return bounded.replace(/[<>[\]]/g, encodeURIComponent)
+  return withoutBareOther(bounded, '%3A').replace(/[<>[\]\\]/g, encodeURIComponent)
 }
 
 const buildMarker = (sourceUrl: string): string => `\n\n[Truncated. Full article at ${boundedUrl(sourceUrl)}]`

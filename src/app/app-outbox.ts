@@ -163,7 +163,7 @@ export const Route = createFileRoute('/app-outbox')({
 
         const { truncateRendered } = await import('../lib/articleToMarkdown')
         const { getConvertedMarkdown } = await import('../lib/conversionCache')
-        const { settleNote, settleStoredNote } = await import('../lib/settleNote')
+        const { settleNote, settleStoredNote, settleValues } = await import('../lib/settleNote')
         const { deriveExtractionState, renderCaptureBody } = await import('../lib/captureTemplate')
         const { EXTRACTION_BUDGET_MS } = await import('../lib/boundedExtraction')
         const { extractArticle } = await import('../lib/extraction')
@@ -253,11 +253,10 @@ export const Route = createFileRoute('/app-outbox')({
           const feedId = idOf(item?.feed)
           const feed = feedId ? feedsById.get(feedId) : undefined
 
-          const render = (content: string, extractionStatus: Item['extractionStatus']) => {
+          const values = { title: item?.title ?? '', url: item?.url ?? '', source: feed?.title ?? '' }
+          const render = (content: string, written: typeof values, extractionStatus: Item['extractionStatus']) => {
             const { markdown } = renderCaptureBody(templateDoc?.body, {
-              title: item?.title ?? '',
-              url: item?.url ?? '',
-              source: feed?.title ?? '',
+              ...written,
               published: item?.publishedAt ? new Date(item.publishedAt).toISOString().slice(0, 10) : '',
               why: save.why,
               // From the save's own createdAt, NEVER a fresh Date: `new Date()`
@@ -278,7 +277,8 @@ export const Route = createFileRoute('/app-outbox')({
           // A snapshot can be older than the check, and there is no article to render it from.
           // While the check gets no fair try, the entry waits, as it does for a conversion.
           const asStored = async () => {
-            const settled = await settleStoredNote(save.renderedMarkdown ?? '', render('', 'none'), String(user.id))
+            const bare = settleValues(values, '', (content, written) => render(content, written, 'none'))
+            const settled = await settleStoredNote(save.renderedMarkdown ?? '', bare, String(user.id))
             return settled === undefined ? null : { ...stored, renderedMarkdown: settled || stored.renderedMarkdown }
           }
 
@@ -322,8 +322,8 @@ export const Route = createFileRoute('/app-outbox')({
           if (content === null) return asStored()
 
           const renderedMarkdown = await settleNote(
-            { markdown: content, html: heldArticle ? null : html, owner: String(user.id) },
-            (article) => render(article, heldArticle ? 'ok' : item.extractionStatus),
+            { markdown: content, html: heldArticle ? null : html, owner: String(user.id), values },
+            (article, written) => render(article, written, heldArticle ? 'ok' : item.extractionStatus),
           )
           return renderedMarkdown === undefined ? null : { ...stored, renderedMarkdown }
         }
@@ -345,6 +345,8 @@ export const Route = createFileRoute('/app-outbox')({
 
         const items = []
         for (const save of pending) {
+          // Where every answer is kept, no await below gives way, and the page would hold the server.
+          await new Promise((resolve) => setImmediate(resolve))
           const entry = await renderEntry(save)
           if (entry) items.push(entry)
         }

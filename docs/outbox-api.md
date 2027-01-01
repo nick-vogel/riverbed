@@ -79,10 +79,21 @@ Lists the token owner's **pending** entries (not yet acked). Ordered oldest firs
   carries a header block of plain `key: value` lines followed by the article itself,
   converted to markdown. The header is **not** YAML frontmatter and is deliberately not
   fenced: values are substituted verbatim, so a title containing a colon or a quote
-  stays readable rather than becoming invalid YAML. The one exception is a line break:
-  in the feed-controlled values (title, source, url) a line break collapses to a single
-  space, because the header is line-oriented and a feed could otherwise add header lines
-  your template never wrote. Your why-line and the article content keep their line breaks.
+  stays readable rather than becoming invalid YAML. There are two exceptions, both in the
+  feed-controlled values (title, source, url). A line break collapses to a single space,
+  because the header is line-oriented and a feed could otherwise add header lines your
+  template never wrote. And an HTML tag, or a link to somewhere other than the web, mail or
+  a phone number, is written as words: `a <i> b` in a title arrives as `a &lt;i> b`, which a
+  markdown reader shows as `a <i> b`. Where your template or your why-line has a tag or such
+  a link in the same lines, the other signs of a title or feed name that markdown reads are
+  entities too (`C*` arrives as `C&#42;`), and an address has them as percent signs
+  (`a_b` as `a%5Fb`), which leads to the same page. An address with another scheme is there to
+  be read and is no link, also in an editor that makes links of plain text: where a slash
+  follows the scheme, or the scheme is `file`, its colon is `&#58;` (`file:///a` arrives as
+  `file&#58;///a`), and `%3A` where your template makes a link of it. In the words of an
+  article the same colon has a backslash (`file\:///a`). Code keeps it as it is. A command that
+  makes a link in a formula (`\href`) has `&#92;` for its backslash. Your why-line and the
+  article content keep their line breaks.
 - **`renderedMarkdown` is rendered WHEN YOU POLL, not when the save was made.** Change
   your capture template and the next poll returns already-pending entries in the new
   format, with no need to re-save anything. If the article cannot be loaded at read time

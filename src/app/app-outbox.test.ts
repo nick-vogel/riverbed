@@ -122,6 +122,28 @@ describe('GET /app-outbox: a conversion that is stopped', () => {
     expect(most).toBe(1)
     expect(vi.mocked(runArticleJob).mock.lastCall?.[1].owner).toBe('u1')
   })
+
+  it('lets other work run between two entries when every answer is kept', async () => {
+    const ids = Array.from({ length: 30 }, (_, n) => n)
+    find.mockImplementation(async ({ collection }: { collection: string }) => ({
+      docs: collection === 'saves' ? ids.map(save) : collection === 'items' ? ids.map(item) : [],
+    }))
+    vi.mocked(runArticleJob).mockResolvedValue({ status: 'ok', output: 'text' })
+    await poll()
+
+    let turns = 0
+    let isOver = false
+    const count = (): void => {
+      if (isOver) return
+      turns += 1
+      setImmediate(count)
+    }
+    setImmediate(count)
+    const { items } = await poll()
+    isOver = true
+    expect(items.map((entry) => entry.id)).toEqual(ids.map((n) => `save-${n}`))
+    expect(turns).toBeGreaterThanOrEqual(ids.length)
+  })
 })
 
 describe('GET /app-outbox: code that a reader of the note may not take as code', () => {
@@ -153,12 +175,40 @@ describe('GET /app-outbox: code that a reader of the note may not take as code',
     expect(await notes()).toEqual(['<b>x</b>\n\nb `c* <i>`'])
   })
 
+  it('has the title, the feed name and the address as words, with an article and with none', async () => {
+    const values = { title: 'C* <b>', url: 'https://example.com/a_b', feed: 'feed-1' }
+    const template = '{{title}} {{url}} `d* <i>`\n\n{{source}}\n\n{{content}}'
+    const settled = 'C&#42; &#60;b&#62; https://example.com/a%5Fb `d* <i>`\n\n&#91;x&#93;(data:a)'
+    const rows = async (given: object) => {
+      serve({ saves: [save(1)], items: [{ ...item(1), ...values, ...given }], template })
+      const others = find.getMockImplementation()
+      find.mockImplementation(async (query: { collection: string }) =>
+        query.collection === 'feeds' ? { docs: [{ id: 'feed-1', title: '[x](data:a)' }] } : others?.(query),
+      )
+      return notes()
+    }
+    expect(await rows({ extractedHtml: HTML })).toEqual([`${settled}\n\nb \`c* <i>\``])
+    expect(await rows({ extractionStatus: 'none', extractedHtml: null })).toEqual([`${settled}\n\n`])
+  })
+
+  it('writes out a tag that the title put in a snapshot from an earlier release, where the template has none', async () => {
+    vi.mocked(runArticleJob).mockResolvedValueOnce({ status: 'failed', reason: 'timed out', retryable: false })
+    serve({
+      saves: [{ ...save(1), renderedMarkdown: '# a <b>\n\nbody' }],
+      items: [{ ...item(1), title: 'a <b>', extractedHtml: HTML }],
+      template: '# {{title}}\n\n{{content}}',
+    })
+    expect(await notes()).toEqual(['# a &lt;b>\n\nbody'])
+  })
+
   it('reads a snapshot from an earlier release before it goes out', async () => {
     const old = { ...save(1), renderedMarkdown: '<b>x</b>\n\nhttps://example.com/`<i>`' }
     serve({ saves: [old], items: [] })
     expect(await notes()).toEqual(['&lt;b>x&lt;/b>\n\nhttps://example.com/`&lt;i>`'])
-    serve({ saves: [{ ...old, renderedMarkdown: '<b>x</b>\n\nb `<i>`' }], items: [], template: '<b>x</b>\n\n{{content}}' })
-    expect(await notes()).toEqual(['<b>x</b>\n\nb `<i>`'])
+    serve({ saves: [{ ...old, renderedMarkdown: '<b>x</b>\n\nb `c`' }], items: [], template: '<b>x</b>\n\n{{content}}' })
+    expect(await notes()).toEqual(['<b>x</b>\n\nb `c`'])
+    serve({ saves: [{ ...old, renderedMarkdown: 'a\n\nb `<i>`' }], items: [], template: 'a\n\n{{content}}' })
+    expect(await notes()).toEqual(['a\n\nb `&lt;i>`'])
   })
 
   it('reads the copy of an article that a save kept before it goes out', async () => {
