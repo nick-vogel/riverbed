@@ -64,5 +64,9 @@ export default defineConfig({
     // Linux runner has four cores, so there it uses all of them. GitHub sets
     // `CI=true` on every run.
     maxWorkers: process.env.CI ? 4 : 2,
+    // For the same reason a test gets longer there before it counts as hung. At the
+    // default 5 s, tests that pass alone failed whenever other sessions kept the machine
+    // busy, and each false failure cost another run (riverbed#156). CI keeps the default.
+    testTimeout: process.env.CI ? 5_000 : 20_000,
   },
 })
