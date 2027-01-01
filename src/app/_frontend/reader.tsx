@@ -386,10 +386,13 @@ function removeWithCompensation(
 }
 
 /** The items of one reading scope: a feed, a folder, or everything. */
+const feedIdsIn = (folder: string, folders: FolderRow[]) =>
+  folders.filter((f) => folderKey(f.folderId) === folder).flatMap((f) => f.feeds.map((x) => x.feedId))
+
 function scopedItems(items: UnreadItem[], feed: string | null, folder: string | null, folders: FolderRow[]): UnreadItem[] {
   if (feed) return items.filter((i) => i.feedId === feed)
   if (folder) {
-    const feedIds = new Set(folders.filter((f) => folderKey(f.folderId) === folder).flatMap((f) => f.feeds.map((x) => x.feedId)))
+    const feedIds = new Set(feedIdsIn(folder, folders))
     return items.filter((i) => feedIds.has(i.feedId))
   }
   return items
@@ -529,6 +532,10 @@ function ReaderPage() {
   // from its own clock, which would skew against the server clock that mints
   // `createdAt`.
   const [probeCursor, setProbeCursor] = useState<string | null>(initialCursor ?? null)
+  // The same cursors, kept for Refresh to count arrivals with: the one of the last read of
+  // All, and for a feed the one of its last read since. A read of one feed says nothing
+  // about what arrived in another (riverbed#148).
+  const arrivalCursorsRef = useRef({ all: initialCursor ?? null, byFeed: new Map<string, string>() })
   // The window floor that goes with that cursor. Advanced by the same seam, from
   // the same response, so the pair always describes one read — see
   // `listWindowFloor`. Null is the ordinary case (the read's window held
@@ -1044,8 +1051,9 @@ function ReaderPage() {
   // worked left behind, and `changed` says that one worked since that read was sent.
   const lateMarksRef = useRef(new Map<string, LateMark & { waiting: number; server: boolean; changed: boolean }>())
   const heldBackRef = useRef(new Map<string, UnreadItem>())
-  // The newest Mark all read. A list read that overlapped one cannot be used at all.
-  const markAllRef = useRef<{ running: boolean; settled: Promise<unknown> }>({ running: false, settled: Promise.resolve() })
+  // How many Mark all read were sent, and the ones with no answer yet. A list read that
+  // overlapped one cannot be used at all.
+  const markAllRef = useRef({ sent: 0, running: new Set<Promise<void>>() })
   // Unread rows that a reload nobody asked for put above the screen. The next refresh
   // goes up to them.
   const putAboveRef = useRef(new Set<string>())
@@ -1324,8 +1332,9 @@ function ReaderPage() {
     }
     clearTimeout(listRetryRef.current.timer)
     const claimSidebar = startSidebarRead()
-    const markAll = markAllRef.current
-    const overlapsMarkAll = markAll.running
+    const markAlls = markAllRef.current
+    const markAllsSent = markAlls.sent
+    const overlapsMarkAll = markAlls.running.size > 0
     // The URL is built inside the adapter now; the SEQUENCING stays here,
     // because `loadSeqRef` is this component's state and the fixture adapter
     // must not have to reimplement it.
@@ -1340,8 +1349,8 @@ function ReaderPage() {
         // the await would hand it the pre-read snapshot its own closure captured.
         if (seq !== loadSeqRef.current) return null
         // It may hold every article Mark all read took, or none of them.
-        if (overlapsMarkAll || markAll !== markAllRef.current) {
-          return markAllRef.current.settled.then(() => (seq === loadSeqRef.current ? loadUnread() : null))
+        if (overlapsMarkAll || markAllsSent !== markAlls.sent) {
+          return Promise.all(markAlls.running).then(() => (seq === loadSeqRef.current ? loadUnread() : null))
         }
         // An answer with no list is a failed one, and must not empty the screen.
         if (!Array.isArray(j?.items)) throw new Error('the unread list did not arrive')
@@ -1378,6 +1387,14 @@ function ReaderPage() {
         if (sorted) {
           claimSidebar()
           foldersRef.current = sorted
+        }
+        if (typeof j.cursor === 'string') {
+          const { all, byFeed } = arrivalCursorsRef.current
+          const { cursor } = j
+          const inScope = feed ? [feed] : folder ? feedIdsIn(folder, foldersRef.current) : null
+          arrivalCursorsRef.current = inScope
+            ? { all, byFeed: new Map([...byFeed, ...inScope.map((id) => [id, cursor] as const)]) }
+            : { all: cursor, byFeed: new Map() }
         }
         replaceItems(next, { refresh, restored }, () => {
           setListReads((n) => n + 1)
@@ -1489,7 +1506,7 @@ function ReaderPage() {
   // the scoped Refresh + Mark-all controls in the main toolbar.
   const scopeFeedIds = (): string[] => {
     if (selectedFeed) return [selectedFeed]
-    if (selectedFolder) return folders.filter((f) => folderKey(f.folderId) === selectedFolder).flatMap((f) => f.feeds.map((x) => x.feedId))
+    if (selectedFolder) return feedIdsIn(selectedFolder, folders)
     return folders.flatMap((f) => f.feeds.map((x) => x.feedId))
   }
   const scopeLabel = (): string => {
@@ -1610,8 +1627,12 @@ function ReaderPage() {
     // about this tap rather than about the size of the list.
     const before = new Set(items.map((i) => i.id))
     // The list on screen may be only the start of a longer one, so an article that was
-    // not on it is new only when it arrived after the reader's own cursor.
-    const isNew = (i: UnreadItem) => !before.has(i.id) && (!probeCursor || !i.createdAt || i.createdAt > probeCursor)
+    // not on it is new only when it arrived after the last read of its feed.
+    const cursors = arrivalCursorsRef.current
+    const isNew = (i: UnreadItem) => {
+      const cursor = cursors.byFeed.get(i.feedId) ?? cursors.all
+      return !before.has(i.id) && (!cursor || !i.createdAt || i.createdAt > cursor)
+    }
     // A failed read must not wedge the control. `loadUnread` is a bare
     // fetch-then chain with no catch, so offline, a 502 or a non-JSON body all
     // reject — and without this the `setRefreshing(false)` never runs, the button
@@ -1839,8 +1860,10 @@ function ReaderPage() {
     }
     if (openItem && inScope.has(openItem.feedId)) setOpenItem(null)
     const markPromise = sendMarkAll(scopeBody)
-    const markAll = { running: true, settled: markPromise.then(() => void (markAll.running = false)) }
-    markAllRef.current = markAll
+    const { running } = markAllRef.current
+    const settled: Promise<void> = markPromise.then(() => void running.delete(settled))
+    running.add(settled)
+    markAllRef.current.sent += 1
     // A null answer is handled once, below the toast, whether or not Undo was
     // pressed: Undo only hands over its loading toast.
     let failed = false
@@ -3310,6 +3333,20 @@ function ReaderPage() {
   }
 
   /**
+   * For an Undo that failed: the article is still read, so it leaves the list again when a
+   * list answer brought it back in the meantime (riverbed#148).
+   */
+  const takeOffAgain = (itemId: string) => {
+    if (!itemsRef.current.some((i) => i.id === itemId)) return
+    if (openItemRef.current?.id === itemId) {
+      pendingSheetRemovalRef.current.add(itemId)
+      return
+    }
+    if (selectedIdRef.current === itemId) advanceSelectionPastRemoved(itemId)
+    removeItems([itemId])
+  }
+
+  /**
    * Send a mark or a save, and keep it in `lateMarksRef` for the list answers that may
    * have been read without it.
    */
@@ -3323,6 +3360,7 @@ function ReaderPage() {
       server: Boolean(stateByIdRef.current[itemId]?.readAt),
       changed: false,
     }
+    const hadLeft = late.removed
     const intend = (next: boolean) => {
       late.read = next
       if (!next) late.removed = false
@@ -3338,6 +3376,7 @@ function ReaderPage() {
     }
     if (late.waiting > 0) return outcome
     intend(late.server)
+    if (!outcome.ok && late.read && hadLeft) takeOffAgain(itemId)
     if (!late.changed) lateMarksRef.current.delete(itemId)
     const row = heldBackRef.current.get(itemId)
     heldBackRef.current.delete(itemId)
@@ -3397,7 +3436,9 @@ function ReaderPage() {
         // The feed id is read before any list mutation below removes the row.
         markedFeedId =
           itemsRef.current.find((i) => i.id === itemId)?.feedId ??
-          (openItem?.id === itemId ? openItem.feedId : undefined)
+          (openItem?.id === itemId ? openItem.feedId : undefined) ??
+          // The Undo of a swipe, whose row has left the list.
+          lateMarksRef.current.get(itemId)?.row?.feedId
 
         countDelta = markCountDelta(wasRead, action)
         if (markedFeedId && countDelta !== 0) adjustUnreadCount(markedFeedId, countDelta)
