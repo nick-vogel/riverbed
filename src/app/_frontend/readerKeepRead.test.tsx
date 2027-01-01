@@ -1460,4 +1460,108 @@ describe('a page that carries only the start of the list', () => {
       expect(isDimmed('a1')).toBe(true)
     })
   })
+
+  describe('with an Undo button that knows which article it swiped', () => {
+    const undoOf = (id: string) =>
+      [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')]
+        .find((t) => t.textContent!.includes(`Article ${id}"`))!
+        .querySelector<HTMLElement>('[data-action]')!
+    const last = () => reads[reads.length - 1]
+    /** Every mark waits for its own answer. `ok` applies it on the server, `refuse` does not. */
+    const holdMarks = () => {
+      const held: { ok: () => void; refuse: () => void }[] = []
+      answerMark = (itemId, action) =>
+        new Promise((resolve) =>
+          held.push({
+            ok: () => resolve(applyMark(itemId, action)),
+            refuse: () => resolve(Response.json({ ok: false }, { status: 500 })),
+          }),
+        )
+      return held
+    }
+
+    describe('takes the article off the list when the Undo is refused', () => {
+      it('when Undo is pressed before the swipe has its answer', async () => {
+        await open()
+        const held = holdMarks()
+        await swipeLeft('a1')
+        await click(undoOf('a1'))
+        held[0].ok()
+        await settle()
+        held[1].refuse()
+        await settle()
+        last().fail()
+        await settle()
+        expect(readOnServer.has('a1')).toBe(true)
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
+      })
+
+      it('when Undo is pressed twice', async () => {
+        await open()
+        await swipeLeft('a1')
+        const held = holdMarks()
+        const undo = undoOf('a1')
+        await click(undo)
+        fireEvent.click(undo)
+        reads[0].early()
+        await settle()
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a1'])
+        held[0].refuse()
+        await settle()
+        last().fail()
+        await settle()
+        expect(held).toHaveLength(1)
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
+      })
+
+      it('but not when the swipe itself was refused too, so the server has it unread', async () => {
+        await open()
+        const held = holdMarks()
+        await swipeLeft('a1')
+        await click(undoOf('a1'))
+        held[0].refuse()
+        await settle()
+        held[1].refuse()
+        await settle()
+        last().fail()
+        await settle()
+        expect(readOnServer.has('a1')).toBe(false)
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a1'])
+      })
+    })
+
+    describe('counts the article again in a feed', () => {
+      const ALL_BACK = { all: '60', title: '(30)', feeds: ['30', '30'] }
+      it('when two swipes are undone one after the other', async () => {
+        await open()
+        await click(screen.getByTitle('Outlet 2'))
+        reads[1].late()
+        await settle()
+        await swipeLeft('a1')
+        await swipeLeft('a3')
+        for (const id of ['a3', 'a1']) {
+          await click(undoOf(id))
+          last().late()
+          await settle()
+        }
+        expect(mounted().slice(0, 2)).toEqual(['a1', 'a3'])
+        expect(counts()).toEqual(ALL_BACK)
+      })
+
+      it('when the feed is opened between the swipe and its Undo', async () => {
+        await open()
+        reads[0].late()
+        await settle()
+        await swipeLeft('a1')
+        await click(screen.getByTitle('Outlet 2'))
+        last().late()
+        await settle()
+        await click(undoOf('a1'))
+        last().late()
+        await settle()
+        expect(mounted()[0]).toBe('a1')
+        expect(counts()).toEqual(ALL_BACK)
+      })
+    })
+  })
 })

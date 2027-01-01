@@ -1049,7 +1049,11 @@ function ReaderPage() {
   // to the answer, and the rows it leaves out wait here in case their mark fails.
   // `waiting` counts the requests with no answer, `server` is what the last one that
   // worked left behind, and `changed` says that one worked since that read was sent.
-  const lateMarksRef = useRef(new Map<string, LateMark & { waiting: number; server: boolean; changed: boolean }>())
+  // `hadLeft` says that the article was off the list, or leaving it by a swipe, before one
+  // of the requests with no answer.
+  const lateMarksRef = useRef(
+    new Map<string, LateMark & { waiting: number; server: boolean; changed: boolean; hadLeft: boolean }>(),
+  )
   const heldBackRef = useRef(new Map<string, UnreadItem>())
   // How many Mark all read were sent, and the ones with no answer yet. A list read that
   // overlapped one cannot be used at all.
@@ -3348,9 +3352,14 @@ function ReaderPage() {
 
   /**
    * Send a mark or a save, and keep it in `lateMarksRef` for the list answers that may
-   * have been read without it.
+   * have been read without it. `swiped` is the article an Undo of a swipe brings back.
    */
-  const followMark = async <T extends { ok: boolean }>(itemId: string, read: boolean, send: () => Promise<T>): Promise<T> => {
+  const followMark = async <T extends { ok: boolean }>(
+    itemId: string,
+    read: boolean,
+    send: () => Promise<T>,
+    swiped?: UnreadItem,
+  ): Promise<T> => {
     const known = lateMarksRef.current.get(itemId)
     const late = known ?? {
       row: itemsRef.current.find((i) => i.id === itemId) ?? (openItemRef.current?.id === itemId ? openItemRef.current : undefined),
@@ -3359,8 +3368,10 @@ function ReaderPage() {
       waiting: 0,
       server: Boolean(stateByIdRef.current[itemId]?.readAt),
       changed: false,
+      hadLeft: false,
     }
-    const hadLeft = late.removed
+    late.row ??= swiped
+    late.hadLeft ||= late.removed || swiped !== undefined
     const intend = (next: boolean) => {
       late.read = next
       if (!next) late.removed = false
@@ -3376,7 +3387,8 @@ function ReaderPage() {
     }
     if (late.waiting > 0) return outcome
     intend(late.server)
-    if (!outcome.ok && late.read && hadLeft) takeOffAgain(itemId)
+    if (!outcome.ok && late.read && late.hadLeft) takeOffAgain(itemId)
+    late.hadLeft = false
     if (!late.changed) lateMarksRef.current.delete(itemId)
     const row = heldBackRef.current.get(itemId)
     heldBackRef.current.delete(itemId)
@@ -3399,7 +3411,7 @@ function ReaderPage() {
   // The sheet branch defers (AC 15) and the swipe branch removes nothing at all,
   // leaving that to `finishExit`, which carries the advance for the swipe path.
   // See `advanceSelectionPastRemoved`.
-  const mark = async (itemId: string, action: MarkAction, source: 'manual' | 'auto' = 'manual') => {
+  const mark = async (itemId: string, action: MarkAction, source: 'manual' | 'auto' = 'manual', swiped?: UnreadItem) => {
     // KEY is route + entity id. The field group is constant for marks, so it
     // adds nothing here — but never the route alone, or a read on item A would
     // suppress a read on item B, which is the rapid-flick sequence Story 1
@@ -3586,7 +3598,7 @@ function ReaderPage() {
           action: undefined,
         })
       },
-    }))
+    }), swiped)
   }
 
   // One labeled read/unread toggle (AC 2), shared by the list row, the card,
@@ -3669,7 +3681,7 @@ function ReaderPage() {
             // in-row Undo button only exists while the row is still on screen.
             // A swiped row is gone, so the scope has to be refetched or Undo
             // silently does nothing visible.
-            await mark(item.id, 'undo')
+            await mark(item.id, 'undo', 'manual', item)
             await loadUnreadQuietly({ restored: item.id })
           })()
         },
