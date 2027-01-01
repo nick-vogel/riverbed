@@ -246,7 +246,7 @@ In both, the list starts `a0, a1` where `a0, a2` is right, while the server has 
 - **Do not touch:** the wait on all running requests. It is the fix for case 1 of the issue.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-148/repro/review-1.vitest.config.ts --root . -t "Finding 6:"`
 
-### 7. Comment hygiene: LOW (aggregated)
+### 7. Comment hygiene — LOW (aggregated)
 
 - `src/app/_frontend/reader.tsx:388`: `/** The items of one reading scope: a feed, a folder, or everything. */` now sits on `feedIdsIn`, which returns the feed ids of a folder → move `feedIdsIn` above this comment, so that it describes `scopedItems` again.
 
