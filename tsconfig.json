@@ -8,6 +8,8 @@
     "allowJs": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/tsconfig.tsbuildinfo",
     "jsx": "react-jsx",
     "module": "esnext",
     "moduleResolution": "bundler",
