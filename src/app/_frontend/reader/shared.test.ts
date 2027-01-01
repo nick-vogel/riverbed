@@ -1,5 +1,62 @@
-import { describe, expect, it } from 'vitest'
-import { coerceLayout, rowSwipeAction, type Layout } from './shared'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { coerceLayout, relativeTime, rowSwipeAction, type Layout } from './shared'
+
+describe('relativeTime for an article older than a week', () => {
+  const zone = process.env.TZ
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+  const DATES = ['2024-02-29T23:30:00Z', '2025-07-01T00:30:00Z', '2025-12-31T12:00:00Z']
+  const plain = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
+  it('follows the time zone when it changes while the page is open', () => {
+    const shown = ['America/New_York', 'Asia/Tokyo', 'UTC'].map((name) => {
+      process.env.TZ = name
+      expect(DATES.map(relativeTime)).toEqual(DATES.map(plain))
+      return relativeTime(DATES[0])
+    })
+    // The zones have to disagree about the day, or this proves nothing.
+    expect(new Set(shown).size).toBe(2)
+  })
+
+  // These zones differ only on the article's date, so today's offset does not tell them apart.
+  it.each([
+    ['America/Denver', 'America/Phoenix', '2026-07-01T06:30:00Z'],
+    ['America/New_York', 'America/Panama', '2026-07-01T04:30:00Z'],
+    ['Europe/Paris', 'Africa/Lagos', '2026-07-01T22:30:00Z'],
+  ])('follows the time zone from %s to %s, which share an offset in winter', (from, to, iso) => {
+    vi.useFakeTimers({ now: new Date('2027-01-01T12:00:00Z'), toFake: ['Date'] })
+    process.env.TZ = from
+    const before = plain(iso)
+    const offset = new Date().getTimezoneOffset()
+    expect(relativeTime(iso)).toBe(before)
+    process.env.TZ = to
+    expect(new Date().getTimezoneOffset()).toBe(offset)
+    expect(plain(iso)).not.toBe(before)
+    expect(relativeTime(iso)).toBe(plain(iso))
+  })
+
+  // A feed can carry any date a Date can hold. The first one's local day here is a day before that range.
+  it.each([
+    ['the earliest date a Date can hold, west of UTC', 'America/New_York', '-271821-04-20T00:00:00Z'],
+    ['a leap day in the year 0', 'UTC', '0000-02-29T12:00:00Z'],
+  ])('shows the real day for %s', (_what, name, iso) => {
+    process.env.TZ = name
+    expect(relativeTime(iso)).toBe(plain(iso))
+  })
+
+  it('builds one formatter for a whole list', () => {
+    relativeTime(DATES[0])
+    const build = vi.spyOn(Intl, 'DateTimeFormat')
+    const perRow = vi.spyOn(Date.prototype, 'toLocaleDateString')
+    for (let i = 0; i < 500; i++) relativeTime(DATES[i % 3])
+    expect(build).not.toHaveBeenCalled()
+    expect(perRow).not.toHaveBeenCalled()
+  })
+})
 
 // `rowSwipeAction` is the single source of truth for what a row swipe does: the
 // reveal label under the finger and the action fired on release both come from
