@@ -36,7 +36,7 @@ The fixes were tried in the order of the findings. With fix 1, A1 and A6 pass. W
 
 ## Confirmed Issues
 
-### 1. With All selected, an edit sends no sidebar read of its own, so the sidebar can keep the old state (LOW)
+### 1. With All selected, an edit sends no sidebar read of its own, so the sidebar can keep the old state — LOW
 
 - **Location:** `src/app/_frontend/reader.tsx:1256-1257`
 - **Attribution:** pre-existing, untouched. Both A1 cases and A6 are red on the merge-base. The branch added `reloadScopedSidebar` and its early return, which closes the gap for a feed or folder and leaves All as it was.
@@ -73,7 +73,7 @@ Rename the seven call sites to match.
 - **Do not touch:** the panel's own read through `onSidebarRead`. It already runs in every scope.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-145/repro/break-3.vitest.config.ts --root . -t "A1|A6"` is red now (3 tests) and must pass.
 
-### 2. With All selected, a list answer puts the old folder name back while a rename is being saved (LOW)
+### 2. With All selected, a list answer puts the old folder name back while a rename is being saved — LOW
 
 - **Location:** `src/app/_frontend/reader.tsx:1378-1387`
 - **Attribution:** pre-existing, untouched. A5 is red on the merge-base. The branch wrote the rule that forbids this (`startSidebarRead`) and calls it here, but ignores its answer.
@@ -118,7 +118,7 @@ if (sorted) {
 - **Do not touch:** `settleAnswer` in `readerAnswer.ts`. It settles marks, not names.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-145/repro/break-3.vitest.config.ts --root . -t "A5"` is red now and must pass.
 
-### 3. With a feed or folder selected, a failed sidebar read is not reported (LOW)
+### 3. With a feed or folder selected, a failed sidebar read is not reported — LOW
 
 - **Location:** `src/app/_frontend/reader.tsx:1261-1263`, `:2230-2231`, `:2280-2281`, `:2555-2558`
 - **Attribution:** pre-existing, exposed. On the merge-base these views never read the sidebar, and said nothing either. The branch added the read that makes the edit show, and its failure reaches only the console.
