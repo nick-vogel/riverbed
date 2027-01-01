@@ -84,7 +84,9 @@ const page = (feed: string | null) => {
   const all = unreadOf(feed)
   const items = all.slice(0, cap)
   const windowFloor = items.length < cap ? null : items.at(-1)!.publishedAt
-  if (feed) return { ok: true, scoped: true, items, cursor: null, windowFloor }
+  // The newest arrival in the scope, read or not.
+  const cursor = stored.filter((a) => !feed || a.feedId === feed).reduce((newest, a) => (a.createdAt > newest ? a.createdAt : newest), '')
+  if (feed) return { ok: true, scoped: true, items, cursor, windowFloor }
   const folders = [
     {
       folderId: null,
@@ -99,7 +101,12 @@ const page = (feed: string | null) => {
       })),
     },
   ]
-  return { ok: true, items, folders, totalUnread: all.length, cursor: null, windowFloor }
+  return { ok: true, items, folders, totalUnread: all.length, cursor, windowFloor }
+}
+/** The list read as the route answers it. Every feed is in the one folder, Unsorted. */
+const answerFor = (url: URL) => {
+  const answer = page(url.searchParams.get('feed'))
+  return url.searchParams.has('folder') ? { ...answer, scoped: true, folders: undefined, totalUnread: undefined } : answer
 }
 const applyMark = (itemId: string, action: string) => {
   if (action === 'read') readOnServer.add(itemId)
@@ -282,7 +289,7 @@ beforeEach(() => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname === '/app-reader/unread') {
       const own = answerList?.(url)
-      return own ?? Response.json(page(url.searchParams.get('feed')))
+      return own ?? Response.json(answerFor(url))
     }
     if (url.pathname === MARK_ROUTE) {
       const mark = JSON.parse(String(init?.body)) as { itemId: string; action: string }
@@ -507,7 +514,7 @@ describe.each(['list', 'grid'] as const)('in the %s', (kind) => {
     const held = onScreen().find((id) => stored.some((a) => a.id === id && a.feedId === 'feed-2'))!
     const at = onScreenAt(held)
     serveUnsubscribe()
-    answerList = (url) => new Promise((resolve) => setTimeout(() => resolve(Response.json(page(url.searchParams.get('feed')))), 50))
+    answerList = (url) => new Promise((resolve) => setTimeout(() => resolve(Response.json(answerFor(url))), 50))
     await unsubscribe()
     await advance(150)
     if (!list()) await click(screen.getByTestId('feed-row-all'))
@@ -570,7 +577,7 @@ describe('the articles read by scrolling', () => {
   it('are gone after picking another feed and coming back, however late the answers are', async () => {
     await readFive()
     const waiting: (() => void)[] = []
-    answerList = (url) => new Promise((resolve) => waiting.push(() => resolve(Response.json(page(url.searchParams.get('feed'))))))
+    answerList = (url) => new Promise((resolve) => waiting.push(() => resolve(Response.json(answerFor(url)))))
     await click(screen.getByTitle('Outlet 1'))
     await click(screen.getByTestId('feed-row-all'))
     waiting.forEach((answer) => answer())
@@ -873,7 +880,7 @@ describe('a page that carries only the start of the list', () => {
   const holdReads = () => {
     reads = []
     answerList = (url) => {
-      const now = () => Response.json(page(url.searchParams.get('feed')))
+      const now = () => Response.json(answerFor(url))
       const asSent = now()
       return new Promise((resolve) => {
         reads.push({
@@ -898,7 +905,10 @@ describe('a page that carries only the start of the list', () => {
   const counts = () => ({
     all: screen.getByTestId('all-unread-count').textContent,
     title: screen.queryByTestId('scope-strip-count')?.textContent,
-    feeds: ['Outlet 1', 'Outlet 2'].map((name) => screen.getByTitle(name).closest('li')!.textContent!.replace(name, '')),
+    feeds: ['Outlet 1', 'Outlet 2'].map((name) => {
+      const row = screen.getAllByTestId('feed-row').find((el) => el.getAttribute('title') === name)!
+      return row.closest('li')!.textContent!.replace(name, '')
+    }),
   })
   const listed = () =>
     layout === 'list' ? Number.parseFloat((list()!.firstElementChild as HTMLElement).style.height) / ROW : cards().length
@@ -1275,5 +1285,368 @@ describe('a page that carries only the start of the list', () => {
     reads[2].early()
     await settle()
     expect(onScreen()[0]).toBe('a40')
+  })
+
+  // riverbed#148. Each of the rest needs its requests to end in a rare order.
+  describe('with two Mark all read on their way', () => {
+    /** Each Mark all read, oldest first. `done` marks its feed on the server and answers. */
+    let markAlls: { done: () => void }[]
+    beforeEach(() => {
+      markAlls = []
+      const feeds = ['feed-1', 'feed-2']
+      routes['/app-items/mark-all'] = () =>
+        new Promise((resolve) => {
+          const feed = feeds[markAlls.length]
+          markAlls.push({
+            done: () => {
+              const markedIds = unreadOf(feed).map((a) => a.id)
+              markedIds.forEach((id) => readOnServer.add(id))
+              resolve(Response.json({ ok: true, markedIds }))
+            },
+          })
+        })
+    })
+    const last = () => reads[reads.length - 1]
+    /** Mark both feeds all read, one after the other, and go to All. */
+    const markBoth = async () => {
+      await open()
+      last().late()
+      await settle()
+      for (const name of ['Outlet 1', 'Outlet 2']) {
+        await click(screen.getByTitle(name))
+        last().late()
+        await settle()
+        await click(screen.getByText('Mark all read'))
+      }
+    }
+
+    it.each([
+      ['first', [1, 0]],
+      ['last', [0, 1]],
+    ] as const)('shows neither feed again in All when the second one ends %s', async (_name, [one, other]) => {
+      await markBoth()
+      markAlls[one].done()
+      await settle()
+      await click(screen.getByTestId('feed-row-all'))
+      last().early()
+      await settle()
+      expect(mounted()).toEqual([])
+      expect(screen.queryByTestId('all-unread-count')).toBeNull()
+
+      const sent = reads.length
+      markAlls[other].done()
+      await settle()
+      expect(reads).toHaveLength(sent + 1)
+      last().early()
+      await settle()
+      expect(screen.getByText("You're all caught up")).toBeTruthy()
+      expect(screen.queryByTestId('all-unread-count')).toBeNull()
+    })
+  })
+
+  describe('with a refresh of All that overtakes its list, after a visit to a quiet feed', () => {
+    beforeEach(() => {
+      const quiet = Array.from({ length: 10 }, (_, i) => article(`q${i}`, 1_000 - i * 5, 2))
+      stored = [...Array.from({ length: 50 }, (_, i) => article(`b${i}`, 5_000 - i * 5, 1)), ...quiet]
+      seedCursor = stored[0].createdAt
+    })
+
+    it.each([
+      ['Nothing new', []],
+      ['1 new item', [article('newBusy', 6_000, 1)]],
+      // The quiet feed shows the second one, so only the first is new in All.
+      ['1 new item', [article('newBusy', 6_000, 1), article('newQuiet', 7_000, 2)]],
+    ])('says "%s" when %j arrived during the visit', async (message, arrivals) => {
+      await open()
+      reads[0].late()
+      await settle()
+      stored.push(...arrivals)
+      await click(screen.getByTitle('Outlet 2'))
+      reads[1].late()
+      await settle()
+      await click(screen.getByTestId('feed-row-all'))
+      await refresh()
+      reads[3].late()
+      await settle()
+      expect(document.querySelector('.riverbed-read-toast')?.textContent).toBe(message)
+    })
+  })
+
+  it.each([
+    ['feed', () => screen.getByTitle('Outlet 2')],
+    ['folder', () => screen.getByTestId('folder-row')],
+  ])('does not call an article new in All that the reader saw in its %s', async (_name, scope) => {
+    await open()
+    reads[0].late()
+    await settle()
+    stored.push(article('seen', 6_000, 2))
+    for (const pick of [scope, () => screen.getByTitle('Outlet 1')]) {
+      await click(pick())
+      reads[reads.length - 1].late()
+      await settle()
+    }
+    await click(screen.getByTestId('feed-row-all'))
+    await refresh()
+    reads[reads.length - 1].late()
+    await settle()
+    expect(onScreen()[0]).toBe('seen')
+    expect(document.querySelector('.riverbed-read-toast')?.textContent).toBe('Nothing new')
+  })
+
+  describe('with a swipe whose Undo is refused after the list brought its article back', () => {
+    const undoSwipe = async () => {
+      let refuse = () => {}
+      await open()
+      await swipeLeft('a1')
+      answerMark = (itemId, action) =>
+        action === 'undo'
+          ? new Promise((resolve) => (refuse = () => resolve(Response.json({ ok: false }, { status: 500 }))))
+          : applyMark(itemId, action)
+      await click(document.querySelector<HTMLElement>('[data-sonner-toast] [data-action]')!)
+      reads[0].early()
+      await settle()
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+      expect(isDimmed('a1')).toBe(false)
+      return async () => {
+        refuse()
+        await settle()
+      }
+    }
+
+    it('takes the article off the list again, also when the next list read fails', async () => {
+      const refuse = await undoSwipe()
+      await refuse()
+      expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
+      reads[1].fail()
+      await settle()
+      expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
+      expect(counts()).toEqual(LESS_ONE)
+    })
+
+    it.each([
+      ['works', '60', '30'],
+      ['is refused', '59', '29'],
+    ])('counts the article right in its own feed, where a list read brings no counts, when the Undo %s', async (how, all, own) => {
+      await open()
+      await click(screen.getByTitle('Outlet 2'))
+      reads[1].late()
+      await settle()
+      await swipeLeft('a1')
+      expect(counts().all).toBe('59')
+      if (how === 'is refused') answerMark = () => Response.json({ ok: false }, { status: 500 })
+      await click(document.querySelector<HTMLElement>('[data-sonner-toast] [data-action]')!)
+      reads[2].late()
+      await settle()
+      expect(counts()).toEqual({ all, title: `(${own})`, feeds: ['30', own] })
+      expect(mounted().includes('a1')).toBe(how === 'works')
+    })
+
+    it('shows the article again when the server had undone it and only the answer was lost', async () => {
+      const refuse = await undoSwipe()
+      readOnServer.delete('a1')
+      await refuse()
+      reads[1].late()
+      await settle()
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+      expect(counts().all).toBe('60')
+    })
+
+    it('keeps the article, dimmed, when it was scrolled past in the meantime', async () => {
+      const refuse = await undoSwipe()
+      await scrollTo(3 * ROW + 20)
+      await refuse()
+      await scrollTo(0)
+      expect(onScreen().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+      expect(isDimmed('a1')).toBe(true)
+    })
+  })
+
+  describe('with an article read by scrolling whose save was refused', () => {
+    beforeEach(async () => {
+      routes['/app-save'] = () => Response.json({ ok: false }, { status: 500 })
+      await open()
+      reads[0].late()
+      await settle()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      await save('a1')
+      await settle()
+    })
+
+    it.each([
+      [
+        'Retry',
+        async () => {
+          const notice = [...document.querySelectorAll('[data-sonner-toast]')].find((t) => t.textContent!.includes('Could not save'))!
+          await click(notice.querySelector<HTMLElement>('[data-action]')!)
+        },
+      ],
+      [
+        'Mark unread',
+        async () => {
+          answerMark = () => Response.json({ ok: false }, { status: 500 })
+          await press('a1', 'mark-unread')
+        },
+      ],
+    ])('keeps it on the list when %s is refused too', async (_name, again) => {
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+      await again()
+      await settle()
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+      expect(isDimmed('a1')).toBe(true)
+    })
+  })
+
+  describe('with an Undo button that knows which article it swiped', () => {
+    const undoOf = (id: string) =>
+      [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')]
+        .find((t) => t.textContent!.includes(`Article ${id}"`))!
+        .querySelector<HTMLElement>('[data-action]')!
+    const last = () => reads[reads.length - 1]
+    /** Every mark waits for its own answer. `ok` applies it on the server, `refuse` does not. */
+    const holdMarks = () => {
+      const held: { ok: () => void; refuse: () => void }[] = []
+      answerMark = (itemId, action) =>
+        new Promise((resolve) =>
+          held.push({
+            ok: () => resolve(applyMark(itemId, action)),
+            refuse: () => resolve(Response.json({ ok: false }, { status: 500 })),
+          }),
+        )
+      return held
+    }
+
+    describe('takes the article off the list when the Undo is refused', () => {
+      it('when Undo is pressed before the swipe has its answer', async () => {
+        await open()
+        const held = holdMarks()
+        await swipeLeft('a1')
+        await click(undoOf('a1'))
+        held[0].ok()
+        await settle()
+        held[1].refuse()
+        await settle()
+        last().fail()
+        await settle()
+        expect(readOnServer.has('a1')).toBe(true)
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
+        expect(counts()).toEqual(LESS_ONE)
+      })
+
+      it('when Undo is pressed twice', async () => {
+        await open()
+        await swipeLeft('a1')
+        const held = holdMarks()
+        const undo = undoOf('a1')
+        await click(undo)
+        fireEvent.click(undo)
+        reads[0].early()
+        await settle()
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a1'])
+        held[0].refuse()
+        await settle()
+        last().fail()
+        await settle()
+        expect(held).toHaveLength(1)
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
+      })
+
+      it.each(['fails', 'works'])('but not when the swipe was refused too, which leaves it unread, and the next list read %s', async (how) => {
+        await open()
+        const held = holdMarks()
+        await swipeLeft('a1')
+        await click(undoOf('a1'))
+        for (const mark of held) {
+          mark.refuse()
+          await settle()
+        }
+        if (how === 'works') last().late()
+        else last().fail()
+        await settle()
+        expect(readOnServer.has('a1')).toBe(false)
+        expect(mounted().slice(0, 2)).toEqual(['a0', 'a1'])
+        expect(isDimmed('a1')).toBe(false)
+        expect(counts().all).toBe('60')
+      })
+    })
+
+    it('counts the article once when its Undo and a new mark are both refused', async () => {
+      await open()
+      await swipeLeft('a1')
+      const held = holdMarks()
+      await click(undoOf('a1'))
+      reads[0].early()
+      await settle()
+      await press('a1', 'mark-read')
+      for (let i = 0; i < 2; i += 1) {
+        held[i].refuse()
+        await settle()
+      }
+      last().fail()
+      await settle()
+      expect(counts()).toEqual(LESS_ONE)
+    })
+
+    it.each([
+      ['works', '59'],
+      ['is refused', '60'],
+    ])('goes back to the read of a save on its way when Mark unread is refused, and the save then %s', async (how, all) => {
+      let answerSave = (_answer: Response) => {}
+      routes['/app-save'] = () => new Promise<Response>((resolve) => (answerSave = resolve))
+      await open()
+      await key('j')
+      await key('j')
+      await key('Enter')
+      const inSheet = (testid: string) => within(screen.getByTestId('article-sheet')).getAllByTestId(testid)[0]
+      expect(screen.getByTestId('article-sheet').dataset.itemId).toBe('a1')
+      await click(inSheet('save'))
+      fireEvent.change(inSheet('why-input'), { target: { value: 'Worth keeping' } })
+      await click(inSheet('confirm-save'))
+      answerMark = () => Response.json({ ok: false }, { status: 500 })
+      await click(inSheet('mark-unread'))
+      await settle()
+      expect(counts().all).toBe('59')
+      answerSave(
+        how === 'works'
+          ? Response.json({ ok: true, state: { readAt: '2026-03-01T00:00:00.000Z' }, save: { id: 's1' } })
+          : Response.json({ ok: false }, { status: 500 }),
+      )
+      await settle()
+      expect(counts().all).toBe(all)
+    })
+
+    describe('counts the article again in a feed', () => {
+      const ALL_BACK = { all: '60', title: '(30)', feeds: ['30', '30'] }
+      it('when two swipes are undone one after the other', async () => {
+        await open()
+        await click(screen.getByTitle('Outlet 2'))
+        reads[1].late()
+        await settle()
+        await swipeLeft('a1')
+        await swipeLeft('a3')
+        for (const id of ['a3', 'a1']) {
+          await click(undoOf(id))
+          last().late()
+          await settle()
+        }
+        expect(mounted().slice(0, 2)).toEqual(['a1', 'a3'])
+        expect(counts()).toEqual(ALL_BACK)
+      })
+
+      it('when the feed is opened between the swipe and its Undo', async () => {
+        await open()
+        reads[0].late()
+        await settle()
+        await swipeLeft('a1')
+        await click(screen.getByTitle('Outlet 2'))
+        last().late()
+        await settle()
+        await click(undoOf('a1'))
+        last().late()
+        await settle()
+        expect(mounted()[0]).toBe('a1')
+        expect(counts()).toEqual(ALL_BACK)
+      })
+    })
   })
 })
