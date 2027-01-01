@@ -60,7 +60,20 @@ const answer = (url: URL, init?: RequestInit): unknown => {
     } else folders = folders.map((f) => (f.id === folderId ? { ...f, ...(JSON.parse(String(init?.body)) as { name: string }) } : f))
     return { doc: { id: folderId } }
   }
+  const addNewcomer = () => {
+    subs = [...subs, { id: 's9', feedId: 'f9', own: 'Newcomer', title: null, folder: null, unread: 4 }]
+  }
   switch (url.pathname) {
+    case '/app-feeds/add':
+      return { ok: true, addId: 'a1' }
+    case '/api/feed-adds/a1':
+      addNewcomer()
+      return { status: 'done', subscriptionId: 's9' }
+    case '/app-feeds/import-opml':
+      return { ok: true, importId: 'i1' }
+    case '/api/opml-imports/i1':
+      addNewcomer()
+      return { status: 'done', created: 1 }
     case '/api/users/me':
       return { user: { id: 'u1' } }
     case '/api/folders':
@@ -351,5 +364,35 @@ describe('an edit in the sidebar itself, with another feed selected', () => {
     openMenu(feedItem('Alpha'), 'feed-row-menu-trigger')
     fireEvent.click(await screen.findByTestId('unsubscribe-feed'))
     await waitFor(() => expect(sidebar()).toEqual({ all: 12, folders: { News: ['Beta'], Tech: ['Gamma'] } }))
+  })
+})
+
+describe.each([
+  ['All', { feed: null, folder: null }],
+  ['a feed', { feed: 'f3', folder: null }],
+  ['a folder', { feed: null, folder: 'tech' }],
+])('with %s selected, a new feed shows in the sidebar', (_name, scope) => {
+  beforeEach(async () => {
+    await openOver(scope)
+    fireEvent.click(screen.getByTestId('add-feed-button'))
+  })
+  const withNewcomer = { all: 19, folders: { News: ['Alpha', 'Beta'], Tech: ['Gamma'], Unsorted: ['Newcomer'] } }
+
+  it('once it is added', async () => {
+    fireEvent.change(await screen.findByTestId('add-url'), { target: { value: 'https://new.invalid/feed' } })
+    fireEvent.click(screen.getByTestId('add-button'))
+    await screen.findByText('Feed added.')
+    await waitFor(() => expect(sidebar()).toEqual(withNewcomer))
+  })
+
+  it('once its file is imported', async () => {
+    fireEvent.mouseDown(await screen.findByTestId('tab-opml'), { button: 0 })
+    const file = new File(['<opml/>'], 'feeds.opml')
+    file.text = async () => '<opml/>' // jsdom has no `File.text`
+    fireEvent.change(await screen.findByTestId('opml-file'), { target: { files: [file] } })
+    await waitFor(() => expect(screen.getByTestId('opml-import')).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByTestId('opml-import'))
+    await screen.findByText('Import complete.')
+    await waitFor(() => expect(sidebar()).toEqual(withNewcomer))
   })
 })

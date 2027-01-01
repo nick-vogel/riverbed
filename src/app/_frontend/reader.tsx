@@ -2208,8 +2208,8 @@ function ReaderPage() {
     const toastId = toast.loading('Adding that feed…', { className: ADD_TOAST_CLASS })
     const done = await pollFeedAdd(started.addId, {
       folderId,
-      // Refresh the tree between polls so the feed appears in the sidebar as
-      // soon as the job subscribes it, rather than only at the toast.
+      // Refresh the list between polls. On All that brings the sidebar too, so the
+      // feed appears as soon as the job subscribes it, rather than only at the toast.
       onTick: () => {
         fireLoadUnread()
         void loadFolders()
@@ -2227,7 +2227,7 @@ function ReaderPage() {
     // Settled independently, for the reason `runOpmlImport` records below:
     // `Promise.all` rejects if EITHER fails, and a folder-list failure must not
     // append a caveat to a message about a feed that did appear.
-    const [listRead] = await Promise.allSettled([loadUnread(), loadFolders()])
+    const [listRead] = await Promise.allSettled([loadUnread(), loadFolders(), reloadScopedSidebar()])
     const tail = listRead.status === 'rejected' ? ' Refresh to see it.' : ''
     // ⚠ DO NOT BRANCH THIS COPY ON `done.reused`. It reads as "you were already
     // subscribed" and it is not that signal. `addFeedForUser` initialises
@@ -2248,8 +2248,9 @@ function ReaderPage() {
   }
 
   // OPML import runs here (not in the dialog) so it survives the dialog closing:
-  // the user is freed to keep reading while a toast tracks progress and feeds
-  // stream into the sidebar as each subscription lands (loadUnread per poll).
+  // the user is freed to keep reading while a toast tracks progress. On All, feeds
+  // stream into the sidebar as each subscription lands (loadUnread per poll). With a
+  // feed or folder selected, they all appear at the end.
   const runOpmlImport = async (opmlText: string, postLimit?: number) => {
     const started = await importOpml(opmlText, postLimit)
     if (!started.ok || !started.importId) {
@@ -2276,7 +2277,7 @@ function ReaderPage() {
     // `loadFolders` only fills the move-to-folder destination list — so its
     // failure would append "Refresh to see them" to a message about feeds that
     // did appear.
-    const [listRead] = await Promise.allSettled([loadUnread(), loadFolders()])
+    const [listRead] = await Promise.allSettled([loadUnread(), loadFolders(), reloadScopedSidebar()])
     const redrawFailed = listRead.status === 'rejected'
     // ⚠ DO NOT BRANCH THIS COPY ON `done.report.reused`, and do not reinstate a
     // segment claiming the user had subscribed to those feeds before. `reused`
