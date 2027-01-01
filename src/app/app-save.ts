@@ -114,7 +114,7 @@ export const Route = createFileRoute('/app-save')({
         // later poll converts it again when the conversion got no fair try.
         const { conversionStoppedNote, truncateRendered } = await import('../lib/articleToMarkdown')
         const { withoutSpots } = await import('../lib/noteCheck')
-        const { settleNote } = await import('../lib/settleNote')
+        const { settleNote, settleValues } = await import('../lib/settleNote')
         const owner = String(user.id)
         let content = ''
         if (extractedHtml) {
@@ -164,13 +164,12 @@ export const Route = createFileRoute('/app-save')({
         }
 
         const { deriveExtractionState, renderCapture } = await import('../lib/captureTemplate')
-        const capture = (article: string) =>
+        const values = { title: item.title ?? '', url: item.url ?? '', source: feed?.title ?? '' }
+        const capture = (article: string, written = values) =>
           renderCapture(
             template,
             {
-              title: item.title ?? '',
-              url: item.url ?? '',
-              source: feed?.title ?? '',
+              ...written,
               published,
               why,
               savedAt: savedAt.toISOString(),
@@ -190,11 +189,12 @@ export const Route = createFileRoute('/app-save')({
         // the cap, and Payload's maxLength failure is a 500 ON THE SAVE — the
         // one outcome this route promises cannot happen. Same constant, same
         // function, as the read-time render in GET /app-outbox.
-        const render = (article: string) =>
-          truncateRendered(capture(article).markdown, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
+        const render = (article: string, written: typeof values) =>
+          truncateRendered(capture(article, written).markdown, SAVES_RENDERED_MARKDOWN_MAX, item.url ?? '')
         // This snapshot waits for no worker: when none is free, its article goes in the safest form.
         const rendered =
-          (await settleNote({ markdown: content, html: extractedHtml, owner }, render)) ?? render(withoutSpots(content))
+          (await settleNote({ markdown: content, html: extractedHtml, owner, values }, render)) ??
+          settleValues(values, withoutSpots(content), render)
 
         // `suggestedFilename` is FROZEN at the first save and is the one field
         // an edit must not touch. It is rendered from `new Date()`, so

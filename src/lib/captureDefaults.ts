@@ -17,7 +17,7 @@
 // did. Grep the constant names for the callers; the gated property above is the
 // part that is load-bearing.
 // A header block of plain `key: value` lines, NOT real YAML and deliberately
-// not fenced as frontmatter — a value is substituted verbatim, so a title
+// not fenced as frontmatter: a value is not quoted or escaped as YAML, so a title
 // containing a colon or a quote would make this invalid YAML, and a vault that
 // parsed it would then be reading a broken document rather than a note. Plain
 // lines are legible to a human and to grep either way.

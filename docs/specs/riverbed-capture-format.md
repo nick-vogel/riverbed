@@ -306,6 +306,22 @@ The v1 spec is shipped history and is not edited.
     Stated non-goal, not an omission: every other pending row
     re-renders live through the fixed seam on the next poll, which is what decision 1 buys.
     The population is Nick's own rows today.
+13. **A tag or a link to somewhere else in those values is words** (added 2027-01-01). Decision 12's
+    guard keeps a value without a line break as the feed wrote it, and that still holds for
+    `collapseLineBreaks` and `renderBody`. What a note stores or sends is narrower: `settleNote`
+    writes `title`, `source` and `url` (`feedValues.ts`) before `renderBody` puts them in, on the save
+    path and the outbox path alike. It takes the first of these forms with which nothing of theirs is
+    live in the finished note, after the cut: as the feed wrote it; its own tags and links as words;
+    the marks that markdown reads as entities; quotes and brackets too; an address that is not taken as
+    a bare one; and last, as part of an address. So AC 7's `: " '` and signs such as `C*`, `$5` and
+    `[1]` are verbatim in the default template, except where the why-line has a tag, such a link or code
+    with one in it: it is in the same lines. A `%%` or `$$` is also written as entities when the note has
+    a tag or such a link anywhere, as in the code of an article. An address gets percent signs and not
+    entities, so it leads to the same page, and one with another scheme gets `%3A` for its colon where
+    a link is made of it. The editor of a vault makes a link of plain text too, so in every form an
+    address with another scheme and a slash, or with `file:`, has `&#58;` or `%3A` for its colon, and
+    `\:` in the words of an article. The rule is for every scheme with a slash, and not for a copy of
+    the editor's list. One with no slash, such as `news:2024`, reads as words and stays.
 
 ## User stories
 
@@ -470,7 +486,8 @@ The v1 spec is shipped history and is not edited.
 7. The new default body template emits a header block (plain `key: value` lines, **no**
    `---` delimiters) carrying title, url, source, published, extraction, and the
    why-line, then a blank line, then `{{content}}`. A title containing `: " '` renders
-   verbatim and intact. Proposed default (final text approved via this spec's review):
+   verbatim and intact (decision 13 has the one exception). Proposed default (final text
+   approved via this spec's review):
 
    ```
    title: {{title}}
