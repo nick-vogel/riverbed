@@ -45,8 +45,9 @@ export default defineConfig([
     extends: [tseslint.configs.base],
     languageOptions: {
       parserOptions: {
-        // The same `tsconfig.json` `pnpm typecheck` reads, so the two cannot
-        // drift. No `tsconfig.eslint.json`.
+        // The same `tsconfig.json` `pnpm typecheck` reads. The compiler is not the
+        // same: that runs TypeScript 7, and ESLint uses 5.7.3, so CI's lint job also
+        // checks the code with 5.7.3. No `tsconfig.eslint.json`.
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
