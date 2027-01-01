@@ -233,3 +233,10 @@ No test covers a Retry or pressing the option that is already on. The tests from
 ## Verdict
 
 **Not ready to open a PR.** Two things gate it: finding 1, and Nick's approval of the message. Findings 2 and 3 are small and touch the lines this branch adds, so fix them in the same pass; they do not block. Finding 4 is a follow-up ticket.
+
+## Remediation: 2027-01-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `dbf8a5c` the tests see an early notice and a write with no user id | With `repro/notice-at-read-failure.patch` applied, the early notice now fails a test. A write with no user id now fails the cases for layout, density and reading mode. Both passed before | 0 | proved by execution |
+| 2 to 4 (LOW) | not fixed | none | none | left for a follow-up, by the gate's rules |
