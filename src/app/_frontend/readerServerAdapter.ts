@@ -265,6 +265,12 @@ export async function fetchUnread(scope: ReadScope): Promise<UnreadPage | null> 
   return jsonOrThrow<UnreadPage>(res)
 }
 
+/** The sidebar with no list: every folder that holds a feed, its feeds and their counts. Rejects on a failed read. */
+export async function fetchSidebar(): Promise<Pick<UnreadPage, 'folders'> | null> {
+  const res = await fetch('/app-reader/unread?counts=only', { credentials: 'include' })
+  return jsonOrThrow<Pick<UnreadPage, 'folders'>>(res)
+}
+
 /**
  * Recently Read: items with `readAt` set, newest-first.
  *

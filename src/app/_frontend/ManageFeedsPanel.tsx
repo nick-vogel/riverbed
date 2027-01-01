@@ -7,7 +7,7 @@ import { isFeedFailing } from '../../lib/feedHealth'
 import { REFRESH_REDDIT_NOTICE, throttledNoticeFor } from '../../lib/feedScheduleCopy'
 import { isRedditUrl } from '../../lib/redditHostClass'
 import { FailingMark } from './FailingMark'
-import type { FolderOption } from './reader/adapter'
+import type { FolderOption, FolderRow } from './reader/adapter'
 import { EmptyState } from './reader/EmptyState'
 import { FeedIcon } from './reader/FeedIcon'
 import { Button } from '@/components/ui/button'
@@ -57,7 +57,17 @@ function faviconUrlOf(sub: Sub): string | null {
   return domain && typeof domain === 'object' ? (domain.url ?? null) : null
 }
 
-export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: (leftFeedId?: string) => void }) {
+export function ManageFeedsPanel({
+  embedded = false,
+  onChanged,
+  onSidebarRead,
+}: {
+  embedded?: boolean
+  /** After a saved edit. `leftFeedId` is the feed that was just unsubscribed from. */
+  onChanged?: (leftFeedId?: string) => void
+  /** Called as each read of the feeds goes out. What it returns gets the sidebar that read brings. */
+  onSidebarRead?: () => (folders: FolderRow[]) => void
+}) {
   const [subs, setSubs] = useState<Sub[]>([])
   const [folders, setFolders] = useState<FolderOption[]>([])
   const [unreadByFeed, setUnreadByFeed] = useState<Map<string, number> | null>(null)
@@ -79,13 +89,18 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
   const refresh = async () => {
     const read = ++latestRead.current
     setLoadFailed(false)
+    const showSidebar = onSidebarRead?.()
     try {
       const [subsRes, foldersRes, unreadJson] = await Promise.all([
         fetch(SUBS_READ, { credentials: 'include' }),
         fetch(FOLDERS_READ, { credentials: 'include' }),
         fetch('/app-reader/unread?counts=only', { credentials: 'include' })
           .then((res) => (res.ok ? res.json() : null))
-          .catch(() => null),
+          .catch(() => null)
+          .then((json) => {
+            if (json?.folders) showSidebar?.(json.folders)
+            return json
+          }),
       ])
       if (subsRes.status === 401 || subsRes.status === 403) {
         window.location.href = '/login'
@@ -113,12 +128,10 @@ export function ManageFeedsPanel({ embedded = false, onChanged }: { embedded?: b
     void refresh()
   }, [])
 
-  // After any mutation, reload the panel AND let the host (the reader) reconcile
-  // its sidebar tree, so a rename/move/unsubscribe shows there immediately.
-  // `leftFeedId` is the feed that was just unsubscribed from.
+  // The host goes first, so the reader has left a feed before the sidebar drops it.
   const reload = async (leftFeedId?: string) => {
-    await refresh()
     onChanged?.(leftFeedId)
+    await refresh()
   }
 
   // Each action starts by clearing what the last one said.

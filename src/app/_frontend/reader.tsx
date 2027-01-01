@@ -70,6 +70,7 @@ import {
   fetchCurrentUser,
   fetchOutbox,
   fetchRecentlyRead,
+  fetchSidebar,
   fetchUnread,
   openItemContent,
   resaveFromOutbox,
@@ -97,7 +98,7 @@ import { decideSelectionAdvance } from './readerSelectionAdvance'
 // Which rows a new list answer keeps, and where the screen lands. `/reader`-only too.
 import { placeAfterReload } from './readerReload'
 // What such an answer may change, given the marks it may have been read without.
-import { settleAnswer, unreadIn, type LateMark } from './readerAnswer'
+import { settleAnswer, unreadIn, withCountsOf, type LateMark } from './readerAnswer'
 // The ONE removal rule, and OUTSIDE `reader/` for the same reason. It owns which removals compensate the scroll position; the
 // flush and the same-frame write are `removeWithCompensation` below, because
 // they need `flushSync` and a live element and have no oracle outside a browser.
@@ -557,6 +558,9 @@ function ReaderPage() {
   // (see `loadUnread`), because `refreshScope` consults it after awaiting one.
   const foldersRef = useRef<FolderRow[]>(folders)
   foldersRef.current = folders
+  // Which answer may set the sidebar's folders, names and feeds. See `startSidebarRead`.
+  const sidebarReadRef = useRef({ sent: 0, settled: 0, saving: 0 })
+  const folderReadsRef = useRef(0)
   const loadSeqRef = useRef(0)
   const [listReads, setListReads] = useState(0)
   const staleListNoticesRef = useRef(new Set<string | number>())
@@ -1214,6 +1218,63 @@ function ReaderPage() {
     await kickRefresh({ feed: feedId })
   }
 
+  const paintSidebar = (tree: FolderRow[]) => {
+    setFolders(tree)
+    foldersRef.current = tree
+    setTotalUnread(unreadIn(tree))
+  }
+
+  /**
+   * Call this as a read that brings the sidebar goes out, and what it returns when the
+   * answer is there. That says whether the answer may set the folders, names and feeds
+   * (riverbed#145): only the newest read sent may, because answers arrive in any order.
+   * Nor may a read that overlapped a change the sidebar already shows, since it can hold
+   * the value from before it.
+   */
+  const startSidebarRead = () => {
+    const nth = ++sidebarReadRef.current.sent
+    return (): boolean => {
+      const reads = sidebarReadRef.current
+      if (reads.saving > 0 || nth <= reads.settled) return false
+      reads.settled = nth
+      return true
+    }
+  }
+
+  /**
+   * The same for a read that is sent for the folders, names and feeds alone. The counts on
+   * screen stay, because the server may not have the newest marks yet.
+   */
+  const startSidebarReadKeepingCounts = () => {
+    const claimSidebar = startSidebarRead()
+    return (tree: FolderRow[]) => {
+      if (claimSidebar()) paintSidebar(withCountsOf(sortFolders(tree), foldersRef.current))
+    }
+  }
+
+  /** After a change to the feeds or folders. Only the list read of All brings the sidebar with it. */
+  const reloadScopedSidebar = async () => {
+    if (!selectedFeedRef.current && !selectedFolderRef.current) return
+    const show = startSidebarReadKeepingCounts()
+    try {
+      const page = await fetchSidebar()
+      if (page?.folders) show(page.folders)
+    } catch (err) {
+      console.error('reloading the sidebar failed', err)
+    }
+  }
+
+  /** Send a change that the sidebar shows at once, then read what the server made of it. */
+  const saveFromSidebar = async <T,>(save: () => Promise<T>): Promise<T> => {
+    const reads = sidebarReadRef.current
+    reads.saving += 1
+    const outcome = await save()
+    reads.saving -= 1
+    reads.settled = reads.sent
+    void reloadScopedSidebar() // it reports its own failure, and the caller's list read need not wait
+    return outcome
+  }
+
   const dismissStaleListNotices = () => {
     for (const id of staleListNoticesRef.current) toast.dismiss(id)
     staleListNoticesRef.current.clear()
@@ -1262,6 +1323,7 @@ function ReaderPage() {
       late.changed = false
     }
     clearTimeout(listRetryRef.current.timer)
+    const claimSidebar = startSidebarRead()
     const markAll = markAllRef.current
     const overlapsMarkAll = markAll.running
     // The URL is built inside the adapter now; the SEQUENCING stays here,
@@ -1313,7 +1375,10 @@ function ReaderPage() {
         // read (AC 16a), and a render-time-only ref would still hold the
         // pre-read value at that point, so a feed unsubscribed in another tab
         // would decide the notice.
-        if (sorted) foldersRef.current = sorted
+        if (sorted) {
+          claimSidebar()
+          foldersRef.current = sorted
+        }
         replaceItems(next, { refresh, restored }, () => {
           setListReads((n) => n + 1)
           if (sorted) {
@@ -1695,12 +1760,11 @@ function ReaderPage() {
 
   // The sidebar counts alone, for a scoped view: its own list read carries none.
   const loadCounts = async () => {
+    const claimSidebar = startSidebarRead()
     const page = await fetchUnread({ feed: null, folder: null })
     if (!page?.folders) throw new Error('the unread counts did not arrive')
     const sorted = sortFolders(page.folders)
-    setFolders(sorted)
-    foldersRef.current = sorted
-    setTotalUnread(page.totalUnread ?? 0)
+    paintSidebar(claimSidebar() ? sorted : withCountsOf(foldersRef.current, sorted))
     dismissStaleListNotices()
   }
 
@@ -2026,17 +2090,20 @@ function ReaderPage() {
    * failure. Keeping the previous list is right even when it is stale: the
    * folders did not stop existing because a read failed.
    */
-  const loadFolders = () =>
-    fetchAllFolders()
-      .then((j) =>
+  const loadFolders = () => {
+    const nth = ++folderReadsRef.current
+    return fetchAllFolders()
+      .then((j) => {
+        if (nth !== folderReadsRef.current) return
         setAllFolders(
           ((j?.docs ?? []) as { id: string; name: string }[]).map((d) => ({ id: String(d.id), name: d.name })),
-        ),
-      )
+        )
+      })
       .catch((err: unknown) => {
         console.error('loadFolders failed', err)
         toast.error('Could not load your folders. Try again in a moment.', { id: 'folders-failed', duration: 4000 })
       })
+  }
 
   // Retry an errored save (AC 19): clear its syncError via the owner-scoped
   // Payload REST PATCH. This does NOT re-trigger delivery — an un-acked save was
@@ -2238,7 +2305,7 @@ function ReaderPage() {
   // every successful rename).
   const renameFeed = async (subscriptionId: string, title: string) => {
     const trimmed = title.trim()
-    const outcome = await mutatorRef.current!.mutate<string>({
+    const outcome = await saveFromSidebar(() => mutatorRef.current!.mutate<string>({
       key: subscriptionKey(subscriptionId, 'title'),
       intent: trimmed,
       snapshot: () => feedTitleOf(folders, subscriptionId),
@@ -2269,7 +2336,7 @@ function ReaderPage() {
       rollback: (baseline) => setFolders((prev) => withFeedTitle(prev, subscriptionId, baseline)),
       send: () => renameSubscription(subscriptionId, title),
       onError: () => setManageNote('Rename did not save. Try again.'),
-    })
+    }))
     // Reconciliation, not the optimistic paint: it runs AFTER the response and
     // brings the server's own title, which for a cleared override is the only
     // way to learn what the feed is now called.
@@ -2286,7 +2353,7 @@ function ReaderPage() {
   // in-flight rename and sit visibly in the wrong folder for that whole round
   // trip, which is the collision the key design exists to prevent.
   const moveFeed = async (subscriptionId: string, folderId: string | null) => {
-    const outcome = await mutatorRef.current!.mutate<{ id: string | null; name: string }>({
+    const outcome = await saveFromSidebar(() => mutatorRef.current!.mutate<{ id: string | null; name: string }>({
       key: subscriptionKey(subscriptionId, 'folder'),
       // Null is Unsorted, and it needs a stable name of its own: an intent of
       // `''` would coalesce with nothing and read as a missing value.
@@ -2304,7 +2371,7 @@ function ReaderPage() {
       },
       send: () => moveSubscriptionFolder(subscriptionId, folderId),
       onError: () => setManageNote('Move did not save. Try again.'),
-    })
+    }))
     // Unchanged, and deliberately distinct from the rollback path. The move is
     // already saved by the time this runs; this read only REDRAWS. A failed read
     // must not reject out of a drop handler as an unhandled rejection, and must
@@ -2326,7 +2393,7 @@ function ReaderPage() {
       setRenamingFolderId(null)
       return
     }
-    const outcome = await mutatorRef.current!.mutate<string>({
+    const outcome = await saveFromSidebar(() => mutatorRef.current!.mutate<string>({
       key: folderNameKey(folderId),
       intent: trimmed,
       snapshot: () => folderNameOf(folders, allFolders, folderId),
@@ -2347,7 +2414,7 @@ function ReaderPage() {
       // Its OWN message, not the feed rename's. Folders are unique on (user,
       // name), so the likeliest refusal here is a clash and the copy says so.
       onError: () => setManageNote('Rename did not save (that name may be taken). Try again.'),
-    })
+    }))
     if (outcome.ok) await Promise.all([loadFolders(), loadUnreadQuietly()])
   }
 
@@ -2370,7 +2437,7 @@ function ReaderPage() {
     setAllFolders((prev) => prev.filter((f) => f.id !== folderId))
     if (selectedFolder === folderKey(folderId)) setSelectedFolder(null)
     const res = await fetch(`/api/folders/${folderId}`, { method: 'DELETE', credentials: 'include' }).catch(() => null)
-    await Promise.all([loadFolders(), loadUnreadQuietly()])
+    await Promise.all([loadFolders(), loadUnreadQuietly(), reloadScopedSidebar()])
     if (!res || !res.ok) {
       setManageNote('Delete did not complete. Try again.')
       return
@@ -2400,7 +2467,7 @@ function ReaderPage() {
             toast.error('Could not restore the folder. Refresh to check.')
             return
           }
-          await Promise.all([loadFolders(), loadUnreadQuietly()])
+          await Promise.all([loadFolders(), loadUnreadQuietly(), reloadScopedSidebar()])
         }),
       },
     })
@@ -2445,7 +2512,7 @@ function ReaderPage() {
     const ok = await moveSubscriptionFolder(subscriptionId, created.id)
     setManageNote(ok ? null : 'Move did not save. Try again.')
     setNewFolderSubId(null)
-    if (ok) await Promise.all([loadUnreadQuietly(), loadFolders()])
+    if (ok) await Promise.all([loadUnreadQuietly(), loadFolders(), reloadScopedSidebar()])
   }
 
   // Drag-and-drop drop handlers. `targetKey` is the folder key of the drop
@@ -2484,7 +2551,10 @@ function ReaderPage() {
     removeFeedRows(feedId)
     // Same shape as `moveFeed`: the unsubscribe has happened, so a failed redraw
     // is not a failed unsubscribe.
-    await loadUnread().catch(() => setManageNote('Unsubscribed. Refresh to update the list.'))
+    await Promise.all([
+      loadUnread().catch(() => setManageNote('Unsubscribed. Refresh to update the list.')),
+      reloadScopedSidebar(),
+    ])
   }
 
   const refreshPasskeyCount = async () => {
@@ -5427,9 +5497,12 @@ function ReaderPage() {
           embedded
           onChanged={(leftFeedId) => {
             if (leftFeedId) removeFeedRows(leftFeedId)
-            fireLoadUnread()
+            // Going to All reads its list.
+            if (leftFeedId && leftFeedId === selectedFeedRef.current) setSelectedFeed(null)
+            else fireLoadUnread()
             void loadFolders()
           }}
+          onSidebarRead={startSidebarReadKeepingCounts}
         />
       ) : view === 'account' ? (
         // Account as an in-shell main-pane view, same treatment as Manage
