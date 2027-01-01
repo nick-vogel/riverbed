@@ -209,3 +209,15 @@ paintSidebar(claimSidebar() ? sorted : withCountsOf(foldersRef.current, sorted))
 
 - Merge blockers: finding 1, which this branch introduced, and finding 2, which is older but leaves the third point of the issue open.
 - Follow-ups: findings 3 and 4. Both are older than this branch.
+
+## Remediation: 2027-01-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `e07fd72` a refused request puts an article back where the server has it | red→green: the two cases of "with an article read by scrolling whose save was refused" in `readerKeepRead.test.tsx`, and both repro cases | 0 | proved by execution |
+| 2 (MEDIUM) | `e07fd72`, the same commit | red→green: "but not when the swipe was refused too" and "counts the article once when its Undo and a new mark are both refused" in `readerKeepRead.test.tsx`, and the three repro cases | 4 lines that explain `goBackTo` and its two uses | proved by execution |
+| 3 and 4 (LOW) | not fixed | none | none | left for a follow-up, by the gate's rules |
+
+Finding 2 does not use the recommended diff. That one goes back to `late.server`, which a save on its way has not changed yet. When Mark unread is refused while the article's save is on its way, it leaves the count one too high. Both cases of the new test "goes back to the read of a save on its way" fail on that version and pass on `main`'s rollback and on this one. The commit keeps the state from before the chain of marks instead, and moves it on when one of them works.
+
+The change also closes finding 3 of `pre-pr-review-2.md`: an Undo and a new mark, both refused, count the article once.
