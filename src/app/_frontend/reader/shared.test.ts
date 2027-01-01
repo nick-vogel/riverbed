@@ -39,6 +39,15 @@ describe('relativeTime for an article older than a week', () => {
     expect(relativeTime(iso)).toBe(plain(iso))
   })
 
+  // A feed can carry any date a Date can hold. The first one's local day here is a day before that range.
+  it.each([
+    ['the earliest date a Date can hold, west of UTC', 'America/New_York', '-271821-04-20T00:00:00Z'],
+    ['a leap day in the year 0', 'UTC', '0000-02-29T12:00:00Z'],
+  ])('shows the real day for %s', (_what, name, iso) => {
+    process.env.TZ = name
+    expect(relativeTime(iso)).toBe(plain(iso))
+  })
+
   it('builds one formatter for a whole list', () => {
     relativeTime(DATES[0])
     const build = vi.spyOn(Intl, 'DateTimeFormat')

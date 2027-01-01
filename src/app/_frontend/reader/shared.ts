@@ -92,7 +92,10 @@ export function relativeTime(iso?: string | null): string {
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 function monthAndDay(date: Date): string {
-  return dayFormat.format(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+  const day = new Date(0)
+  day.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate())
+  if (Number.isNaN(day.getTime())) return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return dayFormat.format(day)
 }
 
 // The opened-article headline. Shared because the reader's sheet and the demo's
