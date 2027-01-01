@@ -14,6 +14,7 @@ themselves. This file is the lifecycle: what a lane owns, how to start it, and h
 | App port | 3000 | 3001..3199 | `lanePort()` |
 | Mailpit SMTP port | 1025 | 1026..1224 | `laneSmtpPort()` |
 | Mailpit web port | 8025 | 8026..8224 | `laneMailpitPort()` |
+| Fixture feed port of a gate | the gate's own, 39281..39291 | that port plus 20 times the offset | `laneFixturePort()` |
 | Mailpit container | `riverbed-mailpit-1` | `<lane>-mailpit-1` | `mailpitContainerFor()` |
 
 The three ports are one offset added to three bases, and the offset is a deterministic hash of the

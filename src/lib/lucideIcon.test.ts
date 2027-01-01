@@ -3,6 +3,7 @@ import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
+import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
 import { resolveLucideIcon } from './lucideIcon'
 
 const components = lucide as unknown as Record<string, ComponentType<{ size: number }>>
@@ -51,4 +52,17 @@ describe('an icon name from the CMS', () => {
     for (const name of names) if ((await drawn(name)) !== markup(components[name])) wrong.push(name)
     expect(wrong).toEqual([])
   })
+
+  it('is found without a search through the whole library', async () => {
+    const findAll = async () => {
+      for (const name of Object.keys(components)) await resolveLucideIcon(name)
+    }
+    // The first pass also loads the icon files, so it is not timed.
+    await findAll()
+    const ms = await cpuMs(async () => {
+      await findAll()
+      await findAll()
+    })
+    expect(ms).toBeLessThan(ONE_PASS_MS)
+  }, 60_000)
 })

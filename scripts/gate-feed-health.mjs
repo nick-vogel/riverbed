@@ -37,7 +37,7 @@ import { createServer } from 'node:http'
 import AxeBuilder from '@axe-core/playwright'
 import { MongoClient, ObjectId } from 'mongodb'
 import { chromium } from 'playwright'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { laneFixturePort, mongoUrl, requireLane } from './lib/lane.mjs'
 import { precondition } from './lib/precondition.mjs'
 import { applyTheme, assertThemeApplied, CASCADE_HOST_SRC } from './lib/readerTheme.mjs'
 
@@ -51,7 +51,7 @@ const ADMIN = {
   email: process.env.ADMIN_EMAIL || 'matrix-admin@riverbed.test',
   password: process.env.ADMIN_PASSWORD || 'matrix-admin-pw-1',
 }
-const FIXTURE_PORT = 39286
+const FIXTURE_PORT = laneFixturePort(39286)
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 // WCAG 1.4.11 Non-text Contrast. Named so the bar appears in every failure
 // message: the fix is the TOKEN, never the threshold.

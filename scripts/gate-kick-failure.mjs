@@ -41,11 +41,11 @@ import { createServer } from 'node:http'
 import { MongoClient, ObjectId } from 'mongodb'
 import { chromium } from 'playwright'
 import { addFeedAndWait, playwrightCall } from './lib/feed-add.mjs'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { laneFixturePort, mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
-const FIXTURE_PORT = 39285
+const FIXTURE_PORT = laneFixturePort(39285)
 const FAILURE_TEXT = 'Could not reach some feeds'
 const ENQUEUE_FAILURE_TEXT = 'Could not start a refresh'
 

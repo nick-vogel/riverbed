@@ -15,7 +15,7 @@ import { createServer } from 'node:http'
 
 import { chromium } from 'playwright'
 import { MongoClient, ObjectId } from 'mongodb'
-import { mongoUrl, requireLane } from './lib/lane.mjs'
+import { laneFixturePort, mongoUrl, requireLane } from './lib/lane.mjs'
 
 const { base: BASE, mailpit: MAILPIT } = await requireLane({ server: true, mail: true })
 const MONGO = mongoUrl()
@@ -58,8 +58,8 @@ const ERROR_PERSIST_MS = 5000
 // A local origin that always fails, for AC 4's failure case. Loopback is
 // reachable only because the dev server was started with
 // ALLOW_LOOPBACK_FETCH=1; the SSRF guard refuses 127.0.0.1 otherwise.
-// 39288 is unused by the sibling fixtures (39281/2/4/5/6/91).
-const FIXTURE_PORT = 39288
+// 39288 is unused by the sibling fixtures (39281/2/4/5/6/91), in every lane.
+const FIXTURE_PORT = laneFixturePort(39288)
 const FIXTURE_STATUS = 503
 
 let failures = 0
