@@ -4,7 +4,7 @@
 **Reviewed at:** HEAD `0fd134948afa39b1a7694d4266ab58b2024461a7` (riverbed#155 pre-PR review 1: record the gate run), no uncommitted changes, 13 files total, +255 / −15
 **Reviewed against:** issue nick-vogel/riverbed#155 and `CLAUDE.md`. No brief. The prior review doc was not read.
 **Date:** 2027-01-01
-**Reviewer:** Claude Opus 5.6 (low effort), adversarial pass
+**Reviewer:** Claude Opus 5.6 (high effort), adversarial pass
 
 ## What was verified and how
 
