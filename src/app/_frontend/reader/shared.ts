@@ -90,19 +90,9 @@ export function relativeTime(iso?: string | null): string {
   return monthAndDay(new Date(iso))
 }
 
-// Building a formatter costs about 40 times as much as using one, and a grid draws every
-// loaded article, so it is kept between calls (riverbed#157). A formatter holds the time
-// zone it was built in. A page that stays open while the device changes zone therefore
-// gets a new one, as `toLocaleDateString` gave it.
-let dayFormat: Intl.DateTimeFormat | undefined
-let dayFormatOffset: number | undefined
+const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 function monthAndDay(date: Date): string {
-  const offset = new Date().getTimezoneOffset()
-  if (!dayFormat || offset !== dayFormatOffset) {
-    dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
-    dayFormatOffset = offset
-  }
-  return dayFormat.format(date)
+  return dayFormat.format(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
 }
 
 // The opened-article headline. Shared because the reader's sheet and the demo's
