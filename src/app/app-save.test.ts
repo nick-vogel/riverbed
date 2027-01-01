@@ -196,6 +196,32 @@ describe('POST /app-save: code that a reader of the note may not take as code', 
     expect(stored().renderedMarkdown).toBe('*a b c\\* &lt;i>')
   })
 
+  // The same item, template and note as in `app-outbox.test.ts`, so that both routes give the same bytes.
+  const VALUES = { title: 'C* <b>', url: 'https://example.com/a_b', feed: { title: '[x](data:a)' } }
+  const TEMPLATE = '{{title}} {{url}} `d* <i>`\n\n{{source}}\n\n{{content}}'
+  const SETTLED = 'C&#42; &#60;b&#62; https://example.com/a%5Fb `d* <i>`\n\n&#91;x&#93;(data:a)'
+
+  it('has the title, the feed name and the address as words, with an article and with none', async () => {
+    templates(TEMPLATE)
+    findByID.mockResolvedValue({ ...ITEM, ...VALUES, extractedHtml: HTML })
+    await call()
+    expect(stored().renderedMarkdown).toBe(`${SETTLED}\n\nb \`c* <i>\``)
+    update.mockClear()
+    findByID.mockResolvedValue({ ...ITEM, ...VALUES, url: '', extractionStatus: 'none', extractedHtml: null })
+    await call()
+    expect(stored().renderedMarkdown).toBe(`${SETTLED.replace('https://example.com/a%5Fb', '')}\n\n`)
+  })
+
+  it('has them as words while no worker is free for the article', async () => {
+    templates(TEMPLATE)
+    findByID.mockResolvedValue({ ...ITEM, ...VALUES, extractedHtml: HTML })
+    vi.mocked(runArticleJob)
+      .mockResolvedValueOnce({ status: 'ok', output: 'b `c* <i>`' })
+      .mockResolvedValueOnce({ status: 'failed', reason: 'busy', retryable: true })
+    await call()
+    expect(stored().renderedMarkdown).toBe(`${SETTLED}\n\nb \`c* &lt;i>\``)
+  })
+
   it('is stored as words in the copy that is kept when the item could not be stored', async () => {
     templates('{{content}}')
     findByID.mockResolvedValue({ ...ITEM, extractionStatus: 'none', extractedHtml: null })

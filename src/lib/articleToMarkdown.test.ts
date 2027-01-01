@@ -684,6 +684,22 @@ describe('convertArticleHtml: the words of an article stay words', () => {
   })
 })
 
+describe('an address of another scheme in the words of an article', () => {
+  it.each([
+    ['in words', '<p>See file:///a and smb://b/c now</p>', 'See file\\:///a and smb\\://b/c now'],
+    ['over two elements', '<p>file<span>:///a</span> <i></i>fi<span>le:</span>b smb:<span>//c</span></p>', 'file\\:///a file\\:b smb\\://c'],
+    ['in the words and the title of a link', '<p><a href="https://e.co/File:A" title="file:///b">file:///c</a></p>', '[file\\:///c](https://e.co/File:A "file\\:///b")'],
+  ])('has a colon that no reader takes for one: %s', (_name, html, markdown) => {
+    expect(convertArticleHtml(html).trim()).toBe(markdown)
+    expect(convertArticleToWords(html).trim()).toBe(markdown)
+  })
+
+  it('stays as it is in code', () => {
+    expect(convertArticleHtml('<p><code>file:///a</code></p><pre>file:///b</pre>')).toBe('`file:///a`\n\n```\nfile:///b\n```')
+    expect(convertArticleToWords('<p><code>file:///a</code></p>')).toBe('file\\:///a')
+  })
+})
+
 describe('convertArticleHtml: links', () => {
   it.each(['https://example.com/a', 'http://example.com/a', 'mailto:a@example.com', 'tel:+100', '/a', '#a'])('keeps %s', (href) => {
     expect(convertArticleHtml(`<p><a href="${href}">words</a></p>`)).toBe(`[words](${href})`)
@@ -810,6 +826,11 @@ describe('convertArticleToWords', () => {
 })
 
 describe('the source address in a marker', () => {
+  it('is no link to somewhere other than the web', () => {
+    expect(conversionStoppedNote('file:///a')).toBe('[This article could not be converted. Full article at file%3A///a]')
+    expect(truncateRendered('a'.repeat(300), 200, 'file:///a')).toContain('Full article at file%3A///a]')
+  })
+
   it('ends no bracket and starts no tag', () => {
     const url = 'https://example.com/a](b)<c>'
     const address = 'https://example.com/a%5D(b)%3Cc%3E'

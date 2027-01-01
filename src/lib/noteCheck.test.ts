@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { cpuMs, ONE_PASS_MS } from './__fixtures__/cpuTime'
-import { hasSpots, livePartsOf, withoutSpots } from './noteCheck'
+import { hasSpots, livePartsOf, withoutBareOther, withoutBareOtherAroundCode, withoutSpots } from './noteCheck'
 
 const FENCE = '```'
 
@@ -32,7 +32,14 @@ describe('livePartsOf: code that every reader takes as code', () => {
     ['after emphasis on a bare address', '_https://example.com/b_ and `c_ <i>`'],
     ['with an underscore at the end of a word, after an address', 'https://example.com/a\\_b and `c_ <i>`'],
     ['with a dollar sign, after no price', '`$a` and `$b<i>`'],
+    ['after a note in brackets, with a list and a call in code', 'see \\[1\\] and `x[0]`, `f(x)` and `<b>`'],
+    ['after a comparison, with a tag and a sign in code', 'a < b, so `<b>` and `x => y`'],
+    ['after a tag of a vault in emphasis', '_see #tag_ and `d_ <b>`'],
     ['a list of attributes', 'x[0] and `<a href="/x" data-y="a_b">`'],
+    ['with a star, below a line break and bold', 'one\\\n**two** and `*args` and `<b>`'],
+    ['right below a heading', '# A _new_ page\nIt has `my_map<K>` and `_ <b>`.'],
+    ['in a list, after a price above', '-   costs $5\n-   see `$HOME` and `<b>`'],
+    ['below a definition and an empty line', '[a]: /b "_c"\n\n`d_ <b>`'],
   ])('%s', (_name, note) => {
     expect(livePartsOf(note)).toEqual([])
   })
@@ -122,6 +129,7 @@ describe('livePartsOf: what some reader may take as a tag or an address', () => 
     ['a bracket with a backslash in code, after an open one', '[a `\\[b] <i>`', ['<i>']],
     ['code right below a table', '| a |\n| --- |\n- `<i>`', ['<i>']],
     ['a strong mark that ends in another cell', '| **a `b* <i>` | c** |\n| --- | --- |', ['<i>']],
+    ['an angle bracket in emphasis, with a sign in the code that ends it', '_a 1 < 2_ c `x => y_ <i>`', ['<i>']],
     ['an angle bracket that touches the code', '1 <3:`b> <i>`', ['<i>']],
     ['a cell that ends in the code', '| a |\n| --- |\n| `b | <i>` |', ['<i>']],
     ['a backtick that is open', 'a \\` b `<i>`', ['<i>']],
@@ -138,6 +146,13 @@ describe('livePartsOf: what some reader may take as a tag or an address', () => 
     ['a code block right below words', `a ${FENCE}\nb\n${FENCE}\n\n\`<i>\``, ['<i>']],
     ['code below a table row with no bar in front', '| a |\n| --- |\n b |\n\n`<i>`', ['<i>']],
     ['code by indent', 'a\n\n    <i>', ['<i>']],
+    ['a strong mark with one below an empty list item, before the code', '**a\n+\nb** `* <i>`', ['<i>']],
+    ['a mark in the label of a definition that holds a bracket', '[_b[a]: /b\nc_ `d_ <i>`', ['<i>']],
+    ['the words of a link around an empty list item', '[a\n+\nb](/c*d) `e* <i>`', ['<i>']],
+    ['a highlight that ends in a strong mark', 'a ==b **c== d** e `f* <i>`', ['<i>']],
+    ['a strong mark that starts in a highlight', '==a**==**b`* <i>`', ['<i>']],
+    ['a formula in an address in angle brackets', 'a <https://example.com/$$>\n\n`<i>`', ['<i>']],
+    ['a strong mark in the words of a link that ends the one before them', '**[**b](/c*) `* <i>`', ['<i>']],
   ])('%s', (_name, note, parts) => {
     expect(livePartsOf(note)).toEqual(parts)
   })
@@ -202,8 +217,45 @@ describe('an address that a reader can take to be of another scheme', () => {
   })
 })
 
+describe('a command that makes a link in a formula', () => {
+  const LINK = '\\href{file:///a}{b}'
+
+  it.each([
+    ['in a formula', `$${LINK}$`],
+    ['with its address as an attribute', '$\\mmlToken{mi}[href="file:///a"]{b}$'],
+    ['behind the end of a line of the formula', `$a\\\\${LINK}$`],
+    ['behind a command that takes half of the end of a line', `$\\verb\\a\\${LINK}$`],
+    ['behind a command of its own that does', `$\\def\\a#1\\{b}\\a c\\${LINK}$`],
+    ['in code with a dollar sign open before it', `$a\`${LINK}\`b$`],
+    ['in code with such a sign in another cell', `| $a | \`${LINK}\` |\n| --- | --- |`],
+    ['in a code block between two formula signs', `$$\n\n${FENCE}\n${LINK}\n${FENCE}\n\n$$`],
+  ])('is live %s', (_name, note) => {
+    expect(livePartsOf(note)).not.toEqual([])
+    expect(hasSpots(withoutSpots(note))).toBe(false)
+  })
+
+  it.each([
+    ['in code', `use \`${LINK}\``],
+    ['in a code block', `${FENCE}\n${LINK}\n${FENCE}`],
+    ['in code below a price', `It costs $5.\n\nuse \`${LINK}\``],
+    ['in a code block below a formula', `so $x$ is\n\n${FENCE}\n\\def\\a{b}\n${FENCE}`],
+    ['as words of an article', `$\\${LINK}$`],
+    ['as a part of a longer name', '$\\hrefs \\define \\alpha$'],
+  ])('is not live %s', (_name, note) => {
+    expect(livePartsOf(note)).toEqual([])
+  })
+
+  it('is looked for in one pass', async () => {
+    const took = await cpuMs(() => {
+      for (const part of ['\\', '\\href', '\\\\href', '\\verb ', 'href']) withoutSpots(part.repeat(900_000 / part.length))
+    })
+    expect(took).toBeLessThan(ONE_PASS_MS)
+  })
+})
+
 describe('withoutSpots', () => {
   it.each([
+    ['$\\href{a}{b} \\alpha$', '$&#92;href{a}{b} \\alpha$'],
     ['a <b> `c <i>`', 'a &lt;b> `c &lt;i>`'],
     ['[a](data:x) ![b](data:y) [c](/d)', '[a]&#40;data:x) ![b]&#40;data:y) [c](/d)'],
     ['[a]: data:x', '[a]&#58; data:x'],
@@ -215,5 +267,84 @@ describe('withoutSpots', () => {
   ])('%s', (text, expected) => {
     expect(withoutSpots(text)).toBe(expected)
     expect(hasSpots(withoutSpots(text))).toBe(false)
+  })
+})
+
+describe('withoutBareOther', () => {
+  it.each([
+    ['See file:///a now', 'See file&#58;///a now'],
+    ['file:a/b and file:%2Fa', 'file&#58;a/b and file&#58;%2Fa'],
+    ['FILE:/a smb://b/c (git://d)', 'FILE&#58;/a smb&#58;//b/c (git&#58;//d)'],
+    ['.file:///a -file:b 1+file:///c d_file:e', '.file&#58;///a -file&#58;b 1+file&#58;///c d_file&#58;e'],
+    ['view-source:file:///a', 'view-source:file&#58;///a'],
+    ['https://e.co/(file:///a', 'https://e.co/(file&#58;///a'],
+    ['$a https://e.co/$file:///b', '$a https://e.co/$file&#58;///b'],
+    ['%%a https://e.co/%%file:///b', '%%a https://e.co/%%file&#58;///b'],
+    ['#a/https://e.co/file:///b', '#a/https://e.co/file&#58;///b'],
+    ['a\u00a0https://e.co/file:///b', 'a\u00a0https://e.co/file&#58;///b'],
+    ['[a](https://e.co/(b)file:///c', '[a](https://e.co/(b)file&#58;///c'],
+    ["[a](b 'https://e.co/(c)/_smb://d", "[a](b 'https://e.co/(c)/_smb&#58;//d"],
+    ["[a]: https://e.co/ 'https://e.co/b'file:///c", "[a]: https://e.co/ 'https://e.co/b'file&#58;///c"],
+    ['[a]: https://e.co/ https://e.co/é_file:///b', '[a]: https://e.co/ https://e.co/é_file&#58;///b'],
+    ['[a]: https://e.co/ https://e.co/!smb://b', '[a]: https://e.co/ https://e.co/!smb&#58;//b'],
+    ['#a_https://e.co/_file:///b', '#a_https://e.co/_file&#58;///b'],
+    ['#\\_\\*https://e.co/#file:///b', '#\\_\\*https://e.co/#file&#58;///b'],
+    ['#\\"_https://e.co/_file:///b', '#\\"_https://e.co/_file&#58;///b'],
+    ['#\\(https://e.co/_file:///b', '#\\(https://e.co/_file&#58;///b'],
+    ["#_https://e.co/'file:///b", "#_https://e.co/'file&#58;///b"],
+  ])('writes the colon of an address of another scheme: %s', (text, written) => {
+    expect(withoutBareOther(text, '&#58;')).toBe(written)
+  })
+
+  it.each([
+    'Note:this and Note: that', 'C:\\Users', 'TCP/IP: a/b', 'Ratio 3:/4', 'Profile:a and Dockerfile:12', 'The file: a', 'news:2024',
+    'https://e.co/a:b/c=d', 'https://commons.wikimedia.org/wiki/File:A_b.jpg?c=d&e=%20f', 'See (http://e.co/ftp://f).', 'mailto:a@b.co tel:/1',
+    'https://en.wikipedia.org/wiki/Mercury_(planet)#/media/File:Mercury.jpg', "https://en.wikipedia.org/wiki/Halley's_Comet#/media/File:Halley.jpg",
+    'https://en.wikipedia.org/wiki/Köln#/media/File:Dom.jpg', 'https://e.co/#!/a/file:b', 'https://e.co/w?title=File:A_(b).jpg',
+    '"https://e.co/w?title=File:A.jpg"', "'https://e.co/File:A.jpg'", '*https://e.co/File:A.jpg*', '_https://e.co/File:A.jpg_', '**_https://e.co/File:A.jpg_**',
+  ])('leaves words and a web address as they are: %s', (text) => {
+    expect(withoutBareOther(text, '&#58;')).toBe(text)
+  })
+
+  it('takes a text in one pass', async () => {
+    const took = await cpuMs(() => {
+      for (const part of ['\\', ':', 'file:', 'a', 'a-', 'a:/', 'file:/', 'https://', 'https://a:/', 'https://a(', 'https://a(b)', '(a', "'a", 'é', '`', '``a` ', '- ']) {
+        withoutBareOther(part.repeat(900_000 / part.length), '&#58;')
+        withoutBareOtherAroundCode(part.repeat(900_000 / part.length), '&#58;')
+      }
+      withoutBareOtherAroundCode(Array.from({ length: 1_300 }, (_, n) => '`'.repeat(n + 1)).join('a'), '&#58;')
+    })
+    expect(took).toBeLessThan(2 * ONE_PASS_MS)
+  })
+})
+
+describe('withoutBareOtherAroundCode', () => {
+  const LINK = 'file:///a'
+  const WRITTEN = 'file\\:///a'
+
+  it.each([
+    ['code', 'a `file:///a` b'],
+    ['code with a mark in it', 'a ``b` file:///a`` c'],
+    ['code behind a backslash', 'a \\\\`file:///a` b'],
+    ['a code block', FENCE + '\n\nfile:///a\n- `\n' + FENCE],
+    ['a code block with a name, in a list', '- a\n\n  - ' + FENCE + 'sh\n    file:///a\n    ' + FENCE],
+  ])('leaves %s as it is', (_name, note) => {
+    expect(withoutBareOtherAroundCode(note + '\n' + LINK, '\\:')).toBe(note + '\n' + WRITTEN)
+  })
+
+  it.each([
+    ['between two kinds of code', 'a `b` file:///a `c`'],
+    ['behind a mark that is words', 'a \\` file:///a \\`'],
+    ['behind a mark that is words, right before code', '\\``b` file:///a `c`'],
+    ['behind code with another line end in it', '`b\u2028c` file:///a `d`'],
+    ['behind a longer mark than is read', '`'.repeat(21) + 'a`b' + '`'.repeat(21) + ' file:///a `c`'],
+    ['below a mark that no line ends', 'a `` b\nfile:///a `` c'],
+  ])('writes it %s', (_name, note) => {
+    expect(withoutBareOtherAroundCode(note, '\\:')).toBe(note.replace(LINK, WRITTEN))
+  })
+
+  it('leaves the addresses that the user wrote', () => {
+    const own = '[a](obsidian://open?vault=b) file:///c'
+    expect(withoutBareOtherAroundCode(own + '\nfile:///d obsidian://e', '&#58;', own)).toBe(own + '\nfile&#58;///d obsidian&#58;//e')
   })
 })

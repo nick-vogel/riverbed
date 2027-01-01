@@ -35,6 +35,8 @@ export type CaptureVars = {
 //
 //   - the GUARD means a value with no line break is returned untouched, so
 //     AC 7's verbatim guarantee holds by construction rather than by inspection.
+//     (For this function. A stored or sent note can still hold a mark of a value
+//     as an entity: `feedValues.ts` writes the values before they come here.)
 //     Without it, `source: The Verge ` is silently rewritten to `The Verge`, and
 //     every golden in this repo uses values with no surrounding whitespace, so
 //     nothing would have caught it.
