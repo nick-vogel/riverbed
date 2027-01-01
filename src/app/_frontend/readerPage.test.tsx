@@ -504,6 +504,65 @@ describe('a Mark all read that fails', () => {
   })
 })
 
+// The list read succeeds in every case here, so the page looks normal (riverbed#7).
+describe('a setting changed while the current-user read has failed', () => {
+  const NOT_LOADED = 'Your account did not load, so this change was not saved. Refresh the page to try again.'
+  const isOn = (testid: string) => screen.getByTestId(testid).getAttribute('aria-pressed') === 'true'
+  const writes = () => requests.filter((path) => path.startsWith('/api/users/') && path !== '/api/users/me')
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    routes['/api/users/me'] = () => Response.json({}, { status: 500 })
+  })
+
+  it.each([
+    ['the theme', 'reader-theme-dark'],
+    ['the layout', 'layout-grid'],
+    ['the density', 'density-full'],
+    ['the reading mode', 'mode-river'],
+  ])('says once that %s was not saved, and leaves the control and the articles as they were', async (_name, control) => {
+    await mountReader()
+    await click(screen.getByTestId(control))
+    expect(notices()).toEqual([NOT_LOADED])
+    await click(screen.getByTestId(control))
+    expect(notices()).toEqual([NOT_LOADED])
+    expect(isOn(control)).toBe(false)
+    expect(rows()).toEqual(['item-0', 'item-1', 'item-2'])
+    expect(writes()).toEqual([])
+  })
+
+  it('says nothing until a setting is changed', async () => {
+    await mountReader()
+    await advance(1_000)
+    expect(notices()).toEqual([])
+    expect(rows()).toHaveLength(COUNT)
+  })
+
+  it('says so for a change made before the read failed, once it has', async () => {
+    let fail = () => {}
+    routes['/api/users/me'] = () => new Promise((_resolve, reject) => (fail = () => reject(new TypeError('Failed to fetch'))))
+    await mountReader()
+    await click(screen.getByTestId('layout-grid'))
+    expect(notices()).toEqual([])
+    fail()
+    await advance(50)
+    expect(notices()).toEqual([NOT_LOADED])
+  })
+
+  it('does not say so for a change made before a read that succeeds', async () => {
+    let succeed = () => {}
+    routes['/api/users/me'] = () =>
+      new Promise((resolve) => (succeed = () => resolve(Response.json({ user: { id: 'u1', layout: 'list' } }))))
+    await mountReader()
+    await click(screen.getByTestId('layout-grid'))
+    succeed()
+    await advance(50)
+    expect(notices()).toEqual([])
+    await click(screen.getByTestId('layout-grid'))
+    expect(isOn('layout-grid')).toBe(true)
+    expect(writes()).toHaveLength(1)
+  })
+})
+
 describe('the notice that the list could not reload', () => {
   const NOT_RELOADED = 'Something went wrong with Mark all read, and the list could not reload.'
   const refused = () => Response.json({}, { status: 500 })

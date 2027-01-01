@@ -589,14 +589,14 @@ function ReaderPage() {
    * changes nothing on screen, because rows the user can read beat an error
    * screen about the read that fetched something else.
    *
-   * ⚠ THAT LEAVES ONE FAILURE WITH NO SURFACE, and it is tracked rather than
-   * accepted: a current-user read that failed under a list read that succeeded
-   * leaves `userId` null, so `mutatePref`, `setPasskeyPromptFlag` and
-   * `reloadPref` all return early and every preference write is a silent no-op.
-   * RVBD #143 owns the surface for it. Do not close that gap by widening this
-   * flag's render condition, which is what the guard above exists to prevent.
+   * A current-user read that failed under a list read that succeeded leaves
+   * `userId` null, so no preference can be saved. `reportUnsentPref` says so when
+   * the user changes one (riverbed#7). Do not widen this flag's render condition
+   * for it, which is what the guard above exists to prevent.
    */
   const [bootstrapFailed, setBootstrapFailed] = useState(false)
+  /** The newest bootstrap's current-user read: whether it succeeded, once it is known. */
+  const currentUserReadRef = useRef<Promise<boolean> | null>(null)
 
   // The ambient "something arrived" poll. Scoped to the current view so the dot
   // cannot disagree with the list about which feeds are in play.
@@ -2636,7 +2636,7 @@ function ReaderPage() {
    * A FUNCTION rather than the body of the mount effect, because the error
    * state's Retry runs exactly this and nothing else. A Retry that re-ran only
    * the list read would leave a reader whose current-user read failed without a
-   * `userId`, so every preference write would silently no-op.
+   * `userId`, so no preference could be saved.
    *
    * The flag is cleared FIRST, so a Retry that fails again re-raises it rather
    * than leaving the previous failure's screen up with no evidence it retried.
@@ -2656,10 +2656,14 @@ function ReaderPage() {
    */
   const runBootstrap = () => {
     setBootstrapFailed(false)
-    void applyCurrentUser().catch((err) => {
-      console.error('fetchCurrentUser failed on mount', err)
-      setBootstrapFailed(true)
-    })
+    currentUserReadRef.current = applyCurrentUser().then(
+      () => true,
+      (err) => {
+        console.error('fetchCurrentUser failed on mount', err)
+        setBootstrapFailed(true)
+        return false
+      },
+    )
     void loadUnreadOnMount()
     void loadOutbox()
     void loadFolders()
@@ -3137,6 +3141,19 @@ function ReaderPage() {
     if (field === 'defaultMode' && user.defaultMode) setDefaultMode(user.defaultMode)
   }
 
+  /**
+   * For a preference changed with no `userId` to save it under (riverbed#7). A change made
+   * while the current-user read is still out waits for it, because only a failed read may
+   * say that the account did not load.
+   */
+  const reportUnsentPref = async () => {
+    if ((await currentUserReadRef.current) !== false) return
+    toast.error('Your account did not load, so this change was not saved. Refresh the page to try again.', {
+      id: 'account-not-loaded',
+      duration: 6000,
+    })
+  }
+
   // The shape for a preference that is a single piece of React state: capture
   // the current value, paint the next one, send, and put the old value back
   // with a surface if the server refused.
@@ -3157,7 +3174,7 @@ function ReaderPage() {
     set: (value: T) => void,
     failure: string,
   ) => {
-    if (!userId) return
+    if (!userId) return reportUnsentPref()
     // Bumped at CALL time, before anything is painted or sent, so an in-flight
     // reconcile's answer is already stale by the time this write paints.
     prefWriteSeqRef.current[field] = (prefWriteSeqRef.current[field] ?? 0) + 1
@@ -3198,7 +3215,7 @@ function ReaderPage() {
   }
 
   const setTheme = async (next: ThemePref) => {
-    if (!userId) return
+    if (!userId) return reportUnsentPref()
     setBusy(true)
     // ⚠ `finally`, not a trailing statement, and the difference is a real bug
     // rather than defensive style. This is the ONLY preference control with a
