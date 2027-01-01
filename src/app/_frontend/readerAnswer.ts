@@ -35,6 +35,14 @@ const withCounts = (tree: FolderRow[], countOf: (feedId: string, unread: number)
     return { ...folder, feeds, folderUnread: feeds.reduce((sum, feed) => sum + feed.unreadCount, 0) }
   })
 
+const countsIn = (tree: FolderRow[]) => new Map(tree.flatMap((f) => f.feeds.map((feed) => [feed.feedId, feed.unreadCount] as const)))
+
+/** `tree` with the unread counts of `counted`. A feed that `counted` does not have keeps its own. */
+export const withCountsOf = (tree: FolderRow[], counted: FolderRow[]): FolderRow[] => {
+  const counts = countsIn(counted)
+  return withCounts(tree, (feedId, unread) => counts.get(feedId) ?? unread)
+}
+
 export const unreadIn = (tree: FolderRow[]) => tree.reduce((sum, folder) => sum + folder.folderUnread, 0)
 
 /**
@@ -88,7 +96,7 @@ export function settleAnswer({
   }
   if (change.size === 0 && unknown.size === 0) return { items, folders: answer.folders, heldBack }
 
-  const onScreen = new Map(shown.folders.flatMap((f) => f.feeds.map((feed) => [feed.feedId, feed.unreadCount] as const)))
+  const onScreen = countsIn(shown.folders)
   const folders = withCounts(answer.folders, (feedId, unread) =>
     unknown.has(feedId) ? (onScreen.get(feedId) ?? unread) : unread + (change.get(feedId) ?? 0),
   )

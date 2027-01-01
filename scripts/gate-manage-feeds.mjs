@@ -417,6 +417,38 @@ await sleep(600)
 assert((await page.locator('[data-testid="manage-feeds-panel"]').count()) === 1, 'in-reader: Manage Feeds view survives a reload')
 assert((await page.locator('[data-testid="feed-row-all"]').count()) === 1, 'in-reader: sidebar still present after reload')
 
+// ---- an edit in the panel, with another feed selected (riverbed#145) ----
+// The list read of one feed brings no sidebar, so the sidebar kept the old name, folder
+// and feed until the next read of All.
+const feedE = await makeFeed('scoped-edit')
+const subE = await subscribeTo(feedE)
+await addItems(feedE, 3)
+await page.goto(`${BASE}/reader?feed=${feedA}`, { waitUntil: 'networkidle' })
+await sleep(500)
+await page.click('[data-testid="manage-feeds-link"]')
+const panelRowE = `[data-testid="sub-row"][data-feed-id="${feedE}"]`
+const sideRowE = `[data-testid="feed-row"][data-feed-id="${feedE}"]`
+await page.waitForSelector(panelRowE)
+const allCount = async () => Number(await page.locator('[data-testid="all-unread-count"]').innerText())
+const allBefore = await allCount()
+assert((await page.locator(sideRowE).count()) === 1, 'scoped: the sidebar lists the feed before the edits')
+await page.click(`${panelRowE} [data-testid="rename-feed"]`)
+await page.fill(`${panelRowE} [data-testid="rename-input"]`, 'Renamed over one feed')
+await page.click(`${panelRowE} [data-testid="confirm-rename"]`)
+await sleep(600)
+assert((await page.getAttribute(sideRowE, 'title')) === 'Renamed over one feed', 'scoped: the sidebar shows the new name')
+await page.selectOption(`${panelRowE} [data-testid="move-folder-select"]`, alphaFolder.id)
+await sleep(600)
+assert(
+  (await page.locator(`[data-testid="folder-group"]:has([data-folder-id="${alphaFolder.id}"]) ${sideRowE}`).count()) === 1,
+  'scoped: the sidebar shows the feed in its new folder',
+)
+await page.click(`${panelRowE} [data-testid="unsubscribe"]`)
+await sleep(600)
+assert((await page.locator(sideRowE).count()) === 0, 'scoped: a feed that was left is gone from the sidebar')
+assert((await allCount()) === allBefore - 3, `scoped: and its articles from the total (${allBefore} to ${await allCount()})`)
+assert((await ctx.request.get(`${BASE}/api/subscriptions/${subE.id}`)).status() >= 400, 'scoped: and the server has it gone')
+
 await browser.close()
 // Per-run fixture cleanup (Asana 1217096119540802). Without this every run left
 // its feeds, items, subscriptions and user behind: 697 of 816 feeds in the dev

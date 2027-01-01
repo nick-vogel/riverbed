@@ -1165,12 +1165,12 @@ describe('a page that carries only the start of the list', () => {
       }],
       ['unsubscribing from its feed', async () => {
         serveUnsubscribe()
-        // Manage feeds reads the counts when it opens and after the change, and then the list is read.
         await click(screen.getByTestId('manage-feeds-link'))
         await land('late')
+        // The list and the counts of Manage feeds are read side by side.
         await click(screen.getByTestId('unsubscribe'))
-        await land('late')
-        await land('late')
+        reads.slice(-2).forEach((read) => read.late())
+        await settle()
         await click(screen.getByTestId('feed-row-all'))
       }],
       ['opening its feed, when the first answer fails', async () => {
