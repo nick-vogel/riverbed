@@ -4,7 +4,7 @@
 **Reviewed at:** HEAD `6a8faac1ddacd2c08edb94dfa2b50e6acca10a31` (`riverbed#158 pre-PR review 1`), clean working tree, 5 files total, +351 / −2 (`package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `docs/reviews/riverbed-158/pre-pr-review-1.md`, `docs/reviews/riverbed-158/repro/finding-1-lint-gap.sh`)
 **Reviewed against:** `nick-vogel/riverbed#158` and `CLAUDE.md`. Review 1 was not opened. One line of it, on `node_modules/.bin/tsc`, appeared in a repo-wide search for `tsc` callers. Its repro's file name suggests it may cover the same gap as Finding 1 below, which was proved here independently.
 **Date:** 2027-01-01
-**Reviewer:** Claude Opus 5.6 (low effort), adversarial pass
+**Reviewer:** Claude Opus 5.6 (high effort), adversarial pass
 
 ## What was verified and how
 
