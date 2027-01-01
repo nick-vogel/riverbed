@@ -32,7 +32,7 @@
 
 ## Confirmed Issues
 
-### 1. A refused Undo still leaves the article in the list, dimmed and with no Undo, when it is pressed early or twice: MEDIUM
+### 1. A refused Undo still leaves the article in the list, dimmed and with no Undo, when it is pressed early or twice — MEDIUM
 
 - **Location:** `src/app/_frontend/reader.tsx:3363`, `src/app/_frontend/reader.tsx:3379`
 - **Attribution:** Pre-existing, and this branch claims to close it. Both repro cases fail on `a86cbfb` too. `git log -S'hadLeft' a86cbfb..HEAD` shows the incomplete guard came with `778d922`.
@@ -98,7 +98,7 @@ In both, the list starts `a0, a1` where `a0, a2` is right, while the server has 
 - **Do not touch:** the `loadUnreadQuietly({ restored: item.id })` after the Undo. It must run after a refused Undo as well, because the server may have undone the mark and only the answer was lost. `shows the article again when the server had undone it and only the answer was lost` holds this.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-148/repro/review-1.vitest.config.ts --root . -t "Finding 1:"`
 
-### 2. An undone swipe is not counted again in a feed when any list read started after the swipe: MEDIUM
+### 2. An undone swipe is not counted again in a feed when any list read started after the swipe — MEDIUM
 
 - **Location:** `src/app/_frontend/reader.tsx:3439-3441`, with the deletion at `src/app/_frontend/reader.tsx:1329-1330`
 - **Attribution:** Pre-existing, half fixed here. On `a86cbfb` no Undo of a swipe in a feed was counted. `778d922` added the `lateMarksRef` fallback, which covers one swipe with no list read in between.
@@ -127,7 +127,7 @@ In both, the list starts `a0, a1` where `a0, a2` is right, while the server has 
 - **Do not touch:** the deletion at `:1329-1330`. Records of ended marks must go when a new read starts, or they would change an answer that already has them.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-148/repro/review-1.vitest.config.ts --root . -t "Finding 2:"`
 
-### 3. Three branches of the fix can be deleted with every test still green: LOW
+### 3. Three branches of the fix can be deleted with every test still green — LOW
 
 - **Location:** `src/app/_frontend/reader.tsx:3341-3344`, `:3345`, `:1397`
 - **Attribution:** Introduced by `778d922`.
@@ -149,7 +149,7 @@ In both, the list starts `a0, a1` where `a0, a2` is right, while the server has 
 - **Do not touch:** the early return at `:3340`. It only saves a render, so it needs no test.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-148/repro/review-1.vitest.config.ts --root . -t "Finding 3:"` passes now. After the move, delete each branch in turn and see its test fail.
 
-### 4. The separate read of the sidebar counts ignores a Mark all read: LOW
+### 4. The separate read of the sidebar counts ignores a Mark all read — LOW
 
 - **Location:** `src/app/_frontend/reader.tsx:1783-1790`
 - **Attribution:** Pre-existing, untouched. The repro case fails on `a86cbfb` as well (`loadCounts` is at line 1762 there).
@@ -189,7 +189,7 @@ In both, the list starts `a0, a1` where `a0, a2` is right, while the server has 
 - **Do not touch:** `claimSidebar`. It decides about folders and names, not about counts.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-148/repro/review-1.vitest.config.ts --root . -t "Finding 4:"`
 
-### 5. Mark unread in Recently Read does not move the count while a feed is selected: LOW
+### 5. Mark unread in Recently Read does not move the count while a feed is selected — LOW
 
 - **Location:** `src/app/_frontend/reader.tsx:3705-3715`
 - **Attribution:** Pre-existing, untouched. The repro case fails on `a86cbfb` as well.
@@ -217,7 +217,7 @@ In both, the list starts `a0, a1` where `a0, a2` is right, while the server has 
 - **Do not touch:** the `if (!ok) return` that keeps the row in Recently Read after a refusal.
 - **Proof:** `pnpm exec vitest run --config docs/reviews/riverbed-148/repro/review-1.vitest.config.ts --root . -t "Finding 5:"`
 
-### 6. A Mark all read that is never answered holds Refresh in every feed: LOW
+### 6. A Mark all read that is never answered holds Refresh in every feed — LOW
 
 - **Location:** `src/app/_frontend/reader.tsx:1352-1354`, `src/app/_frontend/readerServerAdapter.ts:355-359`
 - **Attribution:** Introduced for the case of a newer Mark all read that did end: the repro passes on `a86cbfb` and fails on HEAD. With a single Mark all read, the base waits without limit as well.
