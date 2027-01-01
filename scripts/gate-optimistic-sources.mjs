@@ -438,10 +438,10 @@ for (const allowed of ALLOWED) {
   // the count follows the DERIVATION down.
   //
   // The count is the sum of the transports each module exports. Re-derived
-  // 2026-09-10, 20 + 4:
+  // 2027-01-01, 21 + 4:
   //
-  //   readerServerAdapter.ts (20) — sendMark, sendSave, sendUserPref,
-  //     sendFolderRename, fetchUnread, fetchRecentlyRead, fetchOutbox,
+  //   readerServerAdapter.ts (21) — sendMark, sendSave, sendUserPref,
+  //     sendFolderRename, fetchUnread, fetchSidebar, fetchRecentlyRead, fetchOutbox,
   //     fetchAllFolders, sendMarkAll, sendMarkAllUndo, clearSaveSyncError,
   //     deleteSave, resaveFromOutbox, openItemContent, fetchCurrentUser,
   //     sendPasskeyPromptFlag, fetchApiTokens, fetchCaptureTemplate,
@@ -455,7 +455,7 @@ for (const allowed of ALLOWED) {
   // while it was an inline `fetch` inside `reader.tsx`. All three checks pass
   // against the tree at the time of this edit, so nothing was loosened to
   // accommodate the wider set.
-  const EXPECTED_TRANSPORTS = 24
+  const EXPECTED_TRANSPORTS = 25
   if (BYPASS_NAMES.length === EXPECTED_TRANSPORTS) {
     ok(`AC 21: ${BYPASS_NAMES.length} transports derived from their modules (${BYPASS_NAMES.join(', ')})`)
   } else {
