@@ -157,3 +157,12 @@ The branch adds no tests. The audit of new tests was skipped for that reason. Fi
 ## Verdict
 
 **Not ready.** 0 CRITICAL, 0 HIGH, 1 MEDIUM, 1 LOW. The gate is Finding 1. Finding 2 can ship as a follow-up, and it is two lines on the same point of the issue, so the same PR is the cheaper place for it.
+
+## Remediation: 2027-01-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `b8b72c2` | `env -u CI pnpm exec vitest run --config docs/reviews/riverbed-156/repro/icon-scan.vitest.config.ts`: 1 failed, 15 passed, `AssertionError: expected 3151.345 to be less than 1500` (1 run). `env -u CI pnpm exec vitest run src/lib/lucideIcon.test.ts`: 16 of 16 pass | 1, on why the first pass is not timed | proved by execution, no agent |
+
+- **Deferred:** finding 2 (LOW), as the review gate leaves findings below MEDIUM in its end report.
+- **Heading format:** the two finding headings now use the separator that the gate tool reads. Their words did not change.
