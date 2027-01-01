@@ -1,5 +1,35 @@
-import { describe, expect, it } from 'vitest'
-import { coerceLayout, rowSwipeAction, type Layout } from './shared'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { coerceLayout, relativeTime, rowSwipeAction, type Layout } from './shared'
+
+describe('relativeTime for an article older than a week', () => {
+  const zone = process.env.TZ
+  afterEach(() => {
+    vi.restoreAllMocks()
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+  const DATES = ['2024-02-29T23:30:00Z', '2025-07-01T00:30:00Z', '2025-12-31T12:00:00Z']
+  const plain = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
+  it('follows the time zone when it changes while the page is open', () => {
+    const shown = ['America/New_York', 'Asia/Tokyo', 'UTC'].map((name) => {
+      process.env.TZ = name
+      expect(DATES.map(relativeTime)).toEqual(DATES.map(plain))
+      return relativeTime(DATES[0])
+    })
+    // The zones have to disagree about the day, or this proves nothing.
+    expect(new Set(shown).size).toBe(2)
+  })
+
+  it('builds one formatter for a whole list', () => {
+    relativeTime(DATES[0])
+    const build = vi.spyOn(Intl, 'DateTimeFormat')
+    const perRow = vi.spyOn(Date.prototype, 'toLocaleDateString')
+    for (let i = 0; i < 500; i++) relativeTime(DATES[i % 3])
+    expect(build).not.toHaveBeenCalled()
+    expect(perRow).not.toHaveBeenCalled()
+  })
+})
 
 // `rowSwipeAction` is the single source of truth for what a row swipe does: the
 // reveal label under the finger and the action fired on release both come from
