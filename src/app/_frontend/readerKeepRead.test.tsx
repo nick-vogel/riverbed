@@ -1461,6 +1461,42 @@ describe('a page that carries only the start of the list', () => {
     })
   })
 
+  describe('with an article read by scrolling whose save was refused', () => {
+    beforeEach(async () => {
+      routes['/app-save'] = () => Response.json({ ok: false }, { status: 500 })
+      await open()
+      reads[0].late()
+      await settle()
+      await scrollTo(3 * ROW + 20)
+      await scrollTo(0)
+      await save('a1')
+      await settle()
+    })
+
+    it.each([
+      [
+        'Retry',
+        async () => {
+          const notice = [...document.querySelectorAll('[data-sonner-toast]')].find((t) => t.textContent!.includes('Could not save'))!
+          await click(notice.querySelector<HTMLElement>('[data-action]')!)
+        },
+      ],
+      [
+        'Mark unread',
+        async () => {
+          answerMark = () => Response.json({ ok: false }, { status: 500 })
+          await press('a1', 'mark-unread')
+        },
+      ],
+    ])('keeps it on the list when %s is refused too', async (_name, again) => {
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+      await again()
+      await settle()
+      expect(mounted().slice(0, 3)).toEqual(['a0', 'a1', 'a2'])
+      expect(isDimmed('a1')).toBe(true)
+    })
+  })
+
   describe('with an Undo button that knows which article it swiped', () => {
     const undoOf = (id: string) =>
       [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')]
@@ -1494,6 +1530,7 @@ describe('a page that carries only the start of the list', () => {
         await settle()
         expect(readOnServer.has('a1')).toBe(true)
         expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
+        expect(counts()).toEqual(LESS_ONE)
       })
 
       it('when Undo is pressed twice', async () => {
@@ -1514,20 +1551,68 @@ describe('a page that carries only the start of the list', () => {
         expect(mounted().slice(0, 2)).toEqual(['a0', 'a2'])
       })
 
-      it('but not when the swipe itself was refused too, so the server has it unread', async () => {
+      it.each(['fails', 'works'])('but not when the swipe was refused too, which leaves it unread, and the next list read %s', async (how) => {
         await open()
         const held = holdMarks()
         await swipeLeft('a1')
         await click(undoOf('a1'))
-        held[0].refuse()
-        await settle()
-        held[1].refuse()
-        await settle()
-        last().fail()
+        for (const mark of held) {
+          mark.refuse()
+          await settle()
+        }
+        if (how === 'works') last().late()
+        else last().fail()
         await settle()
         expect(readOnServer.has('a1')).toBe(false)
         expect(mounted().slice(0, 2)).toEqual(['a0', 'a1'])
+        expect(isDimmed('a1')).toBe(false)
+        expect(counts().all).toBe('60')
       })
+    })
+
+    it('counts the article once when its Undo and a new mark are both refused', async () => {
+      await open()
+      await swipeLeft('a1')
+      const held = holdMarks()
+      await click(undoOf('a1'))
+      reads[0].early()
+      await settle()
+      await press('a1', 'mark-read')
+      for (let i = 0; i < 2; i += 1) {
+        held[i].refuse()
+        await settle()
+      }
+      last().fail()
+      await settle()
+      expect(counts()).toEqual(LESS_ONE)
+    })
+
+    it.each([
+      ['works', '59'],
+      ['is refused', '60'],
+    ])('goes back to the read of a save on its way when Mark unread is refused, and the save then %s', async (how, all) => {
+      let answerSave = (_answer: Response) => {}
+      routes['/app-save'] = () => new Promise<Response>((resolve) => (answerSave = resolve))
+      await open()
+      await key('j')
+      await key('j')
+      await key('Enter')
+      const inSheet = (testid: string) => within(screen.getByTestId('article-sheet')).getAllByTestId(testid)[0]
+      expect(screen.getByTestId('article-sheet').dataset.itemId).toBe('a1')
+      await click(inSheet('save'))
+      fireEvent.change(inSheet('why-input'), { target: { value: 'Worth keeping' } })
+      await click(inSheet('confirm-save'))
+      answerMark = () => Response.json({ ok: false }, { status: 500 })
+      await click(inSheet('mark-unread'))
+      await settle()
+      expect(counts().all).toBe('59')
+      answerSave(
+        how === 'works'
+          ? Response.json({ ok: true, state: { readAt: '2026-03-01T00:00:00.000Z' }, save: { id: 's1' } })
+          : Response.json({ ok: false }, { status: 500 }),
+      )
+      await settle()
+      expect(counts().all).toBe(all)
     })
 
     describe('counts the article again in a feed', () => {

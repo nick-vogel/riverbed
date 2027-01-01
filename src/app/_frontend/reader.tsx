@@ -1050,9 +1050,14 @@ function ReaderPage() {
   // `waiting` counts the requests with no answer, `server` is what the last one that
   // worked left behind, and `changed` says that one worked since that read was sent.
   // `hadLeft` says that the article was off the list, or leaving it by a swipe, before one
-  // of the requests with no answer.
+  // of the requests with no answer. `goBackTo` is the read state that a refused mark goes
+  // back to: the one from before the marks still on their way, or what the last of them that
+  // worked made of it. It is not `server`, because a save on its way is on screen already.
   const lateMarksRef = useRef(
-    new Map<string, LateMark & { waiting: number; server: boolean; changed: boolean; hadLeft: boolean }>(),
+    new Map<
+      string,
+      LateMark & { waiting: number; server: boolean; changed: boolean; hadLeft: boolean; goBackTo: string | null }
+    >(),
   )
   const heldBackRef = useRef(new Map<string, UnreadItem>())
   // How many Mark all read were sent, and the ones with no answer yet. A list read that
@@ -3369,9 +3374,10 @@ function ReaderPage() {
       server: Boolean(stateByIdRef.current[itemId]?.readAt),
       changed: false,
       hadLeft: false,
+      goBackTo: null,
     }
     late.row ??= swiped
-    late.hadLeft ||= late.removed || swiped !== undefined
+    late.hadLeft ||= swiped !== undefined || !itemsRef.current.some((i) => i.id === itemId)
     const intend = (next: boolean) => {
       late.read = next
       if (!next) late.removed = false
@@ -3424,7 +3430,6 @@ function ReaderPage() {
 
     // Everything the rollback needs, captured by `apply` at CALL time rather
     // than read from a closure later.
-    let priorReadAt: string | null = null
     let optimisticReadAt: string | null = null
     let markedFeedId: string | undefined
     let countDelta = 0
@@ -3434,9 +3439,13 @@ function ReaderPage() {
     let badgedJustMarked = false
     let unbadgedJustMarked = false
 
-    return await followMark(itemId, action === 'read', () => mutatorRef.current!.mutate({
+    const outcome = await followMark(itemId, action === 'read', () => mutatorRef.current!.mutate({
       key,
       intent,
+      // Runs for the first of a chain of marks only.
+      snapshot: () => {
+        lateMarksRef.current.get(itemId)!.goBackTo = stateByIdRef.current[itemId]?.readAt ?? null
+      },
       apply: () => {
         // `wasRead` comes from the LIVE mirror, not from this render's closure.
         // That is the whole fix for the count bug: the old code read
@@ -3444,7 +3453,6 @@ function ReaderPage() {
         // while the first was in flight computed its delta from state as it was
         // before either applied, and the sidebar drifted.
         const wasRead = Boolean(stateByIdRef.current[itemId]?.readAt)
-        priorReadAt = stateByIdRef.current[itemId]?.readAt ?? null
         // The feed id is read before any list mutation below removes the row.
         markedFeedId =
           itemsRef.current.find((i) => i.id === itemId)?.feedId ??
@@ -3540,14 +3548,17 @@ function ReaderPage() {
         }
       },
       rollback: () => {
-        if (markedFeedId && countDelta !== 0) adjustUnreadCount(markedFeedId, -countDelta)
+        // A mark before this one that was refused too has not rolled back: only the last may.
+        const goBackTo = lateMarksRef.current.get(itemId)?.goBackTo ?? null
+        const countBack = markCountDelta(optimisticReadAt !== null, goBackTo ? 'read' : 'undo')
+        if (markedFeedId && countBack !== 0) adjustUnreadCount(markedFeedId, countBack)
 
         // Reconciled, not blind: only undo the read-state write if it is still
         // the value this call wrote. A refetch or another writer that has since
         // moved it owns it now.
         setStateById((prev) => {
           if (prev[itemId]?.readAt !== optimisticReadAt) return prev
-          return { ...prev, [itemId]: { readAt: priorReadAt } }
+          return { ...prev, [itemId]: { readAt: goBackTo } }
         })
 
         if (deferredRemoval) pendingSheetRemovalRef.current.delete(itemId)
@@ -3560,7 +3571,7 @@ function ReaderPage() {
         }
 
         // Still read, so it keeps its Undo and its place in the list.
-        if (unbadgedJustMarked) setJustMarked((prev) => new Set(prev).add(itemId))
+        if (unbadgedJustMarked && goBackTo) setJustMarked((prev) => new Set(prev).add(itemId))
 
         // AC 9's shape A, and the reconciliation rule lives in
         // `restoreRemovedRow` so it can be unit-tested directly — the version
@@ -3599,6 +3610,10 @@ function ReaderPage() {
         })
       },
     }), swiped)
+    const late = lateMarksRef.current.get(itemId)
+    // A repeat of a mark on its way shares its answer, and has no stamp of its own.
+    if (outcome.ok && late) late.goBackTo = action === 'read' ? (optimisticReadAt ?? new Date().toISOString()) : null
+    return outcome
   }
 
   // One labeled read/unread toggle (AC 2), shared by the list row, the card,
