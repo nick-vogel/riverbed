@@ -286,3 +286,13 @@ In the ref, `saveFromSidebar` and `loadFolders`:
 ## Verdict
 
 **Not ready to open a PR yet.** Two fixes come first: finding 1, a red gate that this branch caused, and finding 2, the same symptom for an added feed, which takes one more entry at two places. Findings 3 to 7 are LOW and can be follow-ups. Findings 4 and 5 go together.
+
+## Remediation: 2027-01-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `be9628a` the source gate counts the new sidebar read | red→green: `node scripts/gate-optimistic-sources.mjs` | 0, the count's own list was corrected | proved by execution |
+| 2 (MEDIUM) | `49d9623` a new feed shows in the sidebar while a feed or folder is selected | red→green: `pnpm exec vitest run src/app/_frontend/readerManageFeeds.test.tsx -t "a new feed shows in the sidebar"` (4 of 6 red before, for the added feed and for the imported file) | 0, two comments corrected | proved by execution |
+| 3 to 7 (LOW) | not fixed | none | none | left for a follow-up, by the gate's rules |
+
+After the fixes: typecheck and lint pass, and `src/app/_frontend` passes 652 of 652 tests.
