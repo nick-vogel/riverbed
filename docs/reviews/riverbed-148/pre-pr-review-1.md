@@ -290,3 +290,12 @@ No case asserts only an absence, mocks the code under test or computes its expec
 **Not ready.** The gate is findings 1 and 2, both MEDIUM, which one small change fixes together. Findings 3 to 7 are LOW and can follow. Finding 3 is cheap to do in the same pass, since its tests are written.
 
 Of the three earlier findings the branch claims to fix (4, 5 and 6 of the third review of #125), two are fully fixed: two Mark all read, and the message after a quick Refresh. The failed Undo is fixed for the order in the issue and open for the two in Finding 1.
+
+## Remediation: 2027-01-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 and 2 (MEDIUM) | `11f7ce7` the Undo of a swipe names its article, for the list and the counts | red→green: `pnpm exec vitest run src/app/_frontend/readerKeepRead.test.tsx -t "with an Undo button that knows"` (4 of 5 red before; the fifth is the guard, which has to pass on both) | 2 lines that explain `hadLeft`, as the brief asks | proved by execution |
+| 3 to 7 (LOW) | not fixed | none | none | left for a follow-up, by the gate's rules |
+
+Both findings are one commit, because one change closes both.
