@@ -119,3 +119,14 @@ Tests added: 2. Green against `$BASE`: 1. Removal tests: 0. Tautology shapes: 0.
 ## Verdict
 
 **Not ready to open a PR.** Finding 1 must be fixed first, because it breaks the second expectation of riverbed#157. Finding 2 is one comment line in the same code path and can go in the same round.
+
+## Remediation: 2027-01-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `d0db136` | Repro: 3 of 3 failed before, 3 of 3 pass after. The same three cases in `shared.test.ts`: 3 failed and 14 passed before the fix, and all pass after, in a run of the 453 tests under `src/app/_frontend/reader` | 1, in the test, on why today's offset does not tell the zones apart | proved by execution, no agent |
+
+- **Checks after the fix:** `pnpm typecheck` passes, and so does ESLint on the two changed files.
+- **Cost:** 0.32 to 0.36 µs per call, against 22 to 25 µs for `toLocaleDateString` (5,000 dates, 3 rounds, Node, on a Mac). The text was the same for all 5,000 dates, in one zone.
+- **Deferred:** finding 2 (LOW), as the review gate leaves findings below MEDIUM in its end report.
+- **Heading format:** the two finding headings now use the separator that the gate tool reads. Their words did not change.
