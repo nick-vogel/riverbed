@@ -506,7 +506,7 @@ describe('a Mark all read that fails', () => {
 
 // The list read succeeds in every case here, so the page looks normal (riverbed#7).
 describe('a setting changed while the current-user read has failed', () => {
-  const NOT_LOADED = 'Your settings did not load, so this change was not saved. Refresh the page to try again.'
+  const NOT_LOADED = 'Your account did not load, so this change was not saved. Refresh the page to try again.'
   const isOn = (testid: string) => screen.getByTestId(testid).getAttribute('aria-pressed') === 'true'
   const writes = () => requests.filter((path) => path.startsWith('/api/users/') && path !== '/api/users/me')
   beforeEach(() => {

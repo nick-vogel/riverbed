@@ -240,3 +240,7 @@ No test covers a Retry or pressing the option that is already on. The tests from
 | --- | --- | --- | --- | --- |
 | 1 (MEDIUM) | `dbf8a5c` the tests see an early notice and a write with no user id | With `repro/notice-at-read-failure.patch` applied, the early notice now fails a test. A write with no user id now fails the cases for layout, density and reading mode. Both passed before | 0 | proved by execution |
 | 2 to 4 (LOW) | not fixed | none | none | left for a follow-up, by the gate's rules |
+
+### Message wording
+
+Nick chose the wording on 2027-01-01, from two options in the thread: "Your account did not load, so this change was not saved. Refresh the page to try again." It replaces the text this review quotes. The code, the test and the repro now hold it.

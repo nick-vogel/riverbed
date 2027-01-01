@@ -3144,12 +3144,12 @@ function ReaderPage() {
   /**
    * For a preference changed with no `userId` to save it under (riverbed#7). A change made
    * while the current-user read is still out waits for it, because only a failed read may
-   * say that the settings did not load.
+   * say that the account did not load.
    */
   const reportUnsentPref = async () => {
     if ((await currentUserReadRef.current) !== false) return
-    toast.error('Your settings did not load, so this change was not saved. Refresh the page to try again.', {
-      id: 'settings-not-loaded',
+    toast.error('Your account did not load, so this change was not saved. Refresh the page to try again.', {
+      id: 'account-not-loaded',
       duration: 6000,
     })
   }

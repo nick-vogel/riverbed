@@ -139,7 +139,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const NOT_LOADED = 'Your settings did not load, so this change was not saved. Refresh the page to try again.'
+const NOT_LOADED = 'Your account did not load, so this change was not saved. Refresh the page to try again.'
 const isOn = (testid: string) => screen.getByTestId(testid).getAttribute('aria-pressed') === 'true'
 const settings = () => Response.json({ user: { id: 'u1', theme: 'light', defaultMode: 'triage', layout: 'list', density: 'comfortable' } })
 const refusal = () => Response.json({}, { status: 500 })
