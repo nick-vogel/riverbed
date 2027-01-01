@@ -5,7 +5,7 @@
 **Files:** `src/app/_frontend/reader/shared.ts` (+6 / −1), `src/app/_frontend/reader/shared.test.ts` (+50 / −2), and four files under `docs/reviews/riverbed-157/`
 **Reviewed against:** nick-vogel/riverbed#157, `CLAUDE.md`, `.claude/rules/no-test-database.md`. The prior review docs were not read, by design of this pass.
 **Date:** 2027-01-01
-**Reviewer:** Claude Opus 5.6 (low effort), adversarial pass
+**Reviewer:** Claude Opus 5.6 (high effort), adversarial pass
 
 ## What was verified and how
 | Check | Method | Result |
@@ -117,3 +117,16 @@ function monthAndDay(date: Date): string {
 
 ## Verdict
 Not ready to merge. One MEDIUM break (finding 1) blocks the merge, and two LOW breaks are follow-ups. Finding 2 closes with the fix for finding 1. Finding 3 needs no code change.
+
+## Remediation: 2027-01-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `868cf09` | New cases in `shared.test.ts`: 2 failed and 17 passed before the fix (`RangeError: Invalid time value`, and `Mar 1` for `Feb 29`). After: all pass, in a run of the 455 tests under `src/app/_frontend/reader`. The 5 repro tests pass | 1, in the test, on why a feed can hold such a date | proved by execution, no agent |
+
+- **Finding 2 (LOW):** closed by the same change. Its case, the leap day in the year 0, is one of the two new ones.
+- **Finding 3 (LOW):** deferred. It asks for no code change.
+- **The test checks `relativeTime`, not the drawn row.** The repro still draws the row, and it passes.
+- **Checks after the fix:** `pnpm typecheck` passes, and so does ESLint on the two changed files. At 54 points (the ends of the date range and of the years 0 to 99, in 6 zones) the text equals `toLocaleDateString`.
+- **Cost:** 0.49 to 0.61 µs per call (5,000 dates, 3 rounds, Node, on a Mac).
+- **Corrections to this doc:** the reviewer's effort was high, as the session log records for every message. The headings use the separator that the gate tool reads.
