@@ -35,7 +35,7 @@
 
 ## Confirmed Issues
 
-### 1. Nothing fails when a gate goes back to a fixed port: LOW
+### 1. Nothing fails when a gate goes back to a fixed port — LOW
 
 - **Location:** `scripts/lib/lane.test.mjs:142`
 - **Attribution:** Introduced. The branch adds the rule and its test, and the test reads a typed copy of the port list rather than the gates.
@@ -86,7 +86,7 @@ expect(ports.map((port) => fixturePortFor('riverbed', port))).toEqual(ports)
 - **Do not touch:** the port numbers in the gates. `gate-fixture-widening.mjs:94` names 39999 on purpose and never listens on it.
 - **Proof:** commit the fix first, because the script checks out HEAD. Then `docs/reviews/riverbed-155/repro/fixed-port-is-not-caught.sh` exits 0 and prints `CAUGHT`. It exits 1 today.
 
-### 2. The new test hangs instead of failing when the lane span shrinks: LOW
+### 2. The new test hangs instead of failing when the lane span shrinks — LOW
 
 - **Location:** `scripts/lib/lane.test.mjs:146`
 - **Attribution:** Introduced.
@@ -116,7 +116,7 @@ for (let i = 0; lanes.size < 199; i++) lanes.set(laneOffset(`lane-${i}`), `lane-
 - **Do not touch:** `LANE_SPAN` and `FIXTURE_LANE_STEP`.
 - **Proof:** in a scratch worktree, set `LANE_SPAN = 150` in `scripts/lib/lane.mjs` and run `pnpm exec vitest run scripts/lib/lane.test.mjs`. It hangs today, and must fail on an assertion after the fix.
 
-### 3. Comment hygiene: LOW (aggregated)
+### 3. Comment hygiene — LOW (aggregated)
 
 - `scripts/gate-refresh.mjs:45`: "A FIXED port, deliberately, not an ephemeral one: the feed URL is the identity" → "The same port on every run of a lane, deliberately, not an ephemeral one: the feed URL is the identity"
 - `scripts/lib/lane.mjs:86`: "so a step of 20 keeps every gate of every lane on a port of its own." → "so a step of 20 keeps the gates of two lanes apart. Two lanes with the same offset share these ports, as they share their app and mail ports."
@@ -168,3 +168,9 @@ Tests added: 1. Green against the base: 0. Tautology shapes found: 0. Removal te
 ## Verdict
 
 **Ready with follow-ups.** 0 CRITICAL, 0 HIGH, 0 MEDIUM, 3 LOW. No finding blocks the PR. The gate is the run in A, because the issue asks for it and CI cannot show it. Findings 1 to 3 are small enough to fix on this branch, and can also ship as a follow-up.
+
+## Notes from the implementer: 2027-01-01
+
+- **Item A is settled.** I ran the seven gates in this worktree before the PR opened, with another process holding all seven old ports. All seven passed. The result is in the text of PR #164. The review did not look there.
+- **Deferred:** findings 1 to 3 (LOW), as the review gate leaves findings below MEDIUM in its end report.
+- **Heading format:** the three finding headings now use the separator that the gate tool reads. Their words did not change.
