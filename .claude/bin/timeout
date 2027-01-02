@@ -1,0 +1,60 @@
+#!/usr/bin/perl
+# `timeout` for a Mac, which has none: the part of the GNU command that agents use.
+#
+#   timeout [-k <duration>] [-s <signal>] <duration> <command> [<argument>...]
+#
+# A duration is a number with an optional s, m, h or d. It ends the command and everything that the
+# command started, and exits with 124 when the time ran out, as the GNU one does.
+use strict;
+use warnings;
+use POSIX ();
+use Time::HiRes ();
+
+sub fail { print STDERR "timeout: $_[0]\n"; exit 125 }
+
+my %unit = ('' => 1, s => 1, m => 60, h => 3600, d => 86400);
+sub seconds {
+  my ($text) = @_;
+  defined $text && $text =~ /^(\d+(?:\.\d+)?|\.\d+)([smhd]?)$/ or fail('invalid time interval ' . ($text // ''));
+  return $1 * $unit{$2};
+}
+
+my ($signal, $kill_after) = ('TERM', 0);
+while (@ARGV && $ARGV[0] =~ /^-/) {
+  my $option = shift @ARGV;
+  last if $option eq '--';
+  if ($option =~ /^(?:-k|--kill-after=?)(.*)$/) { $kill_after = seconds(length $1 ? $1 : shift @ARGV) }
+  elsif ($option =~ /^(?:-s|--signal=?)(.*)$/) { ($signal = length $1 ? $1 : shift @ARGV // '') =~ s/^SIG// }
+  elsif ($option !~ /^(?:--foreground|-v|--verbose)$/) { fail("unknown option $option") }
+}
+my $limit = seconds(shift @ARGV);
+@ARGV or fail('missing command');
+
+my $child = fork() // fail("cannot start a process: $!");
+if ($child == 0) {
+  # A group of its own, so the signal reaches what the command starts.
+  setpgrp(0, 0);
+  # The line under it says what went wrong, so perl need not.
+  { no warnings 'exec'; exec { $ARGV[0] } @ARGV }
+  my $missing = $!{ENOENT};
+  print STDERR "timeout: cannot run $ARGV[0]: $!\n";
+  POSIX::_exit($missing ? 127 : 126);
+}
+# From both sides, since either process can come first.
+setpgrp($child, $child);
+
+my $ran_out = 0;
+$SIG{$_} = do { my $name = $_; sub { kill $name, -$child } } for qw(INT TERM HUP);
+$SIG{ALRM} = sub {
+  if ($ran_out++) { kill 'KILL', -$child; return }
+  kill $signal, -$child or fail("unknown signal $signal");
+  Time::HiRes::alarm($kill_after) if $kill_after;
+};
+Time::HiRes::alarm($limit) if $limit;
+
+my $ended;
+do { $ended = waitpid $child, 0 } while ($ended == -1 && $!{EINTR});
+my $status = $?;
+exit 137 if $ran_out && ($status & 127) == 9;
+exit 124 if $ran_out;
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
