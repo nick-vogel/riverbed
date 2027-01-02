@@ -104,7 +104,7 @@ describe('timeout', () => {
 
   it('starts nothing when it does not know the signal, or an option has no value', () => {
     const started = join(dir, 'started')
-    for (const options of [['-s', 'BOGUS'], ['-s=TERM'], ['--signal='], ['--signal', '0'], ['-s', '32'], ['-s', '999999999999999999999'], ['--kill-after=']]) {
+    for (const options of [['-s', 'BOGUS'], ['-s=TERM'], ['--signal='], ['--signal', '0'], ['-s', '200'], ['-s', '999999999999999999999'], ['--kill-after=']]) {
       expect(run(...options, '5', 'touch', started).status, options.join(' ')).toBe(125)
     }
     expect(existsSync(started)).toBe(false)
