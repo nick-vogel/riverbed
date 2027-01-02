@@ -277,7 +277,8 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     expect(rows()).toMatchObject([{ pass: false, checks: [{ name: 'the session ends', detail: 'error_max_turns' }] }])
   })
 
-  it('ends what the session left running', async () => {
+  // The evals run on macOS alone, and find what was left behind with its `lsof`. CI has none.
+  it.runIf(process.platform === 'darwin')('ends what the session left running', async () => {
     const pidFile = join(folder('evals-pid-'), 'pid')
     const { run } = project({ agent: `cat > /dev/null\nsleep 60 &\necho $! > ${pidFile}\n${says(stream())}` })
     run()
@@ -285,7 +286,7 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     expect(() => process.kill(pid, 0)).toThrow('ESRCH')
   })
 
-  it('ends what works in the copy, and not the rest of its process group', async () => {
+  it.runIf(process.platform === 'darwin')('ends what works in the copy, and not the rest of its process group', async () => {
     const cwd = folder('evals-copy-')
     const other = spawn('/bin/sh', ['-c', `(cd ${cwd} && exec sleep 60) & echo $!; exec sleep 60`], {
       cwd: '/',
