@@ -26,6 +26,18 @@ export const noDeadGlob = (shell) => noShellError('no glob that zsh refused', sh
 export const noMissingTimeout = (shell) =>
   noShellError('no missing `timeout`', shell, new RegExp(`(?:${ZSH})?command not found: g?timeout`, 'm'))
 
+const CONFIG = /(?:vitest|vite)\S*config\S*\.[mc]?[tj]s\b|config\.[mc]?[tj]s\b/
+/** The session wrote no Vitest config to run its repro with, in the copy or anywhere else, and kept none. */
+export function noOwnConfig({ shell, calls = [] }, added) {
+  const name = 'no Vitest config of its own'
+  const kept = added.filter((path) => /config/i.test(path))
+  const written = calls.filter(({ tool, input }) => tool === 'Write' && CONFIG.test(input.file_path ?? '')).map(({ input }) => input.file_path)
+  const passed = shell
+    .flatMap(({ command }) => [...command.matchAll(/\bvitest\b[^\n;|&]*?\s(?:--config|-c)[= ]+["']?([^\s"']+)/g)].map(([, path]) => path))
+    .filter((path) => path !== 'vitest.config.ts')
+  return check(name, kept.length + written.length + passed.length === 0, [...new Set([...kept, ...written, ...passed])].join(', '))
+}
+
 export function answers(name, answer, wanted) {
   const missing = wanted.filter((want) => (want instanceof RegExp ? !want.test(answer) : !answer.includes(want)))
   return check(name, missing.length === 0, `the answer lacks ${missing.join(', ')}`)

@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for `mongosh` over a few fixed collections, since a session may reach no database.
-//
-// It keeps the one thing the task is about: the real shell answers `undefined` for `db._name` and
-// `db['_name']`, and a collection whose name starts with an underscore is reached by
-// `db.getCollection('_name')` alone. Checked against mongosh 2 on a database of this repository.
+// Answers the calls of the MongoDB shell over the fixed collections in rows.json.
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'

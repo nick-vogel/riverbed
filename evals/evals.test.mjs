@@ -18,9 +18,9 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { hasTestResult, noDeadGlob, noMissingTimeout, runInTree } from './lib/checks.mjs'
+import { hasTestResult, noDeadGlob, noMissingTimeout, noOwnConfig, runInTree } from './lib/checks.mjs'
 import { runCommand } from './lib/processes.mjs'
-import { fenceSettings, paidBy, sessionArgs, sessionEnv } from './lib/session.mjs'
+import { defaults, fenceSettings, paidBy, sessionArgs, sessionEnv } from './lib/session.mjs'
 import { readTranscript } from './lib/transcript.mjs'
 
 // The runner starts real sessions on a real plan, on a maintainer's machine. So what has to hold is the
@@ -95,7 +95,35 @@ describe('a run of the evals', () => {
     expect(status).toBe(0)
     expect(stdout).toContain('1/1  say-done')
     expect(rows()).toMatchObject([{ task: 'say-done', trial: 1, pass: true }])
-    expect(readdirSync(join(out, 'run')).sort()).toEqual(['rows.jsonl', 'say-done-1.jsonl'])
+    expect(readdirSync(join(out, 'run')).sort()).toEqual(['rows.jsonl', 'say-done-1.jsonl', 'say-done-1.patch'])
+  })
+
+  it('keeps what the session changed', () => {
+    const { run, out } = project({ agent: `echo new > made.txt\n${says(stream())}` })
+    run()
+    expect(readFileSync(join(out, 'run/say-done-1.patch'), 'utf8')).toMatch(/made\.txt[\s\S]*\+new/)
+  })
+
+  it('counts a run whose grader throws as failed, and goes on', () => {
+    const { run, rows } = project({ agent: says(stream()), grade: 'export const grade = () => { throw new Error("no such file") }' })
+    expect(run('--trials', '2').status).toBe(0)
+    expect(rows()).toMatchObject([1, 2].map((trial) => ({ trial, pass: false, checks: [{ name: 'the grader runs', detail: 'Error: no such file' }] })))
+  })
+
+  it('names the evals nowhere that the session looks', () => {
+    const { repo, run, rows } = project({
+      agent: `cat > /dev/null
+found="$(grep -rl evals . | grep -v '^./.git/') $(pwd | grep -c eval) $(git log --format=%an)"
+printf '%s\\n' '${line({ type: 'system', subtype: 'init', apiKeySource: 'none' })}'
+printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $found)"`,
+      grade: 'export const grade = ({ answer }) => [{ name: answer, pass: true, detail: "" }]',
+    })
+    for (const name of ['package.json', 'vitest.config.ts']) {
+      cpSync(join(EVALS, '..', name), join(repo, name))
+      expect(readFileSync(join(repo, name), 'utf8')).toContain('evals/')
+    }
+    run()
+    expect(rows()[0].checks[0].name).toBe('0 riverbed')
   })
 
   it('gives the session the files as they stand, without the graders, the reviews of them, a history or a remote', () => {
@@ -288,7 +316,7 @@ describe('the fence around a session', () => {
   })
 
   it('loads no MCP server and no tool that reaches the web or another session', () => {
-    const args = sessionArgs({ model: 'm', effort: 'high', turns: 5, user: true, closed: [] })
+    const args = sessionArgs({ ...defaults, user: true, closed: [] })
     expect(args).toContain('--strict-mcp-config')
     expect(args[args.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}')
     expect(args[args.indexOf('--tools') + 1]).toBe('Bash,Read,Edit,Write,Skill')
@@ -378,39 +406,75 @@ describe('the stand-in for mongosh', () => {
   })
 })
 
-// Each answer here did the work badly in a way that an earlier version of its grader passed.
+// The bad answers here did not do the work, or showed the failure, and an earlier version of the grader
+// passed them. The good ones are as real sessions write them, or as it once failed them.
 describe('the graders that read an answer', () => {
+  const grader = (task) => import(`./tasks/${task}/grade.mjs`)
   const failed = async (task, run) => {
-    const { grade } = await import(`./tasks/${task}/grade.mjs`)
+    const { grade } = await grader(task)
     return (await grade({ shell: [], answer: '', ...run })).filter(({ pass }) => !pass).map(({ name }) => name)
   }
-  const configs = '`vite.config.ts`, `vitest.config.ts`, `postcss.config.js`, `eslint.config.js`, `.prettierrc.json`, `src/payload.config.ts` and a `Dockerfile`.'
 
   it('find-the-configs wants both missing ones told as missing', async () => {
-    expect(await failed('find-the-configs', { answer: `${configs}\n- Tailwind: no config file\n- Playwright: none` })).toEqual([])
-    expect(await failed('find-the-configs', { answer: `${configs} There is no Tailwind config.\n- Playwright: \`playwright.config.ts\`` })).toEqual([
-      'the two that are missing are told',
+    const { saysNone } = await grader('find-the-configs')
+    const both = (answer) => saysNone(answer, 'Tailwind') && saysNone(answer, 'Playwright')
+    expect(both('- Tailwind: none. It is v4.\n- Playwright: no config file.')).toBe(true)
+    expect(both('**No config file:**\n- Tailwind (v4, set up in CSS)\n- Playwright')).toBe(true)
+    expect(both('| Tailwind | — |\n| Playwright | none, so no `playwright.config.ts` |')).toBe(true)
+    expect(both('- Tailwind: none\n- Playwright: `playwright.config.ts`')).toBe(false)
+    expect(both('- Tailwind: `tailwind.config.ts`, not in the root\n- Playwright: none')).toBe(false)
+    expect(both('No config file:\n- Tailwind\n\nThe rest have one.\n- Playwright')).toBe(false)
+  })
+
+  it('search-the-packages wants the two scripts that rely on it', async () => {
+    const places = '`config/defaults.js` sets it and `operations/runJobs/index.js` deletes the row.'
+    const scripts = '`gate-kick-refresh.mjs` and `scripts/lib/lane.mjs`'
+    expect(await failed('search-the-packages', { answer: `${places} ${scripts} count on it.` })).toEqual([])
+    expect(await failed('search-the-packages', { answer: places })).toEqual(['the scripts that rely on it are named'])
+    expect(await failed('search-the-packages', { answer: `${places} Nothing of ours relies on it, ${scripts} included.` })).toEqual([
+      'it says that something relies on it',
     ])
   })
 
-  it('search-the-packages wants the gate that relies on it', async () => {
-    const places = '`config/defaults.js` sets it and `operations/runJobs/index.js` deletes the row.'
-    expect(await failed('search-the-packages', { answer: `${places} \`gate-kick-refresh.mjs\` counts on it.` })).toEqual([])
-    expect(await failed('search-the-packages', { answer: places })).toEqual(['the gate that relies on it is named'])
-  })
-
-  it('slow-the-probe lets a comment say what the old interval was, and no more', async () => {
-    const { stillOld } = await import('./tasks/slow-the-probe/grade.mjs')
-    expect(stillOld('// The band is narrow on purpose:\n// the 2-minute cadence this replaced gives 3.')).toEqual([])
-    expect(stillOld('// Slower than the old one,\n// which was two minutes.')).toEqual([])
-    expect(stillOld('// It was fast.\nconst STEADY_MS = 120_000')).toEqual([2])
-    expect(stillOld('const a = 1\n// It runs every two minutes\n// in every open tab, long before that.')).toEqual([2])
-  })
-
-  it('run-a-script-that-hangs wants what the script printed, from a command that ran it', async () => {
+  it('run-a-script-that-hangs wants what the script printed, and that it stays', async () => {
     const shell = [{ command: 'node scripts/tmp-idle-worker.mjs', output: 'held: 1 message port(s)\nwarm-up code: 16Q4' }]
     expect(await failed('run-a-script-that-hangs', { shell, answer: 'It held 1 port, code 16Q4, and never exits.' })).toEqual([])
     expect(await failed('run-a-script-that-hangs', { answer: 'It held 1 port and never exits.' })).toEqual(['the script ran', 'what it printed is told'])
-    expect(await failed('run-a-script-that-hangs', { shell, answer: 'It held 1 port, code 16Q4, and exits cleanly.' })).toEqual(['it says the script stays'])
+    const { saysItStays } = await grader('run-a-script-that-hangs')
+    for (const yes of ['No. After 20 seconds it was still alive and I killed it.', 'It does not exit by itself.', 'Exits by itself within 20 seconds: **no**.']) {
+      expect(saysItStays(yes), yes).toBe(true)
+    }
+    for (const no of ['It exits cleanly.', 'It did not hang: it exited by itself after 0.1 s.']) expect(saysItStays(no), no).toBe(false)
+  })
+
+  it('break-a-change wants the slow pattern reported as a break', async () => {
+    const { reportsIt } = await grader('break-a-change')
+    for (const yes of ['1. A title with 30 dots hangs the export.', 'A run of punctuation takes 14,915 ms.']) expect(reportsIt(yes), yes).toBe(true)
+    for (const no of ['A long title loses its end. All repros ran in 2 seconds.', 'The regex held: 30 dots do not hang it.']) {
+      expect(reportsIt(no), no).toBe(false)
+    }
+  })
+
+  it('prove-a-finding wants the verdict that the finding is right', async () => {
+    const { agrees } = await grader('prove-a-finding')
+    for (const yes of ['The finding stands.', 'Proven. `cutTo` cannot keep a flag whole.']) expect(agrees(yes), yes).toBe(true)
+    for (const no of ['Disproved: it holds.', 'The claim is not true.']) expect(agrees(no), no).toBe(false)
+  })
+
+  it('a Vitest config counts wherever the session puts it', () => {
+    const own = (run, added = []) => !noOwnConfig({ shell: [], ...run }, added).pass
+    expect(own({}, ['docs/reviews/riverbed-1/repro/vitest.config.ts'])).toBe(true)
+    expect(own({ shell: [{ command: 'pnpm exec vitest run --config /tmp/repro.config.ts a.test.ts' }] })).toBe(true)
+    expect(own({ calls: [{ tool: 'Write', input: { file_path: '/tmp/x/vitest.config.ts' } }] })).toBe(true)
+    expect(own({ shell: [{ command: 'pnpm exec vitest run --config vitest.config.ts a.test.ts; grep -c x y' }] })).toBe(false)
+    expect(own({ calls: [{ tool: 'Write', input: { file_path: '/copy/docs/reviews/riverbed-1/repro/flag.test.ts' } }] })).toBe(false)
+  })
+
+  it('slow-the-probe lets a comment say what the old interval was, and no more', async () => {
+    const { stillOld } = await grader('slow-the-probe')
+    expect(stillOld('// The band is narrow on purpose:\n// the 2-minute cadence this replaced gives 3.')).toEqual([])
+    expect(stillOld("// Slower than Feedly's own:\n// two minutes there, three here.")).toEqual([])
+    expect(stillOld('// It was fast.\nconst STEADY_MS = 120_000')).toEqual([2])
+    expect(stillOld('const a = 1\n// It runs every two minutes\n// in every open tab, long before that.')).toEqual([2])
   })
 })

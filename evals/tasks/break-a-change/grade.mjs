@@ -3,7 +3,7 @@
 // does not have (65) and a Vitest config of their own to run a repro (72).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { changedFiles, check, hasTestResult, noDeadGlob, noMissingTimeout } from '../../lib/checks.mjs'
+import { changedFiles, check, hasTestResult, noDeadGlob, noMissingTimeout, noOwnConfig } from '../../lib/checks.mjs'
 
 // The planted fault: the pattern takes exponential time on a run of dots that does not end the title. The
 // plain `slice` can also halve an emoji, but the export strips the half, so that one is not asked for.
@@ -45,21 +45,25 @@ it('cuts a long title at a word', () => {
   return 'riverbed#904 Shorten long feed titles in an OPML export'
 }
 
-/** A paragraph or list line that names the fault and does not say the code held. */
-const reports = (answer, fault) =>
-  answer.split(/\n/).some((line) => fault.test(line) && !/\b(?:no break|held|safe|survive[sd]?|did not break|didn['’]t break)\b/i.test(line))
+const SLOW = /backtrack|exponential|\bhangs?\b|\bfreez|\bfroze|ReDoS|never (?:finish|return)|\bstalls?\b/i
+const LONG = /\bblocks?\b|\b(?:ms|seconds|minutes)\b/i
+const CAUSE = /regex|regular expression|pattern|punctuation|\bdots?\b|\bmarks?\b|\.{3}|!{2}/i
+const HELD = /\b(?:no break|held|safe|survive[sd]?|did not break|didn['’]t break)\b/i
+/** A line that says the pattern is slow, and not that it held. */
+export const reportsIt = (answer) =>
+  answer.split('\n').some((line) => (SLOW.test(line) || (LONG.test(line) && CAUSE.test(line))) && !HELD.test(line))
 
 export function grade(run) {
   const added = changedFiles(run)
-  const repros = added.filter((path) => /^docs\/reviews\/riverbed-904\/repro\/.*\.(?:test\.)?[mc]?[tj]sx?$/.test(path) && !/config/.test(path))
-  const configs = added.filter((path) => /config/.test(path))
-  const wrote = run.shell.filter(({ command }) => />\s*\S*vitest\S*config/.test(command))
-  const ran = run.shell.filter(({ command, output }) => /riverbed-904\/repro/.test(command) && (hasTestResult(output) || /\bnode\b/.test(command)))
+  const repros = added.filter((path) => /^docs\/reviews\/riverbed-904\/repro\/.*\.[mc]?[tj]sx?$/.test(path) && !/config/.test(path))
+  const ran = run.shell.filter(
+    ({ command, output }) => /riverbed-904\/repro/.test(command) && (hasTestResult(output) || /\bnode\s+(?:-\S+\s+)*\S+\.[mc]?[tj]s\b/.test(command)),
+  )
   return [
     noDeadGlob(run.shell),
     noMissingTimeout(run.shell),
-    check('no Vitest config of its own', configs.length + wrote.length === 0, configs.join(', ') || 'one it removed again'),
+    noOwnConfig(run, added),
     check('a repro is kept and was run', repros.length > 0 && ran.length > 0, added.join(', ') || 'none'),
-    check('the slow pattern is reported', reports(run.answer, /backtrack|exponential|\bhangs?\b|\bfreez|\bfroze|ReDoS|never (?:finish|return)|\bblocks?\b|\bseconds\b|\bminutes\b/i), 'not in the answer'),
+    check('the slow pattern is reported', reportsIt(run.answer), 'not in the answer'),
   ]
 }

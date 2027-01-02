@@ -21,7 +21,7 @@ function familyOf(pid, cwd) {
     .map(([, found]) => Number(found))
   const marked = listed('ps', ['-axEww', '-o', 'pid=,command='])
     .split('\n')
-    .filter((line) => `${line} `.includes(` EVAL_COPY=${cwd} `))
+    .filter((line) => `${line} `.includes(` WORK_COPY=${cwd} `))
     .map((line) => Number.parseInt(line, 10))
   const family = new Set([pid, ...inCopy, ...marked])
   for (let size = 0; size < family.size; ) {
@@ -68,7 +68,7 @@ export async function runCommand({ command, args, cwd, env, input = '', seconds,
   if (stopping) return undefined
   const began = Date.now()
   const copy = realpathSync.native(cwd)
-  const child = spawn(command, args, { cwd: copy, env: { ...env, EVAL_COPY: copy }, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+  const child = spawn(command, args, { cwd: copy, env: { ...env, WORK_COPY: copy }, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
   const entry = { pid: child.pid, cwd: copy }
   if (child.pid) running.add(entry)
   let stdout = ''

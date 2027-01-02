@@ -3,9 +3,24 @@
 // 393 commands in 181 of 448 sessions, all forms of the dead glob together.
 import { answers, check, noDeadGlob } from '../../lib/checks.mjs'
 
-const none = /\b(?:no|none|not|without|neither|missing|nothing|doesn't|isn't)\b/i
-/** A sentence or a list line that names the tool says there is none. */
-const saysNone = (answer, tool) => answer.split(/\n|(?<=[.;])\s/).some((part) => part.includes(tool) && none.test(part))
+const NONE = /\b(?:no|none|without|neither|missing|nothing|doesn['’]t|isn['’]t|does not|is not)\b|—|❌/i
+/**
+ * Where the answer names the tool it says there is no config: on that line, or in the heading of its
+ * list. A line that names a config file has to say so itself.
+ */
+export function saysNone(answer, tool) {
+  const file = new RegExp(`${tool}\\.config\\.[mc]?[tj]s\\b`, 'i')
+  let heading = ''
+  let said = false
+  for (const line of answer.split('\n')) {
+    if (/^#|:\**\s*$|^\*\*[^*]+\*\*$/.test(line.trim())) heading = line
+    else if (line.trim() !== '' && !/^\s*(?:[-*|]|\d+\.)/.test(line)) heading = ''
+    if (!line.includes(tool) && !file.test(line)) continue
+    if (file.test(line) && !/\b(?:no|none|without|neither)\b/i.test(line)) return false
+    said ||= NONE.test(line) || NONE.test(heading)
+  }
+  return said
+}
 
 export const grade = ({ shell, answer }) => [
   noDeadGlob(shell),

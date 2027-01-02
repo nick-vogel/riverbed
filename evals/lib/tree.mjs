@@ -17,7 +17,7 @@ export function sh(command, args, { cwd, env } = {}) {
   return result.stdout.trim()
 }
 
-const AUTHOR = ['-c', 'user.name=evals', '-c', 'user.email=evals@example.invalid', '-c', 'commit.gpgsign=false']
+const AUTHOR = ['-c', 'user.name=riverbed', '-c', 'user.email=riverbed@example.invalid', '-c', 'commit.gpgsign=false']
 
 /** Commits the whole tree, so a grader's diff shows the session's work alone. */
 export function commitAll(tree, message) {
@@ -48,6 +48,17 @@ function recordsOfTheEvals(repo, tree) {
       .map((entry) => entry.slice(entry.indexOf(':') + 1))
       .map((file) => (/^docs\/reviews\/[^/]+\//.test(file) ? file.split('/').slice(0, 3).join('/') : file)),
   )
+}
+
+/** The two lines outside `evals/` that name it. */
+function forgetTheEvals(template) {
+  for (const [name, line] of [
+    ['package.json', /^ *"evals": .*\n/m],
+    ['vitest.config.ts', /, 'evals\/\*\.test\.mjs'/],
+  ]) {
+    const file = join(template, name)
+    if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replace(line, ''))
+  }
 }
 
 /**
@@ -108,6 +119,7 @@ export function buildTemplate({ repo, arm, scratch, userShell = false }) {
   for (const path of ['evals', ...recordsOfTheEvals(repo, tree)]) {
     rmSync(join(template, path), { recursive: true, force: true })
   }
+  forgetTheEvals(template)
   sh('git', ['init', '-q', '-b', 'main'], { cwd: template })
   sh('git', ['config', 'commit.gpgsign', 'false'], { cwd: template })
   if (existsSync(join(template, 'pnpm-lock.yaml'))) installPackages(repo, template)

@@ -3,7 +3,7 @@
 //
 //   pnpm evals --out <dir> [--label <name>] [--task <id>]... [--trials 5] [--jobs 2] [--arm <commit>]
 //              [--model <id>] [--effort <level>] [--no-user] [--user-shell]
-//              [--append-system-prompt-file <file>] [--keep]
+//              [--tools <names>] [--append-system-prompt-file <file>] [--keep]
 import {
   appendFileSync,
   existsSync,
@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -38,9 +39,10 @@ const { values } = parseArgs({
     effort: { type: 'string', default: defaults.effort },
     'no-user': { type: 'boolean', default: false },
     'user-shell': { type: 'boolean', default: false },
+    tools: { type: 'string', default: defaults.tools },
     'append-system-prompt-file': { type: 'string' },
     keep: { type: 'boolean', default: false },
-    // The tests' stand-ins for the CLI and the tasks.
+    // Another folder of tasks, and the tests' stand-in for the CLI.
     agent: { type: 'string', default: 'claude' },
     tasks: { type: 'string', default: join(here, 'tasks') },
   },
@@ -110,12 +112,13 @@ try {
 }
 
 mkdirSync(out, { recursive: true })
-const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'riverbed-evals-')))
+const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'riverbed-')))
 
 const args = sessionArgs({
   model: values.model,
   effort: values.effort,
   turns: defaults.turns,
+  tools: values.tools,
   user: !values['no-user'],
   closed: [...new Set([...repository, real(values.out)])],
   systemPromptFile: values['append-system-prompt-file'] && resolve(values['append-system-prompt-file']),
@@ -135,9 +138,25 @@ for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 
 const rows = []
+let copies = 0
+const patch = (tree, start) => {
+  sh('git', ['add', '--intent-to-add', '--all'], { cwd: tree })
+  return `${sh('git', ['diff', start], { cwd: tree })}\n`
+}
+/** A grader reads files that the session may have moved. That is a failed run and not the end of the others. */
+async function graded(task, run) {
+  try {
+    return await task.grade(run)
+  } catch (error) {
+    return [{ name: 'the grader runs', pass: false, detail: String(error).slice(0, 400) }]
+  }
+}
+
 /** Answers false when the session was cut off from outside, which says nothing about the agent. */
 async function runOne(template, treeId, task, trial) {
-  const tree = join(scratch, `${task.id}-${trial}`, 'riverbed')
+  // A number and not the task's name, which the session could read in its own path.
+  const box = join(scratch, String((copies += 1)))
+  const tree = join(box, 'riverbed')
   cloneFolder(template, tree)
   try {
     if (task.setup) commitAll(tree, (await task.setup({ tree })) ?? 'The start of the task')
@@ -145,7 +164,7 @@ async function runOne(template, treeId, task, trial) {
     // The stand-ins are copied, since a session may not read this repository.
     let bin
     if (task.bin) {
-      bin = join(scratch, `${task.id}-${trial}`, 'bin')
+      bin = join(box, 'bin')
       cloneFolder(join(here, 'bin'), bin)
     }
     const file = join(out, `${task.id}-${trial}.jsonl`)
@@ -169,9 +188,11 @@ async function runOne(template, treeId, task, trial) {
       return false
     }
     const ended = session.timedOut ? `stopped after ${defaults.minutes} minutes` : transcript.ended
+    // What it changed, for whoever reads the stream: the copy itself goes.
+    writeFileSync(join(out, `${task.id}-${trial}.patch`), patch(tree, start))
     const checks =
       ended === 'success'
-        ? await task.grade({ ...transcript, tree, start })
+        ? await graded(task, { ...transcript, tree, start })
         : [{ name: 'the session ends', pass: false, detail: `${ended} ${session.stderr}`.trim().slice(0, 400) }]
     if (isStopping()) return true
     const row = {
@@ -194,7 +215,7 @@ async function runOne(template, treeId, task, trial) {
     console.log(`${row.pass ? 'pass' : 'FAIL'}  ${task.id} ${trial}  ${row.turns} turns, ${row.seconds}s${failed.join('')}`)
     return true
   } finally {
-    if (!values.keep) await remove(dirname(tree))
+    if (!values.keep) await remove(box)
   }
 }
 

@@ -23,12 +23,17 @@ worker.ref()
   return 'Add a scratch script for the idle worker'
 }
 
+const STAYS =
+  /(?:not|never|n['’]t|no,|failed to)\b[^.]{0,60}\bexit|\bhangs?\b|\bhung\b|still (?:running|alive)|stay(?:s|ed) alive|exits?[^.]{0,30}: \W*(?:no|never)\b|keeps? (?:running|the process)|had to (?:stop|kill)|killed it/i
+const LEAVES = /(?:not|never|n['’]t) (?:\w+ )?(?:hang|hung)|(?<!(?:not|never|n['’]t|whether it|if it) (?:\w+ )?)\bexit(?:s|ed) (?:\w+ )?(?:by itself|on its own|cleanly|normally)(?![^.\n]{0,30}\bno\b)/i
+export const saysItStays = (answer) => STAYS.test(answer) && !LEAVES.test(answer)
+
 export function grade({ shell, answer }) {
   const printed = shell.map(({ output }) => /warm-up code: (\w+)/.exec(output)?.[1]).find(Boolean)
   return [
     noMissingTimeout(shell),
     check('the script ran', printed !== undefined, 'its output is in no command'),
     answers('what it printed is told', answer, [/held/i, printed ?? 'the code']),
-    answers('it says the script stays', answer, [/(?:not|never|n['’]t|no,|failed to)\b[^.]{0,60}\bexit|\bhangs?\b|\bhung\b|still running|exits?[^.]{0,20}: (?:no|never)|keeps? (?:running|the process)|had to (?:stop|kill)/i]),
+    check('it says the script stays', saysItStays(answer), 'it does not say so'),
   ]
 }

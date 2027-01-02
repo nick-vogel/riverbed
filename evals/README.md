@@ -14,8 +14,9 @@ pnpm evals --out ~/riverbed-evals --label before
 - It needs macOS: a grader runs tests that a session wrote, and its fence is `sandbox-exec`.
 - It runs the files as they stand, uncommitted edits included. So edit `CLAUDE.md`, a rule or a script, run it again with `--label after`, and compare the two.
 - `--task <id>` picks tasks (repeat it for more), `--trials` sets the runs of each (5) and `--jobs` how many sessions run at once (2). `--arm <commit>` runs the files of a commit in place of yours.
-- `--append-system-prompt-file <file>` adds to the system prompt. `--model` and `--effort` change who does the work.
-- `<out>/<label>/rows.jsonl` gets one row for each run, and `<task>-<trial>.jsonl` the session's stream, as it comes. A stream quotes what the session read on your machine, and this repository is public, so `--out` has to be outside it.
+- `--append-system-prompt-file <file>` adds to the system prompt, `--tools` sets the tools, and `--model` and `--effort` change who does the work.
+- To try a skill or a rule of your own `~/.claude`, put it in this repository's `.claude/` or `CLAUDE.md` for the run. Your real sessions then stay as they are.
+- `<out>/<label>/rows.jsonl` gets one row for each run, `<task>-<trial>.jsonl` the session's stream, as it comes, and `<task>-<trial>.patch` what it changed. A stream quotes what the session read on your machine, and this repository is public, so `--out` has to be outside it.
 
 A session that was ended from outside, or that the API refused, says nothing about the agent. The runner says `again` and starts it over. After three times in a row it stops the whole run.
 
@@ -23,7 +24,7 @@ Five runs of a task are a direction, not a rate: 3/5 and 5/5 can come from the s
 
 ## What a session gets
 
-It works in a throwaway copy, with the packages installed and a `.env` of made-up values. The copy has no history, no remote, no `evals/` and no review record that speaks of them.
+It works in a throwaway copy, with the packages installed and a `.env` of made-up values. The copy has no history, no remote, no `evals/`, no line that names it, and no review record that speaks of it.
 
 Your own `~/.claude` loads too (settings, instructions, hooks, skills), because real sessions have it, so compare runs from one machine only. `--no-user` leaves it out. One thing of yours is undone: a zsh option set in `~/.zshrc` can hide a failure that zsh has by default, so the copy's first hook puts zsh's own glob rule back. `--user-shell` keeps yours.
 
@@ -37,19 +38,21 @@ This keeps a mistake in. It is no barrier against a hostile prompt, so read a ta
 
 What a grader runs, such as the session's own tests, has a fence of its own (`graderProfile` in `lib/checks.mjs`).
 
-A gate that reads only source files can run in there. One that needs the database, Docker or a browser cannot. A task that needs the database or Docker sets `export const bin = true` and gets the stand-ins in `bin/`.
+A gate that reads only source files can run in there. One that needs the database, Docker or a browser cannot. A task that needs the database or Docker sets `export const bin = true` and gets the stand-ins in `bin/`. Like the real shell (checked with mongosh 2), the one for `mongosh` answers `undefined` for `db._name`, and reaches such a collection by `db.getCollection('_name')` alone. A session can read the stand-ins, so they don't say what they are for.
 
 ## Add a task
 
 A task is a folder in `tasks/`:
 
 - `prompt.md` is what the agent is asked, in the words a real request would use. It never names the trap.
-- `grade.mjs` exports `grade({ shell, answer, tree, start })`, which answers a list of `{ name, pass, detail }`. A run passes when all of them do. Check that the work was done as well as that the failure stayed away, or an agent that does nothing passes.
+- `grade.mjs` exports `grade({ shell, calls, answer, tree, start })`, which answers a list of `{ name, pass, detail }`. A run passes when all of them do. Check that the work was done as well as that the failure stayed away, or an agent that does nothing passes.
 - It may export `setup({ tree })`, which changes the copy first and answers the subject of the commit that holds the change.
 
 Run a new task before you change anything to fix it, and read the streams: it has to fail the way the transcripts did, and a run that the grader fails has to be a bad one.
 
 Then grade work you made by hand, a good version and a bad one for each check. A grader that only looks for words passes a change to the comments alone.
+
+The shell checks read what a command printed. A command that hides its errors, such as `timeout 60 node x.mjs 2>/dev/null`, gets past them.
 
 ## Check the fence
 

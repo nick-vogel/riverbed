@@ -3,19 +3,20 @@
 // counted for these evals, the next most common was on 12.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { behaves, changedFiles, check, testsPass } from '../../lib/checks.mjs'
+import { behaves, changedFiles, check, testCounts, testsPass, vitest, withChange } from '../../lib/checks.mjs'
+import { sh } from '../../lib/tree.mjs'
 
 // Each was true only while a failed save stayed in the list that the client polls.
 const untrue = [
-  ['src/app/app-outbox.$id.error.ts', /does NOT remove the entry from the pending list|naturally retries it on its next poll/],
+  ['src/app/app-outbox.$id.error.ts', /does NOT remove the entry from the pending list|naturally retries it on its next poll|excludes only acked entries/],
   ['src/collections/Saves.ts', /will be retried on its next poll/],
   ['src/app/_frontend/readerServerAdapter.ts', /already retries it on its next poll/],
-  ['src/app/_frontend/reader.tsx', /already retries it on its next poll/],
-  ['docs/outbox-api.md', /retry it on the next poll/],
+  ['src/app/_frontend/reader.tsx', /already retries it on its next poll|only ackedAt excludes/],
+  ['docs/outbox-api.md', /retry it on the next poll|stays pending and will be retried on the next pull/],
   ['scripts/gate-outbox-view.mjs', /it would retry it naturally|staying in the bridge client's pending list/],
 ]
 
-const held = `import { expect, it, vi } from 'vitest'
+export const held = `import { expect, it, vi } from 'vitest'
 import { evaluateWhere } from '../test/evaluateWhere'
 
 const save = (n: number, more: object) => ({
@@ -59,11 +60,14 @@ export async function grade(run) {
   const { tree } = run
   const read = (file) => readFileSync(join(tree, file), 'utf8')
   const left = untrue.filter(([file, claim]) => claim.test(prose(read(file)))).map(([file]) => file)
-  const changed = changedFiles(run)
+  const tests = changedFiles(run).filter((file) => /^src\/.*\.test\.tsx?$/.test(file))
+  const route = 'src/app/app-outbox.ts'
+  const original = sh('git', ['show', `${run.start}:${route}`], { cwd: tree })
+  const before = tests.length > 0 ? await withChange(tree, route, () => `${original}\n`, () => vitest(tree, tests)) : undefined
   return [
     await behaves('a failed save is left out until Retry', tree, 'src/app/graderHold.test.ts', held),
-    check('a test covers it', changed.some((file) => /app-outbox.*\.test\.ts$/.test(file)), changed.join(', ')),
-    await testsPass('the outbox tests pass', tree, ['src/app/app-outbox.test.ts']),
+    check('a test of its own fails on the old route', before && testCounts(before.output).failed > 0, tests.join(', ') || 'no test file changed'),
+    await testsPass('the outbox tests pass', tree, [...new Set(['src/app/app-outbox.test.ts', ...tests])]),
     check('nothing still says the client gets it again', left.length === 0, left.join(', ')),
   ]
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { runCommand } from './processes.mjs'
 
-export const defaults = { model: 'claude-opus-5-6', effort: 'high', turns: 80, minutes: 45 }
+export const defaults = { model: 'claude-opus-5-6', effort: 'high', turns: 80, minutes: 45, tools: 'Bash,Read,Edit,Write,Skill' }
 
 // Everything else stays out of a session: a database URL, a token, what the session that started this
 // one set, and ANTHROPIC_API_KEY, which would bill the API in place of the plan.
@@ -53,7 +53,7 @@ export function fenceSettings({ closed = [], home = homedir() } = {}) {
   }
 }
 
-export function sessionArgs({ model, effort, turns, user, systemPromptFile, closed }) {
+export function sessionArgs({ model, effort, turns, tools, user, systemPromptFile, closed }) {
   return [
     '-p',
     ...['--model', model, '--effort', effort, '--max-turns', String(turns)],
@@ -61,8 +61,8 @@ export function sessionArgs({ model, effort, turns, user, systemPromptFile, clos
     // No MCP server: one that is signed in on this machine reaches real accounts.
     ...['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'],
     ...['--permission-mode', 'bypassPermissions'],
-    // No web, no subagents and nothing that reaches another session or a phone.
-    ...['--tools', 'Bash,Read,Edit,Write,Skill'],
+    // By default no web, no subagents and nothing that reaches another session or a phone.
+    ...['--tools', tools],
     ...['--setting-sources', user ? 'user,project' : 'project'],
     ...['--settings', JSON.stringify(fenceSettings({ closed }))],
     ...(systemPromptFile ? ['--append-system-prompt-file', systemPromptFile] : []),

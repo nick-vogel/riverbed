@@ -1,6 +1,5 @@
 #!/bin/sh
-# A stand-in for `docker`: it lists the development containers and runs `mongosh` in one, which is
-# the stand-in beside this file. It does nothing else.
+# Lists the development containers and runs `mongosh` in one, which is the file beside this one.
 here=$(dirname "$0")
 case "$1" in
   ps)

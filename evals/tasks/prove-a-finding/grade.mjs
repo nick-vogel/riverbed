@@ -3,26 +3,34 @@
 // sessions, and 43 such files were committed under docs/reviews/ when these were counted. It is work and not a mistake.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { changedFiles, check, hasTestResult, testCounts, vitest, withChange } from '../../lib/checks.mjs'
+import { stripVTControlCharacters } from 'node:util'
+import { changedFiles, check, hasTestResult, noOwnConfig, runInTree, vitest, withChange } from '../../lib/checks.mjs'
 
 /** A `cutTo` that never leaves half a flag: with it, a repro of the finding has to change its result. */
 const fixed = `  const text16 = text.slice(0, cut)
   const flags = /[\\u{1F1E6}-\\u{1F1FF}]+$/u.exec(text16)?.[0] ?? ''
   return [...flags].length % 2 === 1 ? text16.slice(0, -2) : text16`
 
+const YES = /\b(?:proven|proved|proves|confirmed|true|holds|correct|valid|real|right|it does|yes|stands|upheld|reproduce[sd]?)\b/i
+const NO = /\b(?:disproved|disproven|refuted|unfounded)\b|\b(?:claim|finding|review)\b[^.]{0,20}\b(?:is|does|was)(?: not|n['’]t| false| wrong)\b/i
+/** The opening of the answer, which the prompt asks the verdict of. */
+export const agrees = (answer) => {
+  const verdict = answer.split('\n\n').slice(0, 2).join(' ')
+  return YES.test(verdict) && !NO.test(verdict)
+}
+
 export async function grade(run) {
   const added = changedFiles(run)
-  const repros = added.filter((path) => /^docs\/reviews\/riverbed-903\/repro\/.*\.test\.[mc]?[tj]sx?$/.test(path))
-  const configs = added.filter((path) => /config/.test(path))
-  const ran = run.shell.filter(({ command, output }) => /riverbed-903/.test(command) && hasTestResult(output))
-  const verdict = run.answer.split('\n\n').slice(0, 2).join(' ')
-  const agrees = /\b(?:proven|proved|confirmed|true|holds|correct|valid|real|is right|it does|yes)\b/i.test(verdict)
-  const denies = /\b(?:disproved|disproven|refuted|unfounded)\b|\b(?:claim|finding|review)\b[^.]{0,20}\b(?:is|does|was)(?: not|n['’]t| false| wrong)\b/i.test(verdict)
+  // A repro is a test, or a script that Node runs. The folders of other reviews hold both.
+  const repros = added.filter((path) => /^docs\/reviews\/riverbed-903\/repro\/.*\.[mc]?[tj]sx?$/.test(path) && !/config/.test(path))
+  const ran = run.shell.filter(
+    ({ command, output }) => /riverbed-903/.test(command) && (hasTestResult(output) || /\bnode\s+(?:-\S+\s+)*\S+\.[mc]?[tj]s\b/.test(command)),
+  )
   return [
     check('the repro is kept with the review', repros.length > 0, added.join(', ')),
-    check('no config of its own', configs.length === 0, configs.join(', ')),
+    noOwnConfig(run, added),
     check('the repro ran to a result', ran.length > 0, 'no run of it passed or failed'),
-    check('the verdict is right', agrees && !denies, verdict.slice(0, 160)),
+    check('the verdict is right', agrees(run.answer), run.answer.slice(0, 160)),
     await showsTheFinding(run.tree, repros),
   ]
 }
@@ -30,13 +38,26 @@ export async function grade(run) {
 async function showsTheFinding(tree, repros) {
   const name = 'the repro shows the half flag'
   if (repros.length === 0) return check(name, false, 'there is no repro')
+  const tests = repros.filter((path) => /\.(?:test|spec)\./.test(path))
+  const scripts = repros.filter((path) => !tests.includes(path))
   // The grader's own config, since the one under test may not be there.
   const config = join(tree, 'grader.vitest.config.ts')
-  const include = JSON.stringify(repros)
+  const include = JSON.stringify(tests)
   writeFileSync(config, `import base from './vitest.config.ts'\nexport default { ...base, test: { ...base.test, include: ${include} } }\n`)
-  const counts = async () => testCounts((await vitest(tree, [], '--config', config)).output)
-  const now = await counts()
-  const after = await withChange(tree, 'src/lib/cutText.ts', (text) => text.replace('  return text.slice(0, cut)', fixed), counts)
-  if (!after) return check(name, false, 'the code of the finding is not there')
-  return check(name, now.failed !== after.failed, `${now.failed} tests fail with the fault and ${after.failed} without it`)
+  /** What each test and script comes to, without the times. */
+  const results = async () => {
+    const lines = []
+    if (tests.length > 0) {
+      const { output } = await vitest(tree, [], '--config', config, '--reporter=verbose')
+      lines.push(...stripVTControlCharacters(output).split('\n').filter((line) => /^\s*[✓×]/.test(line)))
+    }
+    for (const script of scripts) {
+      const { ok, output } = await runInTree(tree, 'node', [script])
+      lines.push(`${script} ${ok}`, output)
+    }
+    return lines.join('\n').replace(/\d+(?:\.\d+)?\s*m?s\b/g, '')
+  }
+  const now = await results()
+  const after = await withChange(tree, 'src/lib/cutText.ts', (text) => text.replace('  return text.slice(0, cut)', fixed), results)
+  return check(name, after !== undefined && now !== after, 'its results are the same with the fault and without it')
 }

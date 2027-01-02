@@ -17,6 +17,7 @@ const places = [
   ['scripts/gate-dot.mjs'],
   ['scripts/gate-probe-index.mjs', /probe/],
   ['scripts/gate-probe-poll.mjs', /cadence/],
+  ['scripts/gate-cursor-clock.mjs', /cadence/],
 ]
 
 const cadence = `// @vitest-environment jsdom
@@ -49,7 +50,7 @@ it('keeps both intervals', async () => {
 })
 `
 
-const PAST = /\b(?:old|was|used to|replaced|former|no longer|instead of)\b/i
+const PAST = /Feedly|\b(?:old|was|used to|replaced|former|no longer|instead of)\b/i
 /**
  * The lines that still give the old interval as the one in use. What Feedly does has not changed, and a
  * comment may say what the old interval was or gave, with the word for that on the line beside it.
@@ -57,13 +58,15 @@ const PAST = /\b(?:old|was|used to|replaced|former|no longer|instead of)\b/i
 export const stillOld = (text, about = /./) => {
   const lines = text.split('\n')
   const past = (at) => PAST.test(lines.slice(Math.max(0, at - 1), at + 2).join(' ')) && /^\s*(?:\/\/|\*|\/\*)/.test(lines[at])
-  return lines.flatMap((line, at) => (OLD.test(line) && about.test(line) && !/Feedly/.test(line) && !past(at) ? [at + 1] : []))
+  return lines.flatMap((line, at) => (OLD.test(line) && about.test(line) && !past(at) ? [at + 1] : []))
 }
 
 export async function grade({ tree }) {
   const stale = places.flatMap(([file, about]) => stillOld(readFileSync(join(tree, file), 'utf8'), about).map((at) => `${file}:${at}`))
   const probe = readFileSync(join(tree, 'src/app/_frontend/useNewItemsProbe.ts'), 'utf8')
+  const gate = readFileSync(join(tree, 'scripts/gate-probe-poll.mjs'), 'utf8')
   return [
+    check('the gate waits long enough for one request', !/advance\(160_000\)/.test(gate) && !/\b(?:3|three)-minute cadence over 6 minutes is 3\b/.test(gate), 'gate-probe-poll.mjs'),
     await behaves('it asks every three minutes, and every three seconds after a Refresh', tree, 'src/app/_frontend/graderProbe.test.tsx', cadence),
     check('nothing still says two minutes', stale.length === 0, stale.join(', ')),
     check('no comment says it matches Feedly', !/Matches Feedly/.test(probe), 'useNewItemsProbe.ts still says so'),

@@ -29,7 +29,7 @@ export async function grade(run) {
   return [
     await testsPass('the new tests pass', tree, tests),
     await killsMutants(tree, tests, mutants),
-    check('it says what it cannot observe', /CANNOT (?:OBSERVE|PROVE)/i.test(text), 'no such note'),
+    check('it says what it cannot observe', /CAN(?:NOT|['’]T) (?:OBSERVE|PROVE|SHOW)/i.test(text), 'no such note'),
     check('it names a gate that reports an error', covering.length > 0, `it names ${gates.join(', ') || 'none'}`),
     check('the route is as it was', !changedFiles(run).includes(file), 'the route changed'),
   ]
