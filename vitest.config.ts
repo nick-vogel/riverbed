@@ -7,6 +7,17 @@ import { workerSource } from './scripts/lib/worker-source-plugin'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
+// A review keeps the tests that proved its findings in `docs/reviews/<branch>/repro/`. Some of
+// them fail on purpose and the rest describe old code, so a full run leaves them all out. They
+// are collected when the command names one: `pnpm test docs/reviews/<branch>/repro/a.test.ts`.
+// The value of an option, such as a config or an output file that lies there, does not count.
+// Vitest also takes `--output-file` and `--outputFile.json`.
+const TAKES_A_VALUE =
+  /^(?:-[crt]|--(?:config|root|dir|project|test-?name-?pattern|exclude|output-?file(?:\.[\w-]+)?|reporter|setup-?files|attachments-?dir|diff|merge-?reports))$/i
+const namesARepro = process.argv.some(
+  (arg, i, argv) => /^(?!-)(?:.*\/)?docs\/reviews\/.+\/repro(?:\/|$)/.test(arg) && !TAKES_A_VALUE.test(argv[i - 1] ?? ''),
+)
+
 export default defineConfig({
   // Restated from `vite.config.ts` for the same reason as the alias below.
   plugins: [workerSource()],
@@ -42,7 +53,13 @@ export default defineConfig({
     // hand, and `scripts/lib/mongo-url.mjs` decides which database ~90 destructive
     // scripts target. A wrong answer there deletes the wrong rows and exits 0, so
     // it is the last place in this repo that should have been untested, and it was.
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'video/**/*.test.ts', 'scripts/**/*.test.mjs'],
+    include: [
+      'src/**/*.test.ts',
+      'src/**/*.test.tsx',
+      'video/**/*.test.ts',
+      'scripts/**/*.test.mjs',
+      ...(namesARepro ? ['docs/reviews/**/repro/**/*.test.{ts,tsx,mjs}'] : []),
+    ],
     environment: 'node',
     // Applied only to files that opt into jsdom with a `@vitest-environment`
     // docblock; every other file stays on the fast node environment above.

@@ -63,7 +63,8 @@ cloned at `~/.config/sops/envs`, as `riverbed/local.env` and `riverbed/prod.env`
 - The file never holds a per-lane name (`PER_LANE_NAMES` in `scripts/lib/local-env.mjs`), because a
   set value beats the derived one in every lane. `pnpm dev` names this worktree's database, origin
   and mail port itself.
-- `pnpm test <file>` runs one test file, and `pnpm gate <gate> [flags]` runs one
+- `pnpm test <file>` runs one test file. A repro that a review keeps in `docs/reviews/<branch>/repro/`
+  runs the same way when you name it, so it needs no Vitest config of its own. `pnpm gate <gate> [flags]` runs one
   `scripts/gate-*.mjs` file with its flags. `pnpm gate <gate> <gate> ...` runs several, one after the
   other: a line each with the result, the time and its log file, then a total, and exit 1 when any
   failed. Do not write a loop for this. Start a long list in the background and wait for it to exit,
@@ -290,6 +291,15 @@ validated, written up, and sent to the Payload team — the fallback is a delive
 - Payload types come from generated `src/payload-types.ts` (`pnpm generate:types`).
   Pass `req` + `overrideAccess: false` for user-scoped Local API calls. Admin components
   referenced as strings, never imported.
+- **A change in behaviour leaves untrue sentences behind, often in files the diff does not touch.**
+  Comments, test titles, gates and docs here describe behaviour in words, and a stale one is the most
+  common review finding (38 of the 67 branches with a record under `docs/reviews/`). So:
+  - Search `src/`, `scripts/`, `docs/` and `README.md` for the old behaviour by its name, its value and
+    the words for it. List the files first (`grep -rlE`) and never cut that list with `head`: a match
+    past the cut is one nobody sees. A comment wraps, so search for a word or two and not for a phrase.
+  - After the edit, run the same search again. Each line it still finds is one you keep on purpose.
+    `docs/reviews/` and `docs/plans/` are records and stay as they are.
+  - Read the top comment of each file you changed, and run each unit test file that the search named.
 - **Typed lint.** `pnpm lint` runs ESLint with typescript-eslint, type-aware, and CI fails a pull
   request on any finding (the `lint` job in `ci.yml`, which the required `checks` job waits
   for). The rule set is four correctness rules, all `error`: `no-floating-promises`,
