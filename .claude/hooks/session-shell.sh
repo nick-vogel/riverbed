@@ -6,9 +6,10 @@
 # start there. The message is easy to miss behind a `| tail`, and reads like an empty answer:
 #
 # - A glob that matches no file. zsh refuses the whole command, so `grep -rn x --include=*.ts src` never
-#   searches. Bash passes the glob on as it stands, and so does zsh with this option. So does a command
-#   that deletes: `git checkout -- src/*.ts` with no such file in `src/` reverts those in its subfolders,
-#   since git then reads the glob itself, and `cat old-* > out` empties `out`. Bash does the same.
+#   searches. Bash passes the glob on as it stands, and so does zsh with this option. So then
+#   does a command that changes files: `git checkout -- src/*.ts` with no such file in `src/` reverts
+#   those in its subfolders, since git then reads the glob itself (`git restore`, `git rm` and `git clean`
+#   too), and `cat old-* > out` empties `out`. Bash does the same.
 # - `timeout 60 node probe.mjs`. macOS has no `timeout`, so `.claude/bin` holds one. It goes last on the
 #   PATH, so a real one wins.
 [ -n "$CLAUDE_ENV_FILE" ] || exit 0

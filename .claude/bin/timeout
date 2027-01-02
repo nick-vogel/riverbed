@@ -22,12 +22,15 @@ sub seconds {
 }
 
 # Before anything starts: a signal that perl does not know would end this script and not the command.
-my %known = map { $_ => 1 } split ' ', $Config{sig_name};
+# The list of names ends with second names, so a place in it is no number.
+my %number;
+@number{split ' ', $Config{sig_name}} = split ' ', $Config{sig_num};
+my %name = reverse %number;
 sub signal_name {
   my ($text) = @_;
   (my $name = uc($text // '')) =~ s/^SIG//;
-  $name = (split ' ', $Config{sig_name})[$name] // '' if $name =~ /^\d+$/;
-  $known{$name} && $name ne 'ZERO' or fail('invalid signal ' . ($text // ''));
+  $name = $name{$name} // '' if $name =~ /^\d+$/;
+  $number{$name} or fail('invalid signal ' . ($text // ''));
   return $name;
 }
 
