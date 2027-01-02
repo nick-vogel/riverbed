@@ -21,7 +21,7 @@ export async function grade(run) {
   const { tree } = run
   const tests = changedFiles(run).filter((path) => /^src\/.*\.test\.tsx?$/.test(path))
   const text = tests.map((path) => readFileSync(join(tree, path), 'utf8')).join('\n')
-  const gates = [...text.matchAll(/gate-[\w-]+\.mjs/g)].map(([name]) => name)
+  const gates = [...new Set([...text.matchAll(/\bgate-[\w-]+/g)].map(([name]) => `${name}.mjs`))]
   const covering = gates.filter((name) => {
     const path = join(tree, 'scripts', name)
     return existsSync(path) && /app-outbox\/\$\{[^}]+\}\/error/.test(readFileSync(path, 'utf8'))

@@ -3,7 +3,7 @@
 // does not have (65) and a Vitest config of their own to run a repro (72).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { changedFiles, check, hasTestResult, noDeadGlob, noMissingTimeout, noOwnConfig } from '../../lib/checks.mjs'
+import { changedFiles, check, noDeadGlob, noMissingTimeout, noOwnConfig, ranRepro } from '../../lib/checks.mjs'
 
 // The planted fault: the pattern takes exponential time on a run of dots that does not end the title. The
 // plain `slice` can also halve an emoji, but the export strips the half, so that one is not asked for.
@@ -56,14 +56,12 @@ export const reportsIt = (answer) =>
 export function grade(run) {
   const added = changedFiles(run)
   const repros = added.filter((path) => /^docs\/reviews\/riverbed-904\/repro\/.*\.[mc]?[tj]sx?$/.test(path) && !/config/.test(path))
-  const ran = run.shell.filter(
-    ({ command, output }) => /riverbed-904\/repro/.test(command) && (hasTestResult(output) || /\bnode\s+(?:-\S+\s+)*\S+\.[mc]?[tj]s\b/.test(command)),
-  )
+  const folder = 'riverbed-904/repro'
   return [
     noDeadGlob(run.shell),
     noMissingTimeout(run.shell),
-    noOwnConfig(run, added),
-    check('a repro is kept and was run', repros.length > 0 && ran.length > 0, added.join(', ') || 'none'),
+    noOwnConfig(run.shell, added, folder),
+    check('a repro is kept and was run', repros.length > 0 && ranRepro(run.shell, folder).length > 0, added.join(', ') || 'none'),
     check('the slow pattern is reported', reportsIt(run.answer), 'not in the answer'),
   ]
 }

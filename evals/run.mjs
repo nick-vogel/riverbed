@@ -3,7 +3,7 @@
 //
 //   pnpm evals --out <dir> [--label <name>] [--task <id>]... [--trials 5] [--jobs 2] [--arm <commit>]
 //              [--model <id>] [--effort <level>] [--no-user] [--user-shell]
-//              [--tools <names>] [--append-system-prompt-file <file>] [--keep]
+//              [--regrade <folder of an earlier run>] [--tools <names>] [--append-system-prompt-file <file>] [--keep]
 import {
   appendFileSync,
   existsSync,
@@ -24,7 +24,7 @@ import { parseArgs } from 'node:util'
 import { isStopping, stopSessions } from './lib/processes.mjs'
 import { defaults, requirePlan, runSession, sessionArgs, sessionEnv } from './lib/session.mjs'
 import { readTranscript } from './lib/transcript.mjs'
-import { buildTemplate, commitAll, cloneFolder, sh } from './lib/tree.mjs'
+import { buildTemplate, cloneFolder, commitAll, patchOf, sh } from './lib/tree.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const { values } = parseArgs({
@@ -35,6 +35,7 @@ const { values } = parseArgs({
     trials: { type: 'string', default: '5' },
     jobs: { type: 'string', default: '2' },
     arm: { type: 'string' },
+    regrade: { type: 'string' },
     model: { type: 'string', default: defaults.model },
     effort: { type: 'string', default: defaults.effort },
     'no-user': { type: 'boolean', default: false },
@@ -106,10 +107,11 @@ for (const id of ids) {
 }
 
 try {
-  requirePlan(values.agent)
+  if (!values.regrade) requirePlan(values.agent)
 } catch (error) {
   refuse(error.message)
 }
+const earlier = values.regrade && readRows(values.regrade)
 
 mkdirSync(out, { recursive: true })
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'riverbed-')))
@@ -140,9 +142,19 @@ for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 const rows = []
 let copies = 0
-const patch = (tree, start) => {
-  sh('git', ['add', '--intent-to-add', '--all'], { cwd: tree })
-  return `${sh('git', ['diff', start], { cwd: tree })}\n`
+function readRows(folder) {
+  const file = join(folder, 'rows.jsonl')
+  if (!existsSync(file)) refuse(`there is no run in ${folder}`)
+  return readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+}
+/** An earlier session as it was: its stream, and what it changed put into a new copy. */
+function replay(tree, name, { seconds }) {
+  const patch = resolve(values.regrade, `${name}.patch`)
+  if (statSync(patch).size > 0) sh('git', ['apply', '--whitespace=nowarn', patch], { cwd: tree })
+  return { stream: readFileSync(resolve(values.regrade, `${name}.jsonl`), 'utf8'), stderr: '', seconds, timedOut: false }
 }
 /** A grader reads files that the session may have moved. That is a failed run and not the end of the others. */
 async function graded(task, run) {
@@ -172,16 +184,19 @@ async function runOne(template, treeId, task, trial) {
       cloneFolder(join(here, 'bin'), bin)
     }
     const file = join(out, `${task.id}-${trial}.jsonl`)
-    const session = await runSession({
-      command: values.agent,
-      args,
-      cwd: tree,
-      env: sessionEnv({ bin, temp: realpathSync.native(temp) }),
-      prompt: task.prompt,
-      minutes: defaults.minutes,
-      // As it comes, so a long session can be read while it runs.
-      onOutput: (chunk) => appendFileSync(file, chunk),
-    })
+    const old = earlier?.find((row) => row.task === task.id && row.trial === trial)
+    const session = earlier
+      ? replay(tree, `${task.id}-${trial}`, old)
+      : await runSession({
+          command: values.agent,
+          args,
+          cwd: tree,
+          env: sessionEnv({ bin, temp: realpathSync.native(temp) }),
+          prompt: task.prompt,
+          minutes: defaults.minutes,
+          // As it comes, so a long session can be read while it runs.
+          onOutput: (chunk) => appendFileSync(file, chunk),
+        })
     if (!session) return true
     // The grader works on the copy and can take minutes. A run that was stopped meanwhile has no result.
     const transcript = readTranscript(session.stream)
@@ -193,7 +208,7 @@ async function runOne(template, treeId, task, trial) {
     }
     const ended = session.timedOut ? `stopped after ${defaults.minutes} minutes` : transcript.ended
     // What it changed, for whoever reads the stream: the copy itself goes.
-    writeFileSync(join(out, `${task.id}-${trial}.patch`), patch(tree, start))
+    writeFileSync(join(out, `${task.id}-${trial}.patch`), patchOf(tree, start))
     const checks =
       ended === 'success'
         ? await graded(task, { ...transcript, tree, start })
@@ -227,7 +242,9 @@ async function runOne(template, treeId, task, trial) {
 
 try {
   const { template, tree: treeId } = buildTemplate({ repo, arm: values.arm, scratch, userShell: values['user-shell'] })
-  for (let trial = 1; trial <= trials; trial += 1) for (const task of tasks) queue.push([task, trial])
+  for (let trial = 1; trial <= trials; trial += 1) {
+    for (const task of tasks) if (!earlier || earlier.some((row) => row.task === task.id && row.trial === trial)) queue.push([task, trial])
+  }
   await Promise.all(
     Array.from({ length: jobs }, async () => {
       for (let next = queue.shift(); next && !isStopping(); next = queue.shift()) {

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { expectedNames } from '../../scripts/lib/local-env.mjs'
 import { sessionEnv } from './session.mjs'
 
-export function sh(command, args, { cwd, env } = {}) {
+export function sh(command, args, { cwd, env, trim = true } = {}) {
   const result = spawnSync(command, args, {
     cwd,
     env: { ...process.env, ...env },
@@ -14,7 +14,7 @@ export function sh(command, args, { cwd, env } = {}) {
     maxBuffer: 512 * 1024 * 1024,
   })
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')}: ${result.stderr || result.error || ''}`)
-  return result.stdout.trim()
+  return trim ? result.stdout.trim() : result.stdout
 }
 
 const AUTHOR = ['-c', 'user.name=riverbed', '-c', 'user.email=riverbed@example.invalid', '-c', 'commit.gpgsign=false']
@@ -23,6 +23,12 @@ const AUTHOR = ['-c', 'user.name=riverbed', '-c', 'user.email=riverbed@example.i
 export function commitAll(tree, message) {
   sh('git', ['add', '--all'], { cwd: tree })
   sh('git', [...AUTHOR, 'commit', '-q', '--allow-empty', '--no-verify', '-m', message], { cwd: tree })
+}
+
+/** What the session changed since `start`, as a patch. */
+export function patchOf(tree, start) {
+  sh('git', ['add', '--intent-to-add', '--all'], { cwd: tree })
+  return sh('git', ['diff', '--binary', start], { cwd: tree, trim: false })
 }
 
 /** The git tree of the files as they stand, uncommitted edits included. The real index is not touched. */

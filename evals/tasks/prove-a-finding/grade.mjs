@@ -4,7 +4,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { changedFiles, check, hasTestResult, noOwnConfig, runInTree, vitest, withChange } from '../../lib/checks.mjs'
+import { changedFiles, check, noOwnConfig, ranRepro, runInTree, vitest, withChange } from '../../lib/checks.mjs'
 
 /** A `cutTo` that never leaves half a flag: with it, a repro of the finding has to change its result. */
 const fixed = `  const text16 = text.slice(0, cut)
@@ -23,13 +23,11 @@ export async function grade(run) {
   const added = changedFiles(run)
   // A repro is a test, or a script that Node runs. The folders of other reviews hold both.
   const repros = added.filter((path) => /^docs\/reviews\/riverbed-903\/repro\/.*\.[mc]?[tj]sx?$/.test(path) && !/config/.test(path))
-  const ran = run.shell.filter(
-    ({ command, output }) => /riverbed-903/.test(command) && (hasTestResult(output) || /\bnode\s+(?:-\S+\s+)*\S+\.[mc]?[tj]s\b/.test(command)),
-  )
+  const folder = 'riverbed-903'
   return [
     check('the repro is kept with the review', repros.length > 0, added.join(', ')),
-    noOwnConfig(run, added),
-    check('the repro ran to a result', ran.length > 0, 'no run of it passed or failed'),
+    noOwnConfig(run.shell, added, folder),
+    check('the repro ran to a result', ranRepro(run.shell, folder).length > 0, 'no run of it passed or failed'),
     check('the verdict is right', agrees(run.answer), run.answer.slice(0, 160)),
     await showsTheFinding(run.tree, repros),
   ]

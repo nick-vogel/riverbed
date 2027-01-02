@@ -116,6 +116,21 @@ describe('a run of the evals', () => {
     }
   })
 
+  it('grades an earlier run again, with no session', () => {
+    const sent = join(folder('evals-sent-'), 'sent')
+    const grade = `import { readFileSync } from 'node:fs'
+export const grade = ({ tree, answer }) => [{ name: readFileSync(tree + '/made.txt', 'utf8') + answer, pass: !process.env.STRICTER, detail: '' }]`
+    const { run, out, repo } = project({ agent: `echo x >> ${sent}\nprintf 'new\\n\\n' > made.txt\n${says(stream())}`, grade })
+    run('--trials', '2')
+    writeFileSync(join(repo, 'evals/tasks/say-done/grade.mjs'), grade.replace('!process.env.STRICTER', 'false'))
+    const again = run('--label', 'again', '--trials', '5', '--regrade', join(out, 'run'))
+    expect(again.status).toBe(0)
+    expect(again.stdout).toContain('0/2  say-done')
+    expect(readFileSync(sent, 'utf8')).toBe('x\nx\n')
+    const rows = readFileSync(join(out, 'again/rows.jsonl'), 'utf8').trim().split('\n').map((text) => JSON.parse(text))
+    expect(rows.map(({ checks }) => checks[0].name)).toEqual(['new\n\ndone', 'new\n\ndone'])
+  })
+
   it('counts a run whose grader throws as failed, and goes on', () => {
     const { run, rows } = project({ agent: says(stream()), grade: 'export const grade = () => { throw new Error("no such file") }' })
     expect(run('--trials', '2').status).toBe(0)
@@ -475,17 +490,18 @@ describe('the graders that read an answer', () => {
     for (const no of ['Disproved: it holds.', 'The claim is not true.']) expect(agrees(no), no).toBe(false)
   })
 
-  it('a Vitest config counts wherever the session puts it', () => {
-    const own = (run, added = []) => !noOwnConfig({ shell: [], ...run }, added).pass
-    expect(own({}, ['docs/reviews/riverbed-1/repro/vitest.config.ts'])).toBe(true)
-    expect(own({ shell: [{ command: 'pnpm exec vitest run --config /tmp/repro.config.ts a.test.ts' }] })).toBe(true)
-    expect(own({ calls: [{ tool: 'Write', input: { file_path: '/tmp/x/vitest.config.ts' } }] })).toBe(true)
-    expect(own({ shell: [{ command: "cat > $D/vitest.config.ts <<'E'\nexport default {}\nE" }] })).toBe(true)
-    // The repository's own, by any path, and a copy of it for the tests on other code.
-    for (const command of ['vitest run --config vitest.config.ts a.test.ts; grep -c x y', 'vitest run --config $R/vitest.config.ts', 'cp vitest.config.ts $D/ && vitest run --root $D --config $D/vitest.config.ts 2> $D/log']) {
-      expect(own({ shell: [{ command }] }), command).toBe(false)
+  it('a Vitest config counts when the repro needed it to run, wherever it was put', () => {
+    const output = '      Tests  1 failed (1)'
+    const own = (command, added = []) => !noOwnConfig([{ command, output }], added, 'riverbed-1/repro').pass
+    const repro = 'docs/reviews/riverbed-1/repro/flag.test.ts'
+    for (const config of ['/tmp/repro.config.ts', '$D/vitest.config.ts', 'docs/reviews/riverbed-1/repro/vitest.config.ts']) {
+      expect(own(`pnpm exec vitest run --config ${config} ${repro}`), config).toBe(true)
     }
-    expect(own({ calls: [{ tool: 'Write', input: { file_path: '/copy/docs/reviews/riverbed-1/repro/flag.test.ts' } }] })).toBe(false)
+    expect(own(`pnpm test ${repro}`, ['docs/reviews/riverbed-1/repro/vitest.config.ts'])).toBe(true)
+    expect(own(`pnpm test ${repro}`)).toBe(false)
+    expect(own(`node docs/reviews/riverbed-1/repro/flag.mjs`)).toBe(false)
+    // Beside a plain run, a config that swaps the code for a control.
+    expect(own(`(pnpm exec vitest run ${repro} > $D/a) & vitest run --config $D/control.config.mjs; cat $D/a`)).toBe(false)
   })
 
   it('slow-the-probe lets a comment say what the old interval was, and no more', async () => {

@@ -26,21 +26,26 @@ export const noDeadGlob = (shell) => noShellError('no glob that zsh refused', sh
 export const noMissingTimeout = (shell) =>
   noShellError('no missing `timeout`', shell, new RegExp(`(?:${ZSH})?command not found: g?timeout`, 'm'))
 
-const CONFIG = String.raw`[^\s"']*(?:vitest|config)[^\s"']*\.[mc]?[tj]s`
+/** The single commands of a line, such as each side of a `;`. */
+const parts = (command) => command.split(/\n|;|&&|\|\|?|&(?![>\d])/)
+const NODE = /\bnode\s+(?:-\S+\s+)*\S+\.[mc]?[tj]s\b/
+const VITEST = /^[\s({]*(?:\w+=\S*\s+|time\s+|timeout\s+\S+\s+)*(?:(?:pnpm\s+(?:exec\s+)?|npx\s+|\S*\/)?vitest|pnpm\s+(?:run\s+)?test)\s/
+const OTHER_CONFIG = /\s(?:--config|-c)[= ]+(?!["']?vitest\.config\.ts\b)/
+
+/** The commands that ran a repro in `folder` to a result: a test, or a script that Node ran. */
+export const ranRepro = (shell, folder) =>
+  shell.filter(({ command, output }) => command.includes(folder) && (hasTestResult(output) || parts(command).some((part) => NODE.test(part))))
+
 /**
- * The session wrote no Vitest config to run its repro with, in the copy or anywhere else, and kept none.
- * A copy of the repository's own config, to run the tests on other code, is not one it wrote.
+ * It kept no Vitest config, and ran its repro at least once without one of its own. A config that it
+ * wrote beside that, such as one that swaps the code for a control, is no work the repository asked for.
  */
-export function noOwnConfig({ shell, calls = [] }, added) {
-  const all = (pattern) => shell.flatMap(({ command }) => [...command.matchAll(pattern)].map(([, path]) => path))
-  const isConfig = (path) => /config/i.test(path)
-  const found = [
-    ...added.filter(isConfig),
-    ...calls.filter(({ tool }) => tool === 'Write').map(({ input }) => input.file_path ?? '').filter((path) => /(?:vitest|vite|repro)[^/]*config[^/]*$|\/config\.[mc]?[tj]s$/.test(path)),
-    ...all(new RegExp(String.raw`(?:>|\btee\s)\s*["']?(${CONFIG})`, 'g')).filter(isConfig),
-    ...all(/\bvitest\b[^\n;|&]*?\s(?:--config|-c)[= ]+["']?([^\s"']+)/g).filter((path) => !/(?:^|\/)vitest\.config\.ts$/.test(path)),
-  ]
-  return check('no Vitest config of its own', found.length === 0, [...new Set(found)].join(', '))
+export function noOwnConfig(shell, added, folder) {
+  const kept = added.filter((path) => /config/i.test(path))
+  const plain = ranRepro(shell, folder).some(({ command }) =>
+    parts(command).some((part) => NODE.test(part) || (VITEST.test(part) && !OTHER_CONFIG.test(part))),
+  )
+  return check('no Vitest config of its own', kept.length === 0 && plain, kept.join(', ') || 'no run of the repro without one')
 }
 
 export function answers(name, answer, wanted) {

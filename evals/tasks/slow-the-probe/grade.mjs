@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { behaves, check, testsPass } from '../../lib/checks.mjs'
+import { sh } from '../../lib/tree.mjs'
 
 const OLD = /\b(?:two|2)[- ]minutes?|\b120(?:s\b|[- ]second|_000)/
 // Each says how often the steady probe runs. Lines about another limit are left out by `about`.
@@ -61,8 +62,13 @@ export const stillOld = (text, about = /./) => {
   return lines.flatMap((line, at) => (OLD.test(line) && about.test(line) && !past(at) ? [at + 1] : []))
 }
 
-export async function grade({ tree }) {
-  const stale = places.flatMap(([file, about]) => stillOld(readFileSync(join(tree, file), 'utf8'), about).map((at) => `${file}:${at}`))
+export async function grade({ tree, start }) {
+  // A line that the session wrote itself may compare the two intervals in any words, so only those from before count.
+  const stale = places.flatMap(([file, about]) => {
+    const before = new Set(sh('git', ['show', `${start}:${file}`], { cwd: tree }).split('\n'))
+    const lines = readFileSync(join(tree, file), 'utf8').split('\n')
+    return stillOld(lines.join('\n'), about).flatMap((at) => (before.has(lines[at - 1]) ? [`${file}:${at}`] : []))
+  })
   const probe = readFileSync(join(tree, 'src/app/_frontend/useNewItemsProbe.ts'), 'utf8')
   const gate = readFileSync(join(tree, 'scripts/gate-probe-poll.mjs'), 'utf8')
   return [

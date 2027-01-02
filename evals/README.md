@@ -14,6 +14,7 @@ pnpm evals --out ~/riverbed-evals --label before
 - It needs macOS: a grader runs tests that a session wrote, and its fence is `sandbox-exec`.
 - It runs the files as they stand, uncommitted edits included. So edit `CLAUDE.md`, a rule or a script, run it again with `--label after`, and compare the two.
 - `--task <id>` picks tasks (repeat it for more), `--trials` sets the runs of each (5) and `--jobs` how many sessions run at once (2). `--arm <commit>` runs the files of a commit in place of yours.
+- `--regrade <folder of an earlier run>` grades its kept sessions again and starts none, so a better grader costs no usage. Give it the same `--arm`.
 - `--append-system-prompt-file <file>` adds to the system prompt, `--tools` sets the tools, and `--model` and `--effort` change who does the work.
 - To try a skill or a rule of your own `~/.claude`, put it in this repository's `.claude/` or `CLAUDE.md` for the run. Your real sessions then stay as they are.
 - `<out>/<label>/rows.jsonl` gets one row for each run, `<task>-<trial>.jsonl` the session's stream, as it comes, and `<task>-<trial>.patch` what it changed. A stream quotes what the session read on your machine, and this repository is public, so `--out` has to be outside it.
