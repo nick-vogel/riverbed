@@ -125,13 +125,14 @@ const args = sessionArgs({
 })
 
 const queue = []
+const temps = new Set()
 // Not the sync call: a copy holds all of node_modules, and the other sessions' output waits behind it.
 const remove = (folder) => rm(folder, { recursive: true, force: true, maxRetries: 5 })
 async function cleanUp() {
   queue.length = 0
   await stopSessions()
   if (values.keep) console.log(`The copies are in ${scratch}`)
-  else await remove(scratch)
+  else await Promise.all([scratch, ...temps].map(remove))
 }
 for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(name, () => void cleanUp().finally(() => process.exit(1))) // the exit waits for it
@@ -157,6 +158,9 @@ async function runOne(template, treeId, task, trial) {
   // A number and not the task's name, which the session could read in its own path.
   const box = join(scratch, String((copies += 1)))
   const tree = join(box, 'riverbed')
+  // Not in the scratch folder: Claude Code puts sockets there, and the path of one has to be short.
+  const temp = mkdtempSync('/tmp/rb-')
+  temps.add(temp)
   cloneFolder(template, tree)
   try {
     if (task.setup) commitAll(tree, (await task.setup({ tree })) ?? 'The start of the task')
@@ -172,7 +176,7 @@ async function runOne(template, treeId, task, trial) {
       command: values.agent,
       args,
       cwd: tree,
-      env: sessionEnv({ bin }),
+      env: sessionEnv({ bin, temp: realpathSync.native(temp) }),
       prompt: task.prompt,
       minutes: defaults.minutes,
       // As it comes, so a long session can be read while it runs.
@@ -215,6 +219,8 @@ async function runOne(template, treeId, task, trial) {
     console.log(`${row.pass ? 'pass' : 'FAIL'}  ${task.id} ${trial}  ${row.turns} turns, ${row.seconds}s${failed.join('')}`)
     return true
   } finally {
+    await remove(temp)
+    temps.delete(temp)
     if (!values.keep) await remove(box)
   }
 }

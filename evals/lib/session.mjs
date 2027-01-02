@@ -1,6 +1,6 @@
 // Runs one real Claude Code session on the signed-in plan, inside a fence.
 import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
 import { runCommand } from './processes.mjs'
@@ -11,12 +11,17 @@ export const defaults = { model: 'claude-opus-5-6', effort: 'high', turns: 80, m
 // one set, and ANTHROPIC_API_KEY, which would bill the API in place of the plan.
 const KEPT_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TERM|COLORTERM|TZ|PNPM_HOME|CLAUDE_CONFIG_DIR)$/
 
-/** `bin` holds the stand-ins a task asks for, ahead of the real commands. */
-export function sessionEnv({ env = process.env, bin } = {}) {
+/**
+ * `bin` holds the stand-ins a task asks for, ahead of the real commands. `temp` is the session's own
+ * temporary folder: without it, every session of this user shares one, and can read or remove the
+ * files of another, an earlier run of the same task among them.
+ */
+export function sessionEnv({ env = process.env, bin, temp } = {}) {
   const kept = Object.fromEntries(Object.entries(env).filter(([name]) => KEPT_ENV.test(name)))
   return {
     ...kept,
     ...(bin ? { PATH: `${bin}:${kept.PATH ?? ''}` } : {}),
+    ...(temp ? { CLAUDE_CODE_TMPDIR: temp } : {}),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
   }
 }
@@ -34,7 +39,8 @@ export const secretPaths = (home = homedir()) =>
  * password and holds the database of every worktree.
  */
 export function fenceSettings({ closed = [], home = homedir() } = {}) {
-  const hidden = [...secretPaths(home), ...closed]
+  // The last is the temporary folder that every other Claude Code session of this user shares.
+  const hidden = [...secretPaths(home), ...closed, `/private/tmp/claude-${userInfo().uid}`]
   return {
     sandbox: {
       enabled: true,

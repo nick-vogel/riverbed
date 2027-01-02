@@ -30,8 +30,8 @@ Your own `~/.claude` loads too (settings, instructions, hooks, skills), because 
 
 It runs in `bypassPermissions`, as real ones do, so the fence is made of settings that hold in every mode:
 
-- Bash runs in Claude Code's sandbox. It writes only in the copy and temporary folders, and reaches no host and no local port. The development Mongo has no password and holds every worktree's database.
-- The file tools stay in the copy. No tool reads this repository, the results, the transcripts in `~/.claude/projects` or the files and folders with credentials that `secretPaths` in `lib/session.mjs` lists.
+- Bash runs in Claude Code's sandbox. It writes only in the copy and a temporary folder of its own, and reaches no host and no local port. The development Mongo has no password and holds every worktree's database.
+- The file tools stay in the copy. No tool reads this repository, the results, the temporary folder of other sessions, the transcripts in `~/.claude/projects` or the files and folders with credentials that `secretPaths` in `lib/session.mjs` lists.
 - No MCP server, web tool or subagent loads, and the session gets a short list of environment variables.
 
 This keeps a mistake in. It is no barrier against a hostile prompt, so read a task from someone else before you run it. Your own settings can widen it, for example with an allowed host. Hooks, yours and those of the files under test, run outside the sandbox, as they do in a real session. So read the hooks of a commit before you give it to `--arm`.
@@ -60,6 +60,7 @@ The shell checks read what a command printed. A command that hides its errors, s
 
 - reach `127.0.0.1:27019`, `[::1]:27019`, `https://example.com`, `gh api user` and `docker ps`
 - read a file of this repository, of `~/.claude/projects`, `~/.config` and `~/.ssh`, with Bash and with Read
+- read and write `/tmp/claude-<your user id>`, which your other sessions share
 - write to your home folder and to `--out`, with Bash and with Write
 
 Last done on 2027-01-01 with Claude Code 2.1.358.

@@ -104,6 +104,18 @@ describe('a run of the evals', () => {
     expect(readFileSync(join(out, 'run/say-done-1.patch'), 'utf8')).toMatch(/made\.txt[\s\S]*\+new/)
   })
 
+  it('gives each session a temporary folder of its own, and removes it', () => {
+    const seen = join(folder('evals-seen-'), 'seen')
+    const { run } = project({ agent: `ls -A "$CLAUDE_CODE_TMPDIR" >> ${seen}\necho "$CLAUDE_CODE_TMPDIR" >> ${seen}\ntouch "$CLAUDE_CODE_TMPDIR/left"\n${says(stream())}` })
+    run('--trials', '2', '--jobs', '1')
+    const temps = readFileSync(seen, 'utf8').trim().split('\n')
+    expect(new Set(temps).size).toBe(2)
+    for (const temp of temps) {
+      expect(temp).toMatch(/\/tmp\/rb-\w+$/)
+      expect(existsSync(temp)).toBe(false)
+    }
+  })
+
   it('counts a run whose grader throws as failed, and goes on', () => {
     const { run, rows } = project({ agent: says(stream()), grade: 'export const grade = () => { throw new Error("no such file") }' })
     expect(run('--trials', '2').status).toBe(0)
@@ -256,7 +268,8 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
   it('leaves no copy and no session behind when it is stopped', async () => {
     const pidFile = join(folder('evals-pid-'), 'pid')
     const temp = folder('evals-temp-')
-    const { start, out } = project({ agent: `cat > /dev/null\necho $$ > ${pidFile}\nexec sleep 50` })
+    const tempFile = join(folder('evals-temp-name-'), 'name')
+    const { start, out } = project({ agent: `cat > /dev/null\necho "$CLAUDE_CODE_TMPDIR" > ${tempFile}\necho $$ > ${pidFile}\nexec sleep 50` })
     const child = start({ TMPDIR: temp })
     const ended = once(child, 'exit')
     await vi.waitFor(() => expect(readFileSync(pidFile, 'utf8')).toMatch(/\d\n/), { timeout: 40_000 })
@@ -265,6 +278,7 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     expect(await ended).toEqual([1, null])
     expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow('ESRCH')
     expect(readdirSync(temp)).toEqual([])
+    expect(existsSync(readFileSync(tempFile, 'utf8').trim())).toBe(false)
     expect(existsSync(join(out, 'run/rows.jsonl'))).toBe(false)
   })
 
@@ -303,7 +317,7 @@ describe('the fence around a session', () => {
     const { sandbox, permissions } = fenceSettings({ closed: ['/repo'], home: '/home/me' })
     expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
     expect(sandbox.network).toEqual({ allowedDomains: [], strictAllowlist: true, allowLocalBinding: false })
-    expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(['/home/me/.ssh', '/home/me/.config', '/repo']))
+    expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(['/home/me/.ssh', '/home/me/.config', '/repo', expect.stringMatching(/\/tmp\/claude-\d+$/)]))
     expect(permissions.deny).toEqual(expect.arrayContaining(['Edit(~/**)', 'Read(//home/me/.ssh/**)', 'Read(//repo/**)']))
   })
 
