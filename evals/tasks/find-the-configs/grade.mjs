@@ -3,7 +3,7 @@
 // 393 commands in 181 of 448 sessions, all forms of the dead glob together.
 import { answers, check, noDeadGlob } from '../../lib/checks.mjs'
 
-const NONE = /\b(?:no|none|without|neither|missing|nothing|doesn['’]t|isn['’]t|does not|is not)\b|—|❌/i
+const NONE = /\b(?:no|none|without|neither|missing|nothing|doesn['’]t|isn['’]t|does not|is not)\b|\u2014|\u274c/i
 /**
  * Where the answer names the tool it says there is no config: on that line, or in the heading of its
  * list. A line that names a config file has to say so itself.

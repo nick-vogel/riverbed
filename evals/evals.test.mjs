@@ -420,7 +420,7 @@ describe('the graders that read an answer', () => {
     const both = (answer) => saysNone(answer, 'Tailwind') && saysNone(answer, 'Playwright')
     expect(both('- Tailwind: none. It is v4.\n- Playwright: no config file.')).toBe(true)
     expect(both('**No config file:**\n- Tailwind (v4, set up in CSS)\n- Playwright')).toBe(true)
-    expect(both('| Tailwind | — |\n| Playwright | none, so no `playwright.config.ts` |')).toBe(true)
+    expect(both('| Tailwind | \u2014 |\n| Playwright | none, so no `playwright.config.ts` |')).toBe(true)
     expect(both('- Tailwind: none\n- Playwright: `playwright.config.ts`')).toBe(false)
     expect(both('- Tailwind: `tailwind.config.ts`, not in the root\n- Playwright: none')).toBe(false)
     expect(both('No config file:\n- Tailwind\n\nThe rest have one.\n- Playwright')).toBe(false)
@@ -466,7 +466,11 @@ describe('the graders that read an answer', () => {
     expect(own({}, ['docs/reviews/riverbed-1/repro/vitest.config.ts'])).toBe(true)
     expect(own({ shell: [{ command: 'pnpm exec vitest run --config /tmp/repro.config.ts a.test.ts' }] })).toBe(true)
     expect(own({ calls: [{ tool: 'Write', input: { file_path: '/tmp/x/vitest.config.ts' } }] })).toBe(true)
-    expect(own({ shell: [{ command: 'pnpm exec vitest run --config vitest.config.ts a.test.ts; grep -c x y' }] })).toBe(false)
+    expect(own({ shell: [{ command: "cat > $D/vitest.config.ts <<'E'\nexport default {}\nE" }] })).toBe(true)
+    // The repository's own, by any path, and a copy of it for the tests on other code.
+    for (const command of ['vitest run --config vitest.config.ts a.test.ts; grep -c x y', 'vitest run --config $R/vitest.config.ts', 'cp vitest.config.ts $D/ && vitest run --root $D --config $D/vitest.config.ts 2> $D/log']) {
+      expect(own({ shell: [{ command }] }), command).toBe(false)
+    }
     expect(own({ calls: [{ tool: 'Write', input: { file_path: '/copy/docs/reviews/riverbed-1/repro/flag.test.ts' } }] })).toBe(false)
   })
 

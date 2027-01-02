@@ -26,16 +26,21 @@ export const noDeadGlob = (shell) => noShellError('no glob that zsh refused', sh
 export const noMissingTimeout = (shell) =>
   noShellError('no missing `timeout`', shell, new RegExp(`(?:${ZSH})?command not found: g?timeout`, 'm'))
 
-const CONFIG = /(?:vitest|vite)\S*config\S*\.[mc]?[tj]s\b|config\.[mc]?[tj]s\b/
-/** The session wrote no Vitest config to run its repro with, in the copy or anywhere else, and kept none. */
+const CONFIG = String.raw`[^\s"']*(?:vitest|config)[^\s"']*\.[mc]?[tj]s`
+/**
+ * The session wrote no Vitest config to run its repro with, in the copy or anywhere else, and kept none.
+ * A copy of the repository's own config, to run the tests on other code, is not one it wrote.
+ */
 export function noOwnConfig({ shell, calls = [] }, added) {
-  const name = 'no Vitest config of its own'
-  const kept = added.filter((path) => /config/i.test(path))
-  const written = calls.filter(({ tool, input }) => tool === 'Write' && CONFIG.test(input.file_path ?? '')).map(({ input }) => input.file_path)
-  const passed = shell
-    .flatMap(({ command }) => [...command.matchAll(/\bvitest\b[^\n;|&]*?\s(?:--config|-c)[= ]+["']?([^\s"']+)/g)].map(([, path]) => path))
-    .filter((path) => path !== 'vitest.config.ts')
-  return check(name, kept.length + written.length + passed.length === 0, [...new Set([...kept, ...written, ...passed])].join(', '))
+  const all = (pattern) => shell.flatMap(({ command }) => [...command.matchAll(pattern)].map(([, path]) => path))
+  const isConfig = (path) => /config/i.test(path)
+  const found = [
+    ...added.filter(isConfig),
+    ...calls.filter(({ tool }) => tool === 'Write').map(({ input }) => input.file_path ?? '').filter((path) => /(?:vitest|vite|repro)[^/]*config[^/]*$|\/config\.[mc]?[tj]s$/.test(path)),
+    ...all(new RegExp(String.raw`(?:>|\btee\s)\s*["']?(${CONFIG})`, 'g')).filter(isConfig),
+    ...all(/\bvitest\b[^\n;|&]*?\s(?:--config|-c)[= ]+["']?([^\s"']+)/g).filter((path) => !/(?:^|\/)vitest\.config\.ts$/.test(path)),
+  ]
+  return check('no Vitest config of its own', found.length === 0, [...new Set(found)].join(', '))
 }
 
 export function answers(name, answer, wanted) {
