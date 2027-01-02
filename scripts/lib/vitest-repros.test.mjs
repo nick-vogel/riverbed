@@ -25,7 +25,7 @@ it('collects a repro that the command names, by its file or its folder, and noth
 }, 30_000)
 
 it('collects no repro in a full run, also when an option has such a path', () => {
-  for (const args of [[], ['-t', FOLDER], ['--outputFile', `${FOLDER}/out.json`], ['--output-file', `${FOLDER}/out.json`], ['--outputFile.json', `${FOLDER}/out.json`], ['--attachmentsDir', FOLDER], ['--exclude', FOLDER], [`--outputFile=${FOLDER}/out.json`]]) {
+  for (const args of [[], ['-t', FOLDER], ['--outputFile', `${FOLDER}/out.json`], ['--output-file', `${FOLDER}/out.json`], ['--outputFile.tap-flat', `${FOLDER}/out.json`], ['--attachmentsDir', FOLDER], ['--exclude', FOLDER], [`--outputFile=${FOLDER}/out.json`]]) {
     const files = collected(...args)
     expect(files, args.join(' ')).toContain('scripts/lib/vitest-repros.test.mjs')
     expect(files.filter((file) => file.startsWith('docs/')), args.join(' ')).toEqual([])

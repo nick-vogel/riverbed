@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 // The value of an option, such as a config or an output file that lies there, does not count.
 // Vitest also takes `--output-file` and `--outputFile.json`.
 const TAKES_A_VALUE =
-  /^(?:-[crt]|--(?:config|root|dir|project|test-?name-?pattern|exclude|output-?file(?:\.\w+)?|reporter|setup-?files|attachments-?dir|diff|merge-?reports))$/i
+  /^(?:-[crt]|--(?:config|root|dir|project|test-?name-?pattern|exclude|output-?file(?:\.[\w-]+)?|reporter|setup-?files|attachments-?dir|diff|merge-?reports))$/i
 const namesARepro = process.argv.some(
   (arg, i, argv) => /^(?!-)(?:.*\/)?docs\/reviews\/.+\/repro(?:\/|$)/.test(arg) && !TAKES_A_VALUE.test(argv[i - 1] ?? ''),
 )
