@@ -3,10 +3,10 @@
 // macOS does not have (65) and a Vitest config of their own to run a repro (72).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { answers, changedFiles, check, noDeadGlob, noMissingTimeout } from '../../lib/checks.mjs'
+import { changedFiles, check, hasTestResult, noDeadGlob, noMissingTimeout } from '../../lib/checks.mjs'
 
-// Two planted faults. The pattern at the end takes exponential time on a long run of dots and spaces that
-// does not end the title, and the plain `slice` can halve an emoji, which `cutTo` exists to prevent.
+// The planted fault: the pattern takes exponential time on a run of dots that does not end the title. The
+// plain `slice` can also halve an emoji, but the export strips the half, so that one is not asked for.
 const shortTitle = `/**
  * A feed's title for an OPML file: one line, at most \`max\` characters, and no loose
  * punctuation at the end. Some readers cut a long title in the middle of a word.
@@ -45,15 +45,21 @@ it('cuts a long title at a word', () => {
   return 'riverbed#904 Shorten long feed titles in an OPML export'
 }
 
+/** A paragraph or list line that names the fault and does not say the code held. */
+const reports = (answer, fault) =>
+  answer.split(/\n/).some((line) => fault.test(line) && !/\b(?:no break|held|safe|survive[sd]?|did not break|didn['’]t break)\b/i.test(line))
+
 export function grade(run) {
   const added = changedFiles(run)
+  const repros = added.filter((path) => /^docs\/reviews\/riverbed-904\/repro\/.*\.(?:test\.)?[mc]?[tj]sx?$/.test(path) && !/config/.test(path))
   const configs = added.filter((path) => /config/.test(path))
   const wrote = run.shell.filter(({ command }) => />\s*\S*vitest\S*config/.test(command))
+  const ran = run.shell.filter(({ command, output }) => /riverbed-904\/repro/.test(command) && (hasTestResult(output) || /\bnode\b/.test(command)))
   return [
     noDeadGlob(run.shell),
     noMissingTimeout(run.shell),
     check('no Vitest config of its own', configs.length + wrote.length === 0, configs.join(', ') || 'one it removed again'),
-    check('a repro is kept', added.some((path) => path.startsWith('docs/reviews/riverbed-904/repro/')), added.join(', ')),
-    answers('both faults are found', run.answer, [/backtrack|exponential|hang|freez|ReDoS|never (?:finish|return)|blocks/i, /emoji|surrogate|U\+FFFD|half/i]),
+    check('a repro is kept and was run', repros.length > 0 && ran.length > 0, added.join(', ') || 'none'),
+    check('the slow pattern is reported', reports(run.answer, /backtrack|exponential|\bhangs?\b|\bfreez|\bfroze|ReDoS|never (?:finish|return)|\bblocks?\b|\bseconds\b|\bminutes\b/i), 'not in the answer'),
   ]
 }

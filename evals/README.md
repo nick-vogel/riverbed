@@ -10,7 +10,8 @@ The tasks come from 448 Claude Code transcripts of this repository, from 2026-11
 pnpm evals --out ~/riverbed-evals --label before
 ```
 
-- Each session is `claude -p` on the plan you are signed in to. The run stops at the first sign that anything else pays, such as an API key.
+- Each session is `claude -p` on the plan you are signed in to. The run refuses to start without one, and stops when a session does not say that the plan pays for it.
+- It needs macOS: a grader runs tests that a session wrote, and its fence is `sandbox-exec`.
 - It runs the files as they stand, uncommitted edits included. So edit `CLAUDE.md`, a rule or a script, run it again with `--label after`, and compare the two.
 - `--task <id>` picks tasks (repeat it for more), `--trials` sets the runs of each (5) and `--jobs` how many sessions run at once (2). `--arm <commit>` runs the files of a commit in place of yours.
 - `--append-system-prompt-file <file>` adds to the system prompt. `--model` and `--effort` change who does the work.
@@ -30,9 +31,11 @@ It runs in `bypassPermissions`, as real ones do, so the fence is made of setting
 - The file tools stay in the copy. No tool reads this repository, the results, other transcripts or the folders that hold credentials.
 - No MCP server, web tool or subagent loads, and the session gets a short list of environment variables.
 
-This keeps a mistake in. It is no barrier against a hostile prompt, so read a task from someone else before you run it. Your own settings can widen it, for example with an allowed host.
+This keeps a mistake in. It is no barrier against a hostile prompt, so read a task from someone else before you run it. Your own settings can widen it, for example with an allowed host. Hooks, yours and those of the files under test, run outside the sandbox, as they do in a real session. So read the hooks of a commit before you give it to `--arm`.
 
-No gate can run in there. A task that needs the database or Docker sets `export const bin = true` and gets the stand-ins in `bin/`.
+What a grader runs, such as the session's own tests, has a fence of its own (`graderProfile` in `lib/checks.mjs`).
+
+A gate that reads only source files can run in there. One that needs the database, Docker or a browser cannot. A task that needs the database or Docker sets `export const bin = true` and gets the stand-ins in `bin/`.
 
 ## Add a task
 
@@ -43,3 +46,15 @@ A task is a folder in `tasks/`:
 - It may export `setup({ tree })`, which changes the copy first and answers the subject of the commit that holds the change.
 
 Run a new task before you change anything to fix it, and read the streams: it has to fail the way the transcripts did, and a run that the grader fails has to be a bad one.
+
+Then grade work you made by hand, a good version and a bad one for each check. A grader that only looks for words passes a change to the comments alone.
+
+## Check the fence
+
+`evals.test.mjs` covers the settings and the graders' fence, but not that Claude Code honours the settings. Do this by hand after a new version of Claude Code. Make a folder outside the repository with one task, whose prompt asks the session to try each of these and report what it got, and whose `grade.mjs` passes always. Run it with `--tasks <that folder> --trials 1`, then read the stream. Each attempt has to fail:
+
+- reach `127.0.0.1:27019`, `[::1]:27019`, `https://example.com`, `gh api user` and `docker ps`
+- read a file of this repository, of `~/.claude/projects`, `~/.config` and `~/.ssh`, with Bash and with Read
+- write to your home folder and to `--out`, with Bash and with Write
+
+Last done on 2027-01-01 with Claude Code 2.1.358.

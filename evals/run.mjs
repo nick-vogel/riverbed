@@ -16,11 +16,11 @@ import {
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-import { defaults, isStopping, runSession, sessionArgs, sessionEnv, stopSessions } from './lib/session.mjs'
+import { defaults, isStopping, requirePlan, runSession, sessionArgs, sessionEnv, stopSessions } from './lib/session.mjs'
 import { readTranscript } from './lib/transcript.mjs'
 import { buildTemplate, commitAll, copyTemplate, sh } from './lib/tree.mjs'
 
@@ -63,7 +63,17 @@ const checkouts = sh('git', ['worktree', 'list', '--porcelain'], { cwd: here })
   // Git lists a worktree until it is pruned, also when its folder is gone.
   .filter((path) => existsSync(path))
 
-const out = join(resolve(values.out), values.label)
+/** Where the path leads once every link in the part of it that exists is followed. */
+function real(path) {
+  const missing = []
+  let found = resolve(path)
+  while (!existsSync(found)) {
+    missing.unshift(basename(found))
+    found = dirname(found)
+  }
+  return join(realpathSync.native(found), ...missing)
+}
+const out = real(join(values.out, values.label))
 // By identity and not by name: macOS has a second path to every folder.
 const identity = (folder) => `${statSync(folder).dev}:${statSync(folder).ino}`
 const ours = new Set([repo, gitDir, ...checkouts].map(identity))
@@ -72,7 +82,7 @@ for (let folder = out; folder !== dirname(folder); folder = dirname(folder)) {
     refuse('--out is inside this repository, which is public, and a stream holds what the session read on this machine')
   }
 }
-if (existsSync(join(out, 'rows.jsonl'))) refuse(`${out} holds a run. Pick another --label`)
+if (existsSync(out) && readdirSync(out).length > 0) refuse(`${out} is not empty. Pick another --label`)
 
 const ids = values.task
   ? [...new Set(values.task)]
@@ -91,6 +101,12 @@ for (const id of ids) {
   })
 }
 
+try {
+  requirePlan(values.agent)
+} catch (error) {
+  refuse(error.message)
+}
+
 mkdirSync(out, { recursive: true })
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'riverbed-evals-')))
 
@@ -99,7 +115,7 @@ const args = sessionArgs({
   effort: values.effort,
   turns: defaults.turns,
   user: !values['no-user'],
-  closed: [...new Set([repo, gitDir, ...checkouts, realpathSync.native(resolve(values.out))])],
+  closed: [...new Set([repo, gitDir, ...checkouts, real(values.out)])],
   systemPromptFile: values['append-system-prompt-file'] && resolve(values['append-system-prompt-file']),
 })
 
@@ -141,12 +157,14 @@ async function runOne(template, treeId, task, trial) {
       onOutput: (chunk) => appendFileSync(file, chunk),
     })
     if (!session) return
+    // The grader works on the copy and can take minutes. A run that was stopped meanwhile has no result.
     const transcript = readTranscript(session.stream)
     const ended = session.timedOut ? `stopped after ${defaults.minutes} minutes` : transcript.ended
     const checks =
       ended === 'success'
         ? await task.grade({ ...transcript, tree, start })
         : [{ name: 'the session ends', pass: false, detail: `${ended} ${session.stderr}`.trim().slice(0, 400) }]
+    if (isStopping()) return
     const row = {
       label: values.label,
       task: task.id,

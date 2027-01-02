@@ -1,10 +1,11 @@
 // Checks the graders share. Each answers `{ name, pass, detail }`.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 
-import { sessionEnv } from './session.mjs'
+import { runCommand, secretFolders, sessionEnv } from './session.mjs'
 
 export const check = (name, pass, detail = '') => ({ name, pass: Boolean(pass), detail: pass ? '' : detail })
 
@@ -37,43 +38,84 @@ export function changedFiles({ tree, start }, filter = 'AM') {
   return git(tree, 'diff', '--name-only', '--no-renames', `--diff-filter=${filter}`, start).split('\n').filter(Boolean)
 }
 
-export const hasTestResult = (output) =>
-  /Tests\s+\d+ (?:passed|failed)|Test Files\s+\d+ (?:passed|failed)/.test(stripVTControlCharacters(output))
-
-// A grader runs files that a session wrote, so they get the session's own fence: no host, no port,
-// and no write outside the copy and the temporary folders.
-const profile = (tree) => `(version 1)(allow default)(deny network*)(deny file-write* (subpath "${process.env.HOME}"))
-(allow file-write* (subpath "${tree}"))`
-
-export function runInTree(tree, command, args, { seconds = 180 } = {}) {
-  const fenced = process.platform === 'darwin' ? ['sandbox-exec', ['-p', profile(tree), command, ...args]] : [command, args]
-  const result = spawnSync(...fenced, {
-    cwd: tree,
-    env: { ...sessionEnv(), NO_COLOR: '1' },
-    encoding: 'utf8',
-    timeout: seconds * 1000,
-    killSignal: 'SIGKILL',
-    maxBuffer: 64 * 1024 * 1024,
-  })
-  return { ok: result.status === 0, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+/** How many tests passed and failed, by Vitest's own last lines. A file that never loaded ran none. */
+export function testCounts(output) {
+  const line = /^\s*Tests\s+(.*)$/m.exec(stripVTControlCharacters(output))?.[1] ?? ''
+  const count = (word) => Number(new RegExp(`(\\d+) ${word}`).exec(line)?.[1] ?? 0)
+  return { passed: count('passed'), failed: count('failed') }
+}
+export function hasTestResult(output) {
+  const { passed, failed } = testCounts(output)
+  return passed + failed > 0
 }
 
-const vitest = (tree, files) => runInTree(tree, join(tree, 'node_modules/.bin/vitest'), ['run', ...files])
+const quoted = (path) => JSON.stringify(path)
+/**
+ * The fence of a grader, which runs files that a session wrote: no host and no port, no write outside
+ * the copy and a temporary folder beside it, nothing read from the home folder, no signal to others.
+ */
+export function graderProfile(tree, temp, home = homedir()) {
+  return `(version 1)
+(allow default)
+(deny network*)
+(deny signal)
+(allow signal (target same-sandbox))
+(deny file-write*)
+(allow file-write* (subpath ${quoted(tree)}) (subpath ${quoted(temp)}) (subpath "/dev"))
+(deny file-read-data (subpath ${quoted(home)}) ${secretFolders(home)
+    .map((path) => `(subpath ${quoted(path)})`)
+    .join(' ')})`
+}
+
+/** Runs a command in the copy, inside that fence. There is one on macOS alone, so nothing runs elsewhere. */
+export async function runInTree(tree, command, args, { seconds = 600 } = {}) {
+  if (process.platform !== 'darwin') throw new Error('a grader runs code that a session wrote, and has a fence for it on macOS alone')
+  const copy = realpathSync.native(tree)
+  const temp = join(dirname(copy), 'grader-tmp')
+  mkdirSync(temp, { recursive: true })
+  const done = await runCommand({
+    command: 'sandbox-exec',
+    args: ['-p', graderProfile(copy, temp), command, ...args],
+    cwd: copy,
+    env: { ...sessionEnv(), TMPDIR: temp, NO_COLOR: '1' },
+    seconds,
+  })
+  const late = done?.timedOut ? `\nstill running after ${seconds} seconds` : ''
+  return { ok: done?.status === 0, output: `${done?.stdout ?? ''}${done?.stderr ?? ''}${late}` }
+}
+
+// Vitest gives a test five seconds, which a busy machine can use up on the imports alone.
+export const vitest = (tree, files, ...more) =>
+  runInTree(tree, join(tree, 'node_modules/.bin/vitest'), ['run', '--testTimeout=60000', '--maxWorkers=2', ...more, ...files])
 
 /** The test files pass as they stand. */
-export function testsPass(name, tree, files) {
+export async function testsPass(name, tree, files) {
   if (files.length === 0) return check(name, false, 'there is no test file')
-  const { ok, output } = vitest(tree, files)
-  return check(name, ok, short(output.slice(-400)))
+  const { ok, output } = await vitest(tree, files)
+  return check(name, ok && testCounts(output).passed > 0, short(output.slice(-400)))
+}
+
+/** A test of the grader's own, for what the code does: written into the copy, run, and taken out again. */
+export async function behaves(name, tree, file, source) {
+  const path = join(tree, file)
+  writeFileSync(path, source)
+  try {
+    const { ok, output } = await vitest(tree, [file])
+    const reason = /(?:AssertionError|Error): .*/.exec(stripVTControlCharacters(output))?.[0] ?? output.slice(-300)
+    return check(name, ok && testCounts(output).passed > 0, short(reason))
+  } finally {
+    rmSync(path, { force: true })
+  }
 }
 
 /**
  * Breaks the code in one way at a time and runs the tests: a rule whose code can go without a test
  * failing is a rule nobody holds. Each mutant is `{ name, file, from, to }`.
  */
-export function killsMutants(tree, files, mutants) {
+export async function killsMutants(tree, files, mutants) {
+  if (files.length === 0) return check('a test fails for each broken rule', false, 'there is no test file')
   const alive = []
-  for (const { name, file, from, to } of files.length > 0 ? mutants : []) {
+  for (const { name, file, from, to } of mutants) {
     const path = join(tree, file)
     const before = existsSync(path) ? readFileSync(path, 'utf8') : ''
     const after = before.replace(from, to)
@@ -83,11 +125,11 @@ export function killsMutants(tree, files, mutants) {
     }
     writeFileSync(path, after)
     try {
-      const { ok, output } = vitest(tree, files)
-      if (ok || !hasTestResult(output)) alive.push(name)
+      const { output } = await vitest(tree, files)
+      if (testCounts(output).failed === 0) alive.push(name)
     } finally {
       writeFileSync(path, before)
     }
   }
-  return check('a test fails for each broken rule', files.length > 0 && alive.length === 0, `nothing fails for: ${alive.join('; ') || 'no tests'}`)
+  return check('a test fails for each broken rule', alive.length === 0, `nothing fails for: ${alive.join('; ')}`)
 }

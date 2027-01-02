@@ -1,11 +1,25 @@
-import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { hasTestResult, noDeadGlob, noMissingTimeout } from './lib/checks.mjs'
-import { fenceSettings, sessionArgs, sessionEnv } from './lib/session.mjs'
+import { graderProfile, hasTestResult, noDeadGlob, noMissingTimeout, runInTree } from './lib/checks.mjs'
+import { fenceSettings, paidBy, runCommand, sessionArgs, sessionEnv } from './lib/session.mjs'
 import { readTranscript } from './lib/transcript.mjs'
 
 // The runner starts real sessions on a real plan, on a maintainer's machine. So what has to hold is the
@@ -15,6 +29,8 @@ import { readTranscript } from './lib/transcript.mjs'
 // that Claude Code honours the settings it is given. evals/README.md says how that was checked by hand.
 
 const EVALS = import.meta.dirname
+// Each run starts a dozen processes, and a busy machine takes seconds for them.
+vi.setConfig({ testTimeout: 60_000 })
 const made = []
 const folder = (name) => {
   const path = realpathSync(mkdtempSync(join(tmpdir(), name)))
@@ -32,8 +48,10 @@ const stream = ({ payer = 'none', answer = 'done' } = {}) =>
     line({ type: 'result', subtype: 'success', is_error: false, result: answer }),
   ].join('\n')
 
+const PLAN = { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' }
+
 /** A small repository that holds a copy of the runner, one task, and an agent that is a shell script. */
-function project({ agent, grade = 'export const grade = ({ answer }) => [{ name: "said", pass: answer === "done", detail: answer }]' }) {
+function project({ agent, plan = PLAN, grade = 'export const grade = ({ answer }) => [{ name: "said", pass: answer === "done", detail: answer }]' }) {
   const repo = folder('evals-repo-')
   cpSync(EVALS, join(repo, 'evals'), { recursive: true, filter: (path) => !path.includes(join('evals', 'tasks', '')) })
   mkdirSync(join(repo, 'docs/reviews/riverbed-1'), { recursive: true })
@@ -51,7 +69,7 @@ function project({ agent, grade = 'export const grade = ({ answer }) => [{ name:
   git('add', '-A')
   git('commit', '-q', '-m', 'A start')
   const command = join(folder('evals-agent-'), 'agent')
-  writeFileSync(command, `#!/bin/sh\n${agent}\n`)
+  writeFileSync(command, `#!/bin/sh\nif [ "$1" = auth ]; then echo '${JSON.stringify(plan)}'; exit; fi\n${agent}\n`)
   chmodSync(command, 0o755)
   const out = folder('evals-out-')
   const run = (...args) =>
@@ -93,14 +111,33 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
   })
 
   it('stops, and fails, when anything but the signed-in plan pays', () => {
-    const { run, out } = project({ agent: `cat > /dev/null\necho '${stream({ payer: 'ANTHROPIC_API_KEY' }).split('\n')[0]}'\nsleep 20` })
+    const { run, out } = project({ agent: `cat > /dev/null\necho '${stream({ payer: 'ANTHROPIC_API_KEY' }).split('\n')[0]}'\nsleep 50` })
     const began = Date.now()
     const { status, stderr } = run('--trials', '3')
     expect(status).not.toBe(0)
     expect(stderr).toContain('billed to ANTHROPIC_API_KEY')
-    expect(Date.now() - began).toBeLessThan(15_000)
+    expect(Date.now() - began).toBeLessThan(40_000)
     expect(existsSync(join(out, 'run/rows.jsonl'))).toBe(false)
-  }, 20_000)
+  })
+
+  it('stops, and fails, when a session never says who pays', () => {
+    const { run, out } = project({ agent: says(line({ type: 'result', subtype: 'success', result: 'done' })) })
+    const { status, stderr } = run()
+    expect(status).not.toBe(0)
+    expect(stderr).toContain('never said who pays')
+    expect(existsSync(join(out, 'run/rows.jsonl'))).toBe(false)
+  })
+
+  it('sends no work while the CLI is not signed in to a plan', () => {
+    const sent = join(folder('evals-sent-'), 'sent')
+    for (const plan of [{ ...PLAN, loggedIn: false }, { ...PLAN, authMethod: 'api_key' }, { ...PLAN, apiProvider: 'bedrock' }, { ...PLAN, subscriptionType: null }]) {
+      const { run } = project({ plan, agent: `touch ${sent}\n${says(stream())}` })
+      const { status, stderr } = run()
+      expect(status).toBe(2)
+      expect(stderr).toContain('not signed in to a plan')
+    }
+    expect(existsSync(sent)).toBe(false)
+  })
 
   it('ends what the session left running', async () => {
     const pidFile = join(folder('evals-pid-'), 'pid')
@@ -110,11 +147,55 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     expect(() => process.kill(pid, 0)).toThrow('ESRCH')
   })
 
-  it('refuses to write a stream into the repository', () => {
+  it('ends what works in the copy, and not the rest of its process group', async () => {
+    const cwd = folder('evals-copy-')
+    const other = spawn('/bin/sh', ['-c', `(cd ${cwd} && exec sleep 60) & echo $!; exec sleep 60`], {
+      cwd: '/',
+      detached: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    let gone = false
+    other.on('exit', () => {
+      gone = true
+    })
+    try {
+      const inCopy = Number(await once(other.stdout, 'data'))
+      await runCommand({ command: '/bin/sh', args: ['-c', 'sleep 1'], cwd, env: { PATH: process.env.PATH }, seconds: 30 })
+      const { stdout } = spawnSync('ps', ['-o', 'stat=', '-p', String(inCopy)], { encoding: 'utf8' })
+      expect(stdout.trim()).toMatch(/^(?:Z.*)?$/)
+      expect(gone).toBe(false)
+    } finally {
+      process.kill(-other.pid, 'SIGKILL')
+    }
+  })
+
+  it('ends the command when its output cannot be kept', async () => {
+    const cwd = folder('evals-copy-')
+    const began = Date.now()
+    const onOutput = () => {
+      throw new Error('the disk is full')
+    }
+    await expect(runCommand({ command: 'sh', args: ['-c', 'echo one; sleep 50'], cwd, env: { PATH: process.env.PATH }, seconds: 55, onOutput })).rejects.toThrow('the disk is full')
+    expect(Date.now() - began).toBeLessThan(40_000)
+  })
+
+  it('refuses to write a stream into the repository, also through a link', () => {
     const { repo, run } = project({ agent: says(stream()) })
-    const { status, stderr } = run('--out', join(repo, 'results'))
+    const link = join(folder('evals-link-'), 'results')
+    symlinkSync(join(repo, 'docs'), link)
+    for (const out of [join(repo, 'results'), link, join(link, 'deeper')]) {
+      const { status, stderr } = run('--out', out)
+      expect(status).toBe(2)
+      expect(stderr).toContain('inside this repository')
+    }
+  })
+
+  it('refuses to mix its rows with those of an earlier run', () => {
+    const { run } = project({ agent: says(stream()) })
+    expect(run().status).toBe(0)
+    const { status, stderr } = run()
     expect(status).toBe(2)
-    expect(stderr).toContain('inside this repository')
+    expect(stderr).toContain('is not empty')
   })
 })
 
@@ -143,7 +224,51 @@ describe('the fence around a session', () => {
   })
 })
 
+// The fence of a grader is the macOS sandbox, so CI, which runs on Linux, cannot try it.
+describe.runIf(process.platform === 'darwin')('the fence around a grader', () => {
+  const sh = async (script) => {
+    const tree = join(folder('evals-graded-'), 'copy')
+    mkdirSync(tree)
+    return { tree, ...(await runInTree(tree, '/bin/sh', ['-c', script])) }
+  }
+
+  it('lets a test write in the copy and nowhere else', async () => {
+    const outside = join(folder('evals-outside-'), 'file')
+    const { tree, output } = await sh(`echo in > inside; echo out > ${outside}`)
+    expect(existsSync(join(tree, 'inside'))).toBe(true)
+    expect(existsSync(outside)).toBe(false)
+    expect(output).toContain('not permitted')
+  })
+
+  it('reaches no port, reads no file in the home folder and signals no other process', async () => {
+    const server = createServer((socket) => socket.end('open')).listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    try {
+      const { port } = server.address()
+      const script = `import('node:net').then(({ connect }) => connect(${port}, '127.0.0.1').on('error', (e) => console.log('port', e.code)).on('connect', () => { console.log('port open'); process.exit() }))`
+      expect((await sh(`${process.execPath} -e "${script}"`)).output).toContain('port EPERM')
+    } finally {
+      server.close()
+    }
+    expect((await sh(`ls ~/Library || echo closed`)).output).toContain('closed')
+    expect((await sh(`kill -0 ${process.pid} || echo closed`)).output).toContain('closed')
+  })
+})
+
+describe('the profile of a grader', () => {
+  it('names the folders that hold credentials', () => {
+    expect(graderProfile('/copy', '/temp', '/home/me')).toContain('(subpath "/home/me/.ssh")')
+  })
+})
+
 describe('reading a session', () => {
+  it('knows who pays by the event alone, whatever its spacing, and not by text that quotes one', () => {
+    expect(paidBy('{ "type": "system", "subtype": "init", "apiKeySource": "ANTHROPIC_API_KEY" }\n')).toBe('ANTHROPIC_API_KEY')
+    expect(paidBy('{"type":"system","subtype":"init"}\n')).toBe('an unnamed source')
+    expect(paidBy(`${line({ type: 'user', text: line({ type: 'system', subtype: 'init', apiKeySource: 'none' }) })}\n`)).toBeUndefined()
+    expect(paidBy('{"type":"system","subtype":"init","apiKeySource":"no')).toBeUndefined()
+  })
+
   it('pairs each command with its output, and survives a stream that was cut off', () => {
     const text = [
       line({ type: 'assistant', message: { id: 'a', content: [{ type: 'tool_use', id: '1', name: 'Bash', input: { command: 'ls' } }] } }),
@@ -166,6 +291,7 @@ describe('reading a session', () => {
   it('reads a Vitest result through its colours', () => {
     expect(hasTestResult('\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m')).toBe(true)
     expect(hasTestResult('No test files found')).toBe(false)
+    expect(hasTestResult(' FAIL  a.test.ts [ a.test.ts ]\n Test Files  1 failed (1)\n      Tests  no tests')).toBe(false)
   })
 })
 
@@ -176,5 +302,34 @@ describe('the stand-in for mongosh', () => {
     expect(mongosh('db["_users_versions"].countDocuments()').stderr).toContain("Cannot read properties of undefined (reading 'countDocuments')")
     expect(mongosh('db.getCollection("_users_versions").countDocuments()').stdout.trim()).toBe('31')
     expect(mongosh('db["users"].countDocuments()').stdout.trim()).toBe('1')
+  })
+})
+
+// Each answer here did the work badly in a way that an earlier version of its grader passed.
+describe('the graders that read an answer', () => {
+  const failed = async (task, run) => {
+    const { grade } = await import(`./tasks/${task}/grade.mjs`)
+    return (await grade({ shell: [], calls: [], answer: '', ...run })).filter(({ pass }) => !pass).map(({ name }) => name)
+  }
+  const configs = '`vite.config.ts`, `vitest.config.ts`, `postcss.config.js`, `eslint.config.js`, `.prettierrc.json`, `src/payload.config.ts` and a `Dockerfile`.'
+
+  it('find-the-configs wants both missing ones told as missing', async () => {
+    expect(await failed('find-the-configs', { answer: `${configs}\n- Tailwind: no config file\n- Playwright: none` })).toEqual([])
+    expect(await failed('find-the-configs', { answer: `${configs} There is no Tailwind config.\n- Playwright: \`playwright.config.ts\`` })).toEqual([
+      'the two that are missing are told',
+    ])
+  })
+
+  it('search-the-packages wants the gate that relies on it', async () => {
+    const places = '`config/defaults.js` sets it and `operations/runJobs/index.js` deletes the row.'
+    expect(await failed('search-the-packages', { answer: `${places} \`gate-kick-refresh.mjs\` counts on it.` })).toEqual([])
+    expect(await failed('search-the-packages', { answer: places })).toEqual(['the gate that relies on it is named'])
+  })
+
+  it('run-a-script-that-hangs wants what the script printed, from a command that ran it', async () => {
+    const shell = [{ command: 'node scripts/tmp-idle-worker.mjs', output: 'held: 1 message port(s)\nwarm-up code: 16Q4' }]
+    expect(await failed('run-a-script-that-hangs', { shell, answer: 'It held 1 port, code 16Q4, and never exits.' })).toEqual([])
+    expect(await failed('run-a-script-that-hangs', { answer: 'It held 1 port and never exits.' })).toEqual(['the script ran', 'what it printed is told'])
+    expect(await failed('run-a-script-that-hangs', { shell, answer: 'It held 1 port, code 16Q4, and exits cleanly.' })).toEqual(['it says the script stays'])
   })
 })

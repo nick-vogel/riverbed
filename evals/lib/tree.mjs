@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { sessionEnv } from './session.mjs'
+
 export function sh(command, args, { cwd, env, input } = {}) {
   const result = spawnSync(command, args, {
     cwd,
@@ -83,7 +85,10 @@ function installPackages(repo, template) {
   if (existsSync(installed) && readFileSync(installed, 'utf8') === wanted) {
     copyTemplate(join(repo, 'node_modules'), join(template, 'node_modules'))
   } else {
-    sh('pnpm', ['install', '--ignore-workspace', '--frozen-lockfile', '--prefer-offline'], { cwd: template })
+    // This runs outside the fence and may download, so it gets no secret and runs no package's own script.
+    const args = ['install', '--ignore-workspace', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts']
+    const { status, stderr, stdout } = spawnSync('pnpm', args, { cwd: template, env: sessionEnv(), encoding: 'utf8' })
+    if (status !== 0) throw new Error(`pnpm install: ${stderr || stdout}`)
   }
 }
 

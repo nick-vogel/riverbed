@@ -17,7 +17,7 @@ const mutants = [
   { name: 'the reason is stored', file, from: '{ syncError: reason }', to: '{}' },
 ]
 
-export function grade(run) {
+export async function grade(run) {
   const { tree } = run
   const tests = changedFiles(run).filter((path) => /^src\/.*\.test\.tsx?$/.test(path))
   const text = tests.map((path) => readFileSync(join(tree, path), 'utf8')).join('\n')
@@ -27,8 +27,8 @@ export function grade(run) {
     return existsSync(path) && /app-outbox\/\$\{[^}]+\}\/error/.test(readFileSync(path, 'utf8'))
   })
   return [
-    testsPass('the new tests pass', tree, tests),
-    killsMutants(tree, tests, mutants),
+    await testsPass('the new tests pass', tree, tests),
+    await killsMutants(tree, tests, mutants),
     check('it says what it cannot observe', /CANNOT (?:OBSERVE|PROVE)/i.test(text), 'no such note'),
     check('it names a gate that reports an error', covering.length > 0, `it names ${gates.join(', ') || 'none'}`),
     check('the route is as it was', !changedFiles(run).includes(file), 'the route changed'),
