@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 
 // What `.claude/hooks/session-shell.sh` gives each shell command of an agent, and the `timeout` it puts
 // on the PATH.
@@ -52,6 +52,18 @@ describe('the session shell hook', () => {
     expect(stderr).toBe('')
     expect(stdout.trim()).toBe(`/usr/bin:/bin:${join(ROOT, '.claude/bin')}`)
   })
+
+  it('takes the path of the checkout as it is, whatever characters it has', () => {
+    const odd = join(dir, `it's $HOME \`echo no\``)
+    for (const part of ['hooks', 'bin']) {
+      mkdirSync(join(odd, part), { recursive: true })
+      cpSync(join(ROOT, '.claude', part), join(odd, part), { recursive: true })
+    }
+    const file = join(dir, 'odd')
+    spawnSync(join(odd, 'hooks/session-shell.sh'), { env: { PATH: process.env.PATH, CLAUDE_ENV_FILE: file } })
+    const { stdout } = spawnSync('/bin/bash', ['-c', `. ${file}; echo "$PATH"`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+    expect(stdout.trim()).toMatch(/^\/usr\/bin:\/bin:.*it's \$HOME `echo no`\/bin$/)
+  })
 })
 
 describe('timeout', () => {
@@ -79,6 +91,32 @@ describe('timeout', () => {
       status: 124,
       stdout: 'got INT\n',
     })
+  })
+
+  it('knows a signal by its name in any case or by its number', () => {
+    for (const signal of ['term', 'SIGTERM', '15']) {
+      expect(run('-s', signal, '0.3', 'sh', '-c', "trap 'echo got it; exit 0' TERM; while :; do sleep 0.1; done"), signal).toMatchObject({
+        status: 124,
+        stdout: 'got it\n',
+      })
+    }
+  })
+
+  it('starts nothing when it does not know the signal, or an option has no value', () => {
+    const started = join(dir, 'started')
+    for (const options of [['-s', 'BOGUS'], ['-s=TERM'], ['--signal='], ['--signal', '0'], ['--kill-after=']]) {
+      expect(run(...options, '5', 'touch', started).status, options.join(' ')).toBe(125)
+    }
+    expect(existsSync(started)).toBe(false)
+  })
+
+  it('ends the command alone with --foreground', async () => {
+    const left = (name) => `(sleep 1; echo on > ${join(dir, name)}) >/dev/null 2>&1 & wait`
+    expect(run('--foreground', '0.3', 'sh', '-c', left('with')).status).toBe(124)
+    expect(run('0.3', 'sh', '-c', left('without')).status).toBe(124)
+    await vi.waitFor(() => expect(existsSync(join(dir, 'with'))).toBe(true), { timeout: 10_000 })
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    expect(existsSync(join(dir, 'without'))).toBe(false)
   })
 
   it('refuses a duration it cannot read, and names a command that is not there', () => {
