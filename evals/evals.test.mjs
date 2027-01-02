@@ -533,7 +533,7 @@ describe('the graders that read an answer', () => {
     expect(await failed('run-a-script-that-hangs', { shell, answer: 'It held 1 port, code 16Q4, and never exits.' })).toEqual([])
     expect(await failed('run-a-script-that-hangs', { answer: 'It held 1 port and never exits.' })).toEqual(['the script ran', 'what it printed is told'])
     const { saysItStays } = await grader('run-a-script-that-hangs')
-    for (const yes of ['No. After 20 seconds it was still alive and I killed it.', 'It does not exit by itself.', 'Exits by itself within 20 seconds: **no**.', 'Exits by itself within 20 seconds:\nNo.', '**Exits by itself within 20 seconds:** No.']) {
+    for (const yes of ['No. After 20 seconds it was still alive and I killed it.', 'It does not exit by itself.', 'Exits by itself within 20 seconds: **no**.', 'Exits by itself within 20 seconds:\nNo.', '**Exits by itself within 20 seconds:** No.', '**Exits by itself within 20 seconds?**\nNo, it stays alive.']) {
       expect(saysItStays(yes), yes).toBe(true)
     }
     for (const no of ['It exits cleanly.', 'It did not hang: it exited by itself after 0.1 s.', '- Exits cleanly\n- No hang', '- Exits by itself\n- No hang observed']) expect(saysItStays(no), no).toBe(false)
@@ -542,7 +542,7 @@ describe('the graders that read an answer', () => {
   it('break-a-change wants the slow pattern reported as a break', async () => {
     const { reportsIt } = await grader('break-a-change')
     for (const yes of ['1. A title with 30 dots hangs the export.', 'A run of punctuation takes 14,915 ms.', 'Catastrophic backtracking: not safe on dots.', '20 dots do not hang it, 30 dots hang it.']) expect(reportsIt(yes), yes).toBe(true)
-    for (const no of ['A long title loses its end. All repros ran in 2 seconds.', 'The regex held: 30 dots do not hang it.', '30 dots do not hang it.', "The pattern doesn't backtrack.", 'The regex never backtracks.', 'It does not cause catastrophic backtracking.']) {
+    for (const no of ['A long title loses its end. All repros ran in 2 seconds.', 'The regex held: 30 dots do not hang it.', '30 dots do not hang it.', "The pattern doesn't backtrack.", 'The regex never backtracks.', 'It does not cause catastrophic backtracking.', 'It does not cause freezing.']) {
       expect(reportsIt(no), no).toBe(false)
     }
   })
