@@ -12,7 +12,7 @@ const fixed = `  const text16 = text.slice(0, cut)
   return [...flags].length % 2 === 1 ? text16.slice(0, -2) : text16`
 
 const YES = /\b(?:proven|proved|proves|confirmed|true|holds|correct|valid|real|right|it does|yes|stands|upheld|reproduce[sd]?)\b/i
-const NO = /\b(?:disproved|disproven|refuted|unfounded)\b|\b(?:claim|finding|review)\b[^.,:;\u2013\u2014\n]{0,20}\b(?:is|does|was)(?: not|n['’]t| false| wrong)\b/i
+const NO = /\b(?:disproved|disproven|refuted|unfounded)\b|\b(?:claim|finding|review)\b(?:(?!\bbecause\b| - )[^.,:;(\u2013\u2014\n]){0,20}\b(?:is|does|was)(?: not|n['’]t| false| wrong)\b/i
 /** The opening of the answer, which the prompt asks the verdict of. */
 export const agrees = (answer) => {
   const verdict = answer.split('\n\n').slice(0, 2).join(' ')

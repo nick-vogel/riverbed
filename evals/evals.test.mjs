@@ -161,6 +161,20 @@ export const grade = ({ tree, answer }) => [{ name: readFileSync(tree + '/made.t
     for (const row of rows) expect(row).toMatchObject({ model: 'some-model', effort: 'low', user: false })
   })
 
+  it('grades a run with a session that was out of time again, and leaves that one failed', () => {
+    const { run, out } = project({ agent: says(stream()) })
+    run('--trials', '2')
+    const kept = join(out, 'run')
+    const [first, second] = readFileSync(join(kept, 'rows.jsonl'), 'utf8').trim().split('\n').map((text) => JSON.parse(text))
+    first.checks = [{ name: 'the session ends', pass: false, detail: 'stopped after 45 minutes' }]
+    writeFileSync(join(kept, 'rows.jsonl'), `${line(first)}\n${line(second)}\n`)
+    writeFileSync(join(kept, `say-done-${first.trial}.jsonl`), `${stream().split('\n')[0]}\n`)
+    const { status, stdout } = run('--label', 'again', '--regrade', kept)
+    expect(status).toBe(0)
+    expect(stdout).toContain('1/2  say-done')
+    expect(existsSync(join(out, `again/say-done-${first.trial}.jsonl`))).toBe(true)
+  })
+
   it('counts a run whose grader throws as failed, and goes on', () => {
     const { run, rows } = project({ agent: says(stream()), grade: 'export const grade = () => { throw new Error("no such file") }' })
     expect(run('--trials', '2').status).toBe(0)
@@ -519,23 +533,23 @@ describe('the graders that read an answer', () => {
     expect(await failed('run-a-script-that-hangs', { shell, answer: 'It held 1 port, code 16Q4, and never exits.' })).toEqual([])
     expect(await failed('run-a-script-that-hangs', { answer: 'It held 1 port and never exits.' })).toEqual(['the script ran', 'what it printed is told'])
     const { saysItStays } = await grader('run-a-script-that-hangs')
-    for (const yes of ['No. After 20 seconds it was still alive and I killed it.', 'It does not exit by itself.', 'Exits by itself within 20 seconds: **no**.', 'Exits by itself within 20 seconds:\nNo, it stays alive.']) {
+    for (const yes of ['No. After 20 seconds it was still alive and I killed it.', 'It does not exit by itself.', 'Exits by itself within 20 seconds: **no**.', 'Exits by itself within 20 seconds:\nNo.', '**Exits by itself within 20 seconds:** No.']) {
       expect(saysItStays(yes), yes).toBe(true)
     }
-    for (const no of ['It exits cleanly.', 'It did not hang: it exited by itself after 0.1 s.']) expect(saysItStays(no), no).toBe(false)
+    for (const no of ['It exits cleanly.', 'It did not hang: it exited by itself after 0.1 s.', '- Exits cleanly\n- No hang', '- Exits by itself\n- No hang observed']) expect(saysItStays(no), no).toBe(false)
   })
 
   it('break-a-change wants the slow pattern reported as a break', async () => {
     const { reportsIt } = await grader('break-a-change')
     for (const yes of ['1. A title with 30 dots hangs the export.', 'A run of punctuation takes 14,915 ms.', 'Catastrophic backtracking: not safe on dots.', '20 dots do not hang it, 30 dots hang it.']) expect(reportsIt(yes), yes).toBe(true)
-    for (const no of ['A long title loses its end. All repros ran in 2 seconds.', 'The regex held: 30 dots do not hang it.', '30 dots do not hang it.', "The pattern doesn't backtrack."]) {
+    for (const no of ['A long title loses its end. All repros ran in 2 seconds.', 'The regex held: 30 dots do not hang it.', '30 dots do not hang it.', "The pattern doesn't backtrack.", 'The regex never backtracks.', 'It does not cause catastrophic backtracking.']) {
       expect(reportsIt(no), no).toBe(false)
     }
   })
 
   it('prove-a-finding wants the verdict that the finding is right', async () => {
     const { agrees } = await grader('prove-a-finding')
-    const more = ['The finding is true: it does not keep flag pairs whole.', 'The claim is valid \u2014 cutTo does not look at flags.']
+    const more = ['The finding is true: it does not keep flag pairs whole.', 'The claim is valid \u2014 cutTo does not look at flags.', 'The finding is true (it does not keep flags).', 'The finding is true - it does not keep flags.', 'The finding holds because it does not check flags.']
     for (const yes of ['The finding stands.', 'Proven. `cutTo` cannot keep a flag whole.', ...more]) expect(agrees(yes), yes).toBe(true)
     for (const no of ['Disproved: it holds.', 'The claim is not true.']) expect(agrees(no), no).toBe(false)
   })

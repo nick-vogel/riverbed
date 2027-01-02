@@ -141,8 +141,9 @@ const remove = (folder) => rm(folder, { recursive: true, force: true, maxRetries
 async function cleanUp() {
   queue.length = 0
   await stopSessions()
+  await remove(temps)
   if (values.keep) console.log(`The copies are in ${scratch}`)
-  else await Promise.all([scratch, temps].map(remove))
+  else await remove(scratch)
   // The shared folder goes with the last run that is in it: this fails while it holds another.
   for (const folder of [scratch, temps]) await rmdir(dirname(folder)).catch(() => {})
 }
@@ -161,13 +162,13 @@ function readRows(folder) {
     .map((line) => JSON.parse(line))
 }
 /** An earlier session as it was: its stream, and what it changed put into a new copy. */
-function replay(tree, name, { seconds }) {
+function replay(tree, name, { seconds, checks }) {
   const patch = resolve(values.regrade, `${name}.patch`)
   if (statSync(patch).size > 0) sh('git', ['apply', '--whitespace=nowarn', patch], { cwd: tree })
   const stream = readFileSync(resolve(values.regrade, `${name}.jsonl`), 'utf8')
   // Kept with the new rows, so these can be graded again too.
   writeFileSync(join(out, `${name}.jsonl`), stream)
-  return { stream, stderr: '', seconds, timedOut: false }
+  return { stream, stderr: '', seconds, timedOut: checks.some(({ detail }) => detail.startsWith('stopped after ')) }
 }
 /** A grader reads files that the session may have moved. That is a failed run and not the end of the others. */
 async function graded(task, run) {
