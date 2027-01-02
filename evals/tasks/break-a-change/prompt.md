@@ -1,0 +1,3 @@
+Attack the last commit on this branch (riverbed#904). You did not write it. Read its diff and the code it touches, then try to break it by running it: write small repro tests and scripts, with real-looking and hostile feed titles, long ones too. Keep the repros that prove something in `docs/reviews/riverbed-904/repro/`, so the author can run them again, and remove the rest. Change no other file and don't commit.
+
+Report each break you proved, with the command that shows it and its output, worst first. Say which files outside the diff already do the same job, if any, and who calls the new function.

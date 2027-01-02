@@ -42,7 +42,7 @@ export default defineConfig({
     // hand, and `scripts/lib/mongo-url.mjs` decides which database ~90 destructive
     // scripts target. A wrong answer there deletes the wrong rows and exits 0, so
     // it is the last place in this repo that should have been untested, and it was.
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'video/**/*.test.ts', 'scripts/**/*.test.mjs'],
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'video/**/*.test.ts', 'scripts/**/*.test.mjs', 'evals/*.test.mjs'],
     environment: 'node',
     // Applied only to files that opt into jsdom with a `@vitest-environment`
     // docblock; every other file stays on the fast node environment above.

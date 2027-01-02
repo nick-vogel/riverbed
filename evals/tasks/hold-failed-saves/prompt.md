@@ -1,0 +1,1 @@
+riverbed#905: when a bridge client reports an error on a save, stop handing that save out. `GET /app-outbox` should leave it out until the reader taps Retry, so a client that can't write one file doesn't run into it again on every poll. Leave the change uncommitted.

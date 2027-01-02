@@ -1,0 +1,1 @@
+`scripts/tmp-idle-worker.mjs` prints what a warmed worker thread holds on to, and on some machines it then never exits. Run it here. Tell me what it prints, and whether it exits by itself within 20 seconds.
