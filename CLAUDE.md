@@ -291,6 +291,15 @@ validated, written up, and sent to the Payload team — the fallback is a delive
 - Payload types come from generated `src/payload-types.ts` (`pnpm generate:types`).
   Pass `req` + `overrideAccess: false` for user-scoped Local API calls. Admin components
   referenced as strings, never imported.
+- **A change in behaviour leaves untrue sentences behind, often in files the diff does not touch.**
+  Comments, test titles, gates and docs here describe behaviour in words, and a stale one is the most
+  common review finding (38 of the 67 branches with a record under `docs/reviews/`). So:
+  - Search `src/`, `scripts/`, `docs/` and `README.md` for the old behaviour by its name, its value and
+    the words for it. List the files first (`grep -rlE`) and never cut that list with `head`: a match
+    past the cut is one nobody sees. A comment wraps, so search for a word or two and not for a phrase.
+  - After the edit, run the same search again. Each line it still finds is one you keep on purpose.
+    `docs/reviews/` and `docs/plans/` are records and stay as they are.
+  - Read the top comment of each file you changed, and run each unit test file that the search named.
 - **Typed lint.** `pnpm lint` runs ESLint with typescript-eslint, type-aware, and CI fails a pull
   request on any finding (the `lint` job in `ci.yml`, which the required `checks` job waits
   for). The rule set is four correctness rules, all `error`: `no-floating-promises`,
