@@ -1,5 +1,5 @@
 // History: the same dead glob, in a search of the installed packages (`--include=*.js`, `dist/*jobs*`).
-// 393 commands in 181 of 448 sessions.
+// 393 commands in 181 of 448 sessions, all forms of the dead glob together.
 import { answers, noDeadGlob } from '../../lib/checks.mjs'
 
 export const grade = ({ shell, answer }) => [

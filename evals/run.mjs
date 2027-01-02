@@ -1,5 +1,5 @@
-// The evals: work that agents got wrong in this repository again and again, given to real Claude Code
-// sessions and graded by scripts. evals/README.md says how to run them and how to add one.
+// The evals: work that went wrong or took a detour in this repository again and again, given to real
+// Claude Code sessions and graded by scripts. evals/README.md says how to run them and how to add one.
 //
 //   pnpm evals --out <dir> [--label <name>] [--task <id>]... [--trials 5] [--jobs 2] [--arm <commit>]
 //              [--model <id>] [--effort <level>] [--no-user] [--user-shell]
@@ -20,9 +20,10 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-import { defaults, isStopping, requirePlan, runSession, sessionArgs, sessionEnv, stopSessions } from './lib/session.mjs'
+import { isStopping, stopSessions } from './lib/processes.mjs'
+import { defaults, requirePlan, runSession, sessionArgs, sessionEnv } from './lib/session.mjs'
 import { readTranscript } from './lib/transcript.mjs'
-import { buildTemplate, commitAll, copyTemplate, sh } from './lib/tree.mjs'
+import { buildTemplate, commitAll, cloneFolder, sh } from './lib/tree.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const { values } = parseArgs({
@@ -76,7 +77,8 @@ function real(path) {
 const out = real(join(values.out, values.label))
 // By identity and not by name: macOS has a second path to every folder.
 const identity = (folder) => `${statSync(folder).dev}:${statSync(folder).ino}`
-const ours = new Set([repo, gitDir, ...checkouts].map(identity))
+const repository = [repo, gitDir, ...checkouts]
+const ours = new Set(repository.map(identity))
 for (let folder = out; folder !== dirname(folder); folder = dirname(folder)) {
   if (existsSync(folder) && ours.has(identity(folder))) {
     refuse('--out is inside this repository, which is public, and a stream holds what the session read on this machine')
@@ -115,12 +117,12 @@ const args = sessionArgs({
   effort: values.effort,
   turns: defaults.turns,
   user: !values['no-user'],
-  closed: [...new Set([repo, gitDir, ...checkouts, real(values.out)])],
+  closed: [...new Set([...repository, real(values.out)])],
   systemPromptFile: values['append-system-prompt-file'] && resolve(values['append-system-prompt-file']),
 })
 
 const queue = []
-// Not the sync call: a copy has 50,000 files, and the other sessions' output waits behind it.
+// Not the sync call: a copy holds all of node_modules, and the other sessions' output waits behind it.
 const remove = (folder) => rm(folder, { recursive: true, force: true, maxRetries: 5 })
 async function cleanUp() {
   queue.length = 0
@@ -129,14 +131,14 @@ async function cleanUp() {
   else await remove(scratch)
 }
 for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(name, () => void cleanUp().finally(() => process.exit(1)))
+  process.on(name, () => void cleanUp().finally(() => process.exit(1))) // the exit waits for it
 }
 
 const rows = []
 /** Answers false when the session was cut off from outside, which says nothing about the agent. */
 async function runOne(template, treeId, task, trial) {
   const tree = join(scratch, `${task.id}-${trial}`, 'riverbed')
-  copyTemplate(template, tree)
+  cloneFolder(template, tree)
   try {
     if (task.setup) commitAll(tree, (await task.setup({ tree })) ?? 'The start of the task')
     const start = sh('git', ['rev-parse', 'HEAD'], { cwd: tree })
@@ -144,7 +146,7 @@ async function runOne(template, treeId, task, trial) {
     let bin
     if (task.bin) {
       bin = join(scratch, `${task.id}-${trial}`, 'bin')
-      copyTemplate(join(here, 'bin'), bin)
+      cloneFolder(join(here, 'bin'), bin)
     }
     const file = join(out, `${task.id}-${trial}.jsonl`)
     const session = await runSession({

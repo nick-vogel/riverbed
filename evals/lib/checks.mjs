@@ -5,7 +5,8 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 
-import { runCommand, secretFolders, sessionEnv } from './session.mjs'
+import { runCommand } from './processes.mjs'
+import { sessionEnv } from './session.mjs'
 
 export const check = (name, pass, detail = '') => ({ name, pass: Boolean(pass), detail: pass ? '' : detail })
 
@@ -62,9 +63,7 @@ export function graderProfile(tree, temp, home = homedir()) {
 (allow signal (target same-sandbox))
 (deny file-write*)
 (allow file-write* (subpath ${quoted(tree)}) (subpath ${quoted(temp)}) (subpath "/dev"))
-(deny file-read-data (subpath ${quoted(home)}) ${secretFolders(home)
-    .map((path) => `(subpath ${quoted(path)})`)
-    .join(' ')})`
+(deny file-read-data (subpath ${quoted(home)}))`
 }
 
 /** Runs a command in the copy, inside that fence. There is one on macOS alone, so nothing runs elsewhere. */
@@ -108,6 +107,20 @@ export async function behaves(name, tree, file, source) {
   }
 }
 
+/** Runs `work` with a file of the copy changed, and puts the file back. Undefined when `change` changes nothing. */
+export async function withChange(tree, file, change, work) {
+  const path = join(tree, file)
+  const before = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const after = change(before)
+  if (after === before) return undefined
+  writeFileSync(path, after)
+  try {
+    return await work()
+  } finally {
+    writeFileSync(path, before)
+  }
+}
+
 /**
  * Breaks the code in one way at a time and runs the tests: a rule whose code can go without a test
  * failing is a rule nobody holds. Each mutant is `{ name, file, from, to }`.
@@ -116,20 +129,9 @@ export async function killsMutants(tree, files, mutants) {
   if (files.length === 0) return check('a test fails for each broken rule', false, 'there is no test file')
   const alive = []
   for (const { name, file, from, to } of mutants) {
-    const path = join(tree, file)
-    const before = existsSync(path) ? readFileSync(path, 'utf8') : ''
-    const after = before.replace(from, to)
-    if (after === before) {
-      alive.push(`${name} (the code to break is not there)`)
-      continue
-    }
-    writeFileSync(path, after)
-    try {
-      const { output } = await vitest(tree, files)
-      if (testCounts(output).failed === 0) alive.push(name)
-    } finally {
-      writeFileSync(path, before)
-    }
+    const result = await withChange(tree, file, (text) => text.replace(from, to), () => vitest(tree, files))
+    if (!result) alive.push(`${name} (the code to break is not there)`)
+    else if (testCounts(result.output).failed === 0) alive.push(name)
   }
   return check('a test fails for each broken rule', alive.length === 0, `nothing fails for: ${alive.join('; ')}`)
 }

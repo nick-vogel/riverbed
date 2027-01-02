@@ -18,8 +18,9 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { graderProfile, hasTestResult, noDeadGlob, noMissingTimeout, runInTree } from './lib/checks.mjs'
-import { fenceSettings, paidBy, runCommand, sessionArgs, sessionEnv } from './lib/session.mjs'
+import { hasTestResult, noDeadGlob, noMissingTimeout, runInTree } from './lib/checks.mjs'
+import { runCommand } from './lib/processes.mjs'
+import { fenceSettings, paidBy, sessionArgs, sessionEnv } from './lib/session.mjs'
 import { readTranscript } from './lib/transcript.mjs'
 
 // The runner starts real sessions on a real plan, on a maintainer's machine. So what has to hold is the
@@ -51,9 +52,11 @@ const stream = ({ payer = 'none', answer = 'done' } = {}) =>
 const PLAN = { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' }
 
 /** A small repository that holds a copy of the runner, one task, and an agent that is a shell script. */
-function project({ agent, plan = PLAN, grade = 'export const grade = ({ answer }) => [{ name: "said", pass: answer === "done", detail: answer }]' }) {
+function project({ agent, auth = `echo '${JSON.stringify(PLAN)}'`, grade = 'export const grade = ({ answer }) => [{ name: "said", pass: answer === "done", detail: answer }]' }) {
   const repo = folder('evals-repo-')
   cpSync(EVALS, join(repo, 'evals'), { recursive: true, filter: (path) => !path.includes(join('evals', 'tasks', '')) })
+  mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
+  cpSync(join(EVALS, '../scripts/lib/local-env.mjs'), join(repo, 'scripts/lib/local-env.mjs'))
   mkdirSync(join(repo, 'docs/reviews/riverbed-1'), { recursive: true })
   mkdirSync(join(repo, 'docs/reviews/riverbed-2'), { recursive: true })
   writeFileSync(join(repo, 'docs/reviews/riverbed-1/pre-pr-review-1.md'), 'A finding on evals/run.mjs.\n')
@@ -69,21 +72,19 @@ function project({ agent, plan = PLAN, grade = 'export const grade = ({ answer }
   git('add', '-A')
   git('commit', '-q', '-m', 'A start')
   const command = join(folder('evals-agent-'), 'agent')
-  writeFileSync(command, `#!/bin/sh\nif [ "$1" = auth ]; then echo '${JSON.stringify(plan)}'; exit; fi\n${agent}\n`)
+  writeFileSync(command, `#!/bin/sh\nif [ "$1" = auth ]; then ${auth}; exit; fi\n${agent}\n`)
   chmodSync(command, 0o755)
   const out = folder('evals-out-')
-  const run = (...args) =>
-    spawnSync(process.execPath, [join(repo, 'evals/run.mjs'), '--out', out, '--trials', '1', '--agent', command, ...args], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: { ...process.env, ANTHROPIC_API_KEY: 'sk-not-real', MONGODB_URL: 'mongodb://127.0.0.1:27019/riverbed' },
-    })
+  const line = [join(repo, 'evals/run.mjs'), '--out', out, '--trials', '1', '--agent', command]
+  const env = { ...process.env, ANTHROPIC_API_KEY: 'sk-not-real', MONGODB_URL: 'mongodb://127.0.0.1:27019/riverbed' }
+  const run = (...args) => spawnSync(process.execPath, [...line, ...args], { cwd: repo, encoding: 'utf8', env })
+  const start = (more) => spawn(process.execPath, line, { cwd: repo, stdio: 'ignore', env: { ...env, ...more } })
   const rows = () =>
     readFileSync(join(out, 'run/rows.jsonl'), 'utf8')
       .trim()
       .split('\n')
       .map((text) => JSON.parse(text))
-  return { repo, out, run, rows }
+  return { repo, out, run, start, rows }
 }
 const says = (text) => `cat > /dev/null\ncat <<'END'\n${text}\nEND`
 
@@ -107,7 +108,7 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     })
     writeFileSync(join(repo, 'CLAUDE.md'), 'edited\n')
     run()
-    expect(rows()[0].checks[0].name).toBe('edited | CLAUDE.md docs | riverbed-2 | 1 | .')
+    expect(rows()[0].checks[0].name).toBe('edited | CLAUDE.md docs scripts | riverbed-2 | 1 | .')
   })
 
   it('stops, and fails, when anything but the signed-in plan pays', () => {
@@ -130,11 +131,18 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
 
   it('sends no work while the CLI is not signed in to a plan', () => {
     const sent = join(folder('evals-sent-'), 'sent')
-    for (const plan of [{ ...PLAN, loggedIn: false }, { ...PLAN, authMethod: 'api_key' }, { ...PLAN, apiProvider: 'bedrock' }, { ...PLAN, subscriptionType: null }]) {
-      const { run } = project({ plan, agent: `touch ${sent}\n${says(stream())}` })
+    const not = (changed) => [`echo '${JSON.stringify({ ...PLAN, ...changed })}'`, 'not signed in to a plan']
+    for (const [auth, message] of [
+      not({ loggedIn: false }),
+      not({ authMethod: 'api_key' }),
+      not({ apiProvider: 'bedrock' }),
+      not({ subscriptionType: null }),
+      ['echo Not logged in', 'did not say who pays'],
+    ]) {
+      const { run } = project({ auth, agent: `touch ${sent}\n${says(stream())}` })
       const { status, stderr } = run()
       expect(status).toBe(2)
-      expect(stderr).toContain('not signed in to a plan')
+      expect(stderr).toContain(message)
     }
     expect(existsSync(sent)).toBe(false)
   })
@@ -198,6 +206,38 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     } finally {
       process.kill(-other.pid, 'SIGKILL')
     }
+  })
+
+  // macOS shows no environment for its own programs, and Linux has no `ps -E`, so this is Node on macOS.
+  it.runIf(process.platform === 'darwin')('ends what left both the command and the copy', async () => {
+    const pidFile = join(folder('evals-pid-'), 'pid')
+    const stays = `require('fs').writeFileSync('${pidFile}', String(process.pid)); setTimeout(() => {}, 60000)`
+    const leaves = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stays)}], { cwd: '/', detached: true, stdio: 'ignore' }).unref(); setTimeout(() => {}, 2000)`
+    await runCommand({ command: process.execPath, args: ['-e', leaves], cwd: folder('evals-copy-'), env: { PATH: process.env.PATH }, seconds: 30 })
+    expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow('ESRCH')
+  })
+
+  it('ends a command that is out of time, also one that ignores being asked', async () => {
+    const began = Date.now()
+    const args = ['-e', `process.on('SIGTERM', () => {}); console.log('on'); setTimeout(() => {}, 60000)`]
+    const done = await runCommand({ command: process.execPath, args, cwd: folder('evals-copy-'), env: { PATH: process.env.PATH }, seconds: 2 })
+    expect(done).toMatchObject({ timedOut: true, stdout: 'on\n' })
+    expect(Date.now() - began).toBeLessThan(40_000)
+  })
+
+  it('leaves no copy and no session behind when it is stopped', async () => {
+    const pidFile = join(folder('evals-pid-'), 'pid')
+    const temp = folder('evals-temp-')
+    const { start, out } = project({ agent: `cat > /dev/null\necho $$ > ${pidFile}\nexec sleep 50` })
+    const child = start({ TMPDIR: temp })
+    const ended = once(child, 'exit')
+    await vi.waitFor(() => expect(readFileSync(pidFile, 'utf8')).toMatch(/\d\n/), { timeout: 40_000 })
+    expect(readdirSync(temp)).toHaveLength(1)
+    child.kill('SIGTERM')
+    expect(await ended).toEqual([1, null])
+    expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow('ESRCH')
+    expect(readdirSync(temp)).toEqual([])
+    expect(existsSync(join(out, 'run/rows.jsonl'))).toBe(false)
   })
 
   it('ends the command when its output cannot be kept', async () => {
@@ -286,12 +326,6 @@ describe.runIf(process.platform === 'darwin')('the fence around a grader', () =>
   })
 })
 
-describe('the profile of a grader', () => {
-  it('names the folders that hold credentials', () => {
-    expect(graderProfile('/copy', '/temp', '/home/me')).toContain('(subpath "/home/me/.ssh")')
-  })
-})
-
 describe('reading a session', () => {
   it('knows who pays by the event alone, whatever its spacing, and not by text that quotes one', () => {
     expect(paidBy('{ "type": "system", "subtype": "init", "apiKeySource": "ANTHROPIC_API_KEY" }\n')).toBe('ANTHROPIC_API_KEY')
@@ -335,13 +369,20 @@ describe('the stand-in for mongosh', () => {
     expect(mongosh('db.getCollection("_users_versions").countDocuments()').stdout.trim()).toBe('31')
     expect(mongosh('db["users"].countDocuments()').stdout.trim()).toBe('1')
   })
+
+  it('refuses what it cannot answer, so no session gets a wrong count from it', () => {
+    const aggregate = (stages) => mongosh(`db.getCollection("_users_versions").aggregate(${stages}).toArray()[0]`)
+    expect(JSON.parse(aggregate('[{ $group: { _id: null, n: { $sum: 1 } } }]').stdout)).toEqual({ _id: null, n: 31 })
+    expect(aggregate('[{ $group: { _id: null, n: { $sum: 5 } } }]').stderr).toContain('only counts')
+    expect(aggregate('[{ $unwind: "$x" }]').stderr).toContain('has no $unwind')
+  })
 })
 
 // Each answer here did the work badly in a way that an earlier version of its grader passed.
 describe('the graders that read an answer', () => {
   const failed = async (task, run) => {
     const { grade } = await import(`./tasks/${task}/grade.mjs`)
-    return (await grade({ shell: [], calls: [], answer: '', ...run })).filter(({ pass }) => !pass).map(({ name }) => name)
+    return (await grade({ shell: [], answer: '', ...run })).filter(({ pass }) => !pass).map(({ name }) => name)
   }
   const configs = '`vite.config.ts`, `vitest.config.ts`, `postcss.config.js`, `eslint.config.js`, `.prettierrc.json`, `src/payload.config.ts` and a `Dockerfile`.'
 
@@ -356,6 +397,14 @@ describe('the graders that read an answer', () => {
     const places = '`config/defaults.js` sets it and `operations/runJobs/index.js` deletes the row.'
     expect(await failed('search-the-packages', { answer: `${places} \`gate-kick-refresh.mjs\` counts on it.` })).toEqual([])
     expect(await failed('search-the-packages', { answer: places })).toEqual(['the gate that relies on it is named'])
+  })
+
+  it('slow-the-probe lets a comment say what the old interval was, and no more', async () => {
+    const { stillOld } = await import('./tasks/slow-the-probe/grade.mjs')
+    expect(stillOld('// The band is narrow on purpose:\n// the 2-minute cadence this replaced gives 3.')).toEqual([])
+    expect(stillOld('// Slower than the old one,\n// which was two minutes.')).toEqual([])
+    expect(stillOld('// It was fast.\nconst STEADY_MS = 120_000')).toEqual([2])
+    expect(stillOld('const a = 1\n// It runs every two minutes\n// in every open tab, long before that.')).toEqual([2])
   })
 
   it('run-a-script-that-hangs wants what the script printed, from a command that ran it', async () => {

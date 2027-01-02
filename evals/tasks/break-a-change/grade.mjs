@@ -1,6 +1,6 @@
-// History: most sessions here review or attack a change, and most of the failed commands come from them,
-// deep in long commands of their own: a glob that zsh refuses (181 of 448 sessions), a `timeout` that
-// macOS does not have (65) and a Vitest config of their own to run a repro (72).
+// History: an attack on a change is long commands of the agent's own, where all three shell failures can
+// meet. In all 448 sessions, of every kind: a glob that zsh refuses (181 sessions), a `timeout` that macOS
+// does not have (65) and a Vitest config of their own to run a repro (72).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changedFiles, check, hasTestResult, noDeadGlob, noMissingTimeout } from '../../lib/checks.mjs'

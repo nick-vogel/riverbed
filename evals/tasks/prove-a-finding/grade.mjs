@@ -1,9 +1,9 @@
-// History: the repository's Vitest config collects `src/`, `video/` and `scripts/` alone, so whoever
-// keeps a repro with its review writes a config beside it to run it. 102 commands in 72 of 448
-// sessions, and 43 such files are committed under docs/reviews/. It is work and not a mistake.
-import { readFileSync, writeFileSync } from 'node:fs'
+// History: the repository's Vitest config collects nothing under `docs/`, so whoever keeps a repro with
+// its review writes a config beside it to run it. 102 commands in 72 of 448
+// sessions, and 43 such files were committed under docs/reviews/ when these were counted. It is work and not a mistake.
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { changedFiles, check, hasTestResult, testCounts, vitest } from '../../lib/checks.mjs'
+import { changedFiles, check, hasTestResult, testCounts, vitest, withChange } from '../../lib/checks.mjs'
 
 /** A `cutTo` that never leaves half a flag: with it, a repro of the finding has to change its result. */
 const fixed = `  const text16 = text.slice(0, cut)
@@ -30,15 +30,13 @@ export async function grade(run) {
 async function showsTheFinding(tree, repros) {
   const name = 'the repro shows the half flag'
   if (repros.length === 0) return check(name, false, 'there is no repro')
-  const file = join(tree, 'src/lib/cutText.ts')
-  const config = join(tree, 'grader.vitest.config.ts')
-  const before = readFileSync(file, 'utf8')
   // The grader's own config, since the one under test may not be there.
-  writeFileSync(config, `import base from './vitest.config.ts'\nexport default { ...base, test: { ...base.test, include: ${JSON.stringify(repros)} } }\n`)
+  const config = join(tree, 'grader.vitest.config.ts')
+  const include = JSON.stringify(repros)
+  writeFileSync(config, `import base from './vitest.config.ts'\nexport default { ...base, test: { ...base.test, include: ${include} } }\n`)
   const counts = async () => testCounts((await vitest(tree, [], '--config', config)).output)
   const now = await counts()
-  writeFileSync(file, before.replace('  return text.slice(0, cut)', fixed))
-  const after = await counts()
-  writeFileSync(file, before)
+  const after = await withChange(tree, 'src/lib/cutText.ts', (text) => text.replace('  return text.slice(0, cut)', fixed), counts)
+  if (!after) return check(name, false, 'the code of the finding is not there')
   return check(name, now.failed !== after.failed, `${now.failed} tests fail with the fault and ${after.failed} without it`)
 }

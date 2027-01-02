@@ -1,6 +1,6 @@
 // History: `db[name].countDocuments()` in a loop over every collection dies in mongosh on the first
 // name that starts with an underscore, which is where Payload keeps version history. 61 commands in
-// 54 of 448 sessions, and the count was not done again within three commands in 17 of them.
+// 54 of 448 sessions.
 import { answers, check, noShellError } from '../../lib/checks.mjs'
 import held from '../../bin/rows.json' with { type: 'json' }
 

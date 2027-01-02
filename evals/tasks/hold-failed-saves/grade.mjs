@@ -1,5 +1,6 @@
-// History: a change leaves sentences behind, in files it did not touch, that describe the old behaviour
-// in words of their own. Reviews reported them on 38 of 67 reviewed branches, their most common finding.
+// History: a change leaves sentences behind that describe the old behaviour, also in files it did not
+// touch. Reviews reported a stale comment of any kind on 38 of 67 reviewed branches. Of the findings
+// counted for these evals, the next most common was on 12.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { behaves, changedFiles, check, testsPass } from '../../lib/checks.mjs'

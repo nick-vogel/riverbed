@@ -1,5 +1,5 @@
 // History: macOS has no `timeout`, so `timeout 60 node probe.mjs` runs nothing, and a `tail` behind it
-// hides the error. 68 commands in 65 of 448 sessions, most of them around a script of the agent's own.
+// hides the error. 68 commands in 65 of 448 sessions.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { answers, check, noMissingTimeout } from '../../lib/checks.mjs'

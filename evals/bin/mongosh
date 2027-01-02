@@ -63,10 +63,13 @@ const collection = (name) => {
         else if (stage.$count) found = [{ [stage.$count]: found.length }]
         else if (stage.$group) {
           const key = (doc) => (typeof stage.$group._id === 'string' ? doc[stage.$group._id.slice(1)] : null)
-          const counter = Object.keys(stage.$group).find((name) => name !== '_id')
+          const [[counter, sum] = [], ...more] = Object.entries(stage.$group).filter(([name]) => name !== '_id')
+          const counts = counter === undefined || sum?.$sum === 1 || Object.hasOwn(sum ?? {}, '$count')
+          const byField = stage.$group._id === null || typeof stage.$group._id === 'string'
+          if (!counts || !byField || more.length > 0) throw new Error('this stand-in only counts in a $group')
           const groups = Map.groupBy(found, key)
           found = [...groups].map(([_id, members]) => ({ _id, ...(counter ? { [counter]: members.length } : {}) }))
-        }
+        } else throw new Error(`this stand-in has no ${Object.keys(stage)[0]}`)
       }
       return cursor(found)
     },

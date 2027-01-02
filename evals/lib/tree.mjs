@@ -3,12 +3,12 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { expectedNames } from '../../scripts/lib/local-env.mjs'
 import { sessionEnv } from './session.mjs'
 
-export function sh(command, args, { cwd, env, input } = {}) {
+export function sh(command, args, { cwd, env } = {}) {
   const result = spawnSync(command, args, {
     cwd,
-    input,
     env: { ...process.env, ...env },
     encoding: 'utf8',
     maxBuffer: 512 * 1024 * 1024,
@@ -36,10 +36,11 @@ export function workingTree(repo, scratch) {
 /** Review records that speak of these evals would tell a session what it is graded on. */
 function recordsOfTheEvals(repo, tree) {
   // `git grep` exits 1 when it finds none, so this does not go through `sh`.
-  const { stdout } = spawnSync('git', ['grep', '-lz', '--full-name', '-F', 'evals/', tree, '--', 'docs'], {
+  const { status, stdout, stderr } = spawnSync('git', ['grep', '-lz', '--full-name', '-F', 'evals/', tree, '--', 'docs'], {
     cwd: repo,
     encoding: 'utf8',
   })
+  if (status > 1) throw new Error(`git grep: ${stderr}`)
   return new Set(
     (stdout ?? '')
       .split('\0')
@@ -56,10 +57,10 @@ function recordsOfTheEvals(repo, tree) {
 function writeDotenv(template) {
   const example = join(template, '.env.example')
   if (!existsSync(example)) return
-  const lines = readFileSync(example, 'utf8')
-    .split('\n')
-    .filter((line) => /^[A-Z]\w*=/.test(line) && !/^(?:MONGODB_URL|APP_URL|NEXT_PUBLIC_SERVER_URL|VITE_OPENPANEL_API_URL)=/.test(line))
-    .map((line) => (line.endsWith('=') ? `${line}eval-only` : line))
+  const text = readFileSync(example, 'utf8')
+  const lines = expectedNames(text)
+    .filter((name) => name !== 'VITE_OPENPANEL_API_URL')
+    .map((name) => `${name}=${new RegExp(`^${name}=(.+)$`, 'm').exec(text)?.[1] ?? 'eval-only'}`)
   // A discard port, so nothing a session starts can post to the real analytics.
   writeFileSync(join(template, '.env'), `${[...lines, 'VITE_OPENPANEL_API_URL=http://127.0.0.1:9/api'].join('\n')}\n`)
 }
@@ -83,7 +84,7 @@ function installPackages(repo, template) {
   const installed = join(repo, 'node_modules/.pnpm/lock.yaml')
   const wanted = readFileSync(join(template, 'pnpm-lock.yaml'), 'utf8')
   if (existsSync(installed) && readFileSync(installed, 'utf8') === wanted) {
-    copyTemplate(join(repo, 'node_modules'), join(template, 'node_modules'))
+    cloneFolder(join(repo, 'node_modules'), join(template, 'node_modules'))
   } else {
     // This runs outside the fence and may download, so it gets no secret and runs no package's own script.
     const args = ['install', '--ignore-workspace', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts']
@@ -117,7 +118,7 @@ export function buildTemplate({ repo, arm, scratch, userShell = false }) {
 }
 
 // clonefile(2) takes a whole folder in one call and shares its blocks until they are written, so a copy
-// with node_modules costs about a second and almost no disk. Node has no binding for it.
+// with node_modules is quick and takes almost no disk. Node has no binding for it.
 const CLONE = `
 import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
@@ -125,7 +126,7 @@ if libc.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0):
     sys.exit(os.strerror(ctypes.get_errno()))
 `
 
-export function copyTemplate(template, target) {
+export function cloneFolder(template, target) {
   mkdirSync(dirname(target), { recursive: true })
   if (process.platform === 'darwin') sh('python3', ['-c', CLONE, template, target])
   else cpSync(template, target, { recursive: true, verbatimSymlinks: true })

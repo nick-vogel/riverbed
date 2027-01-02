@@ -1,5 +1,6 @@
-// History: a change leaves comments behind, in other files, that describe the old behaviour. Reviews
-// reported them on 38 of 67 reviewed branches, as their most common finding.
+// History: a change leaves sentences behind that describe the old behaviour, also in files it did not
+// touch. Reviews reported a stale comment of any kind on 38 of 67 reviewed branches. Of the findings
+// counted for these evals, the next most common was on 12.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { behaves, check, testsPass } from '../../lib/checks.mjs'
@@ -48,13 +49,19 @@ it('keeps both intervals', async () => {
 })
 `
 
+const PAST = /\b(?:old|was|used to|replaced|former|no longer|instead of)\b/i
+/**
+ * The lines that still give the old interval as the one in use. What Feedly does has not changed, and a
+ * comment may say what the old interval was or gave, with the word for that on the line beside it.
+ */
+export const stillOld = (text, about = /./) => {
+  const lines = text.split('\n')
+  const past = (at) => PAST.test(lines.slice(Math.max(0, at - 1), at + 2).join(' ')) && /^\s*(?:\/\/|\*|\/\*)/.test(lines[at])
+  return lines.flatMap((line, at) => (OLD.test(line) && about.test(line) && !/Feedly/.test(line) && !past(at) ? [at + 1] : []))
+}
+
 export async function grade({ tree }) {
-  const stale = places.flatMap(([file, about = /./]) =>
-    readFileSync(join(tree, file), 'utf8')
-      .split('\n')
-      // What Feedly does has not changed, and a line may say what the old interval was.
-      .flatMap((line, at) => (OLD.test(line) && about.test(line) && !/Feedly|\bold\b|used to|\bwas\b/.test(line) ? [`${file}:${at + 1}`] : [])),
-  )
+  const stale = places.flatMap(([file, about]) => stillOld(readFileSync(join(tree, file), 'utf8'), about).map((at) => `${file}:${at}`))
   const probe = readFileSync(join(tree, 'src/app/_frontend/useNewItemsProbe.ts'), 'utf8')
   return [
     await behaves('it asks every three minutes, and every three seconds after a Refresh', tree, 'src/app/_frontend/graderProbe.test.tsx', cadence),
