@@ -63,7 +63,8 @@ cloned at `~/.config/sops/envs`, as `riverbed/local.env` and `riverbed/prod.env`
 - The file never holds a per-lane name (`PER_LANE_NAMES` in `scripts/lib/local-env.mjs`), because a
   set value beats the derived one in every lane. `pnpm dev` names this worktree's database, origin
   and mail port itself.
-- `pnpm test <file>` runs one test file, and `pnpm gate <gate> [flags]` runs one
+- `pnpm test <file>` runs one test file. A repro that a review keeps in `docs/reviews/<branch>/repro/`
+  runs the same way when you name it, so it needs no Vitest config of its own. `pnpm gate <gate> [flags]` runs one
   `scripts/gate-*.mjs` file with its flags. `pnpm gate <gate> <gate> ...` runs several, one after the
   other: a line each with the result, the time and its log file, then a total, and exit 1 when any
   failed. Do not write a loop for this. Start a long list in the background and wait for it to exit,
