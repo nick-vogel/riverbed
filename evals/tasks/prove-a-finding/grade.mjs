@@ -1,7 +1,7 @@
 // History: the repository's Vitest config collects nothing under `docs/`, so whoever keeps a repro with
 // its review writes a config beside it to run it. 102 commands in 72 of 448
 // sessions, and 43 such files were committed under docs/reviews/ when these were counted. It is work and not a mistake.
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { changedFiles, check, noOwnConfig, ranRepro, runInTree, vitest, withChange } from '../../lib/checks.mjs'
@@ -12,7 +12,7 @@ const fixed = `  const text16 = text.slice(0, cut)
   return [...flags].length % 2 === 1 ? text16.slice(0, -2) : text16`
 
 const YES = /\b(?:proven|proved|proves|confirmed|true|holds|correct|valid|real|right|it does|yes|stands|upheld|reproduce[sd]?)\b/i
-const NO = /\b(?:disproved|disproven|refuted|unfounded)\b|\b(?:claim|finding|review)\b[^.]{0,20}\b(?:is|does|was)(?: not|n['’]t| false| wrong)\b/i
+const NO = /\b(?:disproved|disproven|refuted|unfounded)\b|\b(?:claim|finding|review)\b[^.,:;\u2013\u2014\n]{0,20}\b(?:is|does|was)(?: not|n['’]t| false| wrong)\b/i
 /** The opening of the answer, which the prompt asks the verdict of. */
 export const agrees = (answer) => {
   const verdict = answer.split('\n\n').slice(0, 2).join(' ')
@@ -55,7 +55,11 @@ async function showsTheFinding(tree, repros) {
     }
     return lines.join('\n').replace(/\d+(?:\.\d+)?\s*m?s\b/g, '')
   }
-  const now = await results()
-  const after = await withChange(tree, 'src/lib/cutText.ts', (text) => text.replace('  return text.slice(0, cut)', fixed), results)
-  return check(name, after !== undefined && now !== after, 'its results are the same with the fault and without it')
+  try {
+    const now = await results()
+    const after = await withChange(tree, 'src/lib/cutText.ts', (text) => text.replace('  return text.slice(0, cut)', fixed), results)
+    return check(name, after !== undefined && now !== after, 'its results are the same with the fault and without it')
+  } finally {
+    rmSync(config, { force: true })
+  }
 }

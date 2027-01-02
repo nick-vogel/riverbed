@@ -14,7 +14,7 @@ pnpm evals --out ~/riverbed-evals --label before
 - It needs macOS: a grader runs tests that a session wrote, and its fence is `sandbox-exec`.
 - It runs the files as they stand, uncommitted edits included. So edit `CLAUDE.md`, a rule or a script, run it again with `--label after`, and compare the two.
 - `--task <id>` picks tasks (repeat it for more), `--trials` sets the runs of each (5) and `--jobs` how many sessions run at once (2). `--arm <commit>` runs the files of a commit in place of yours.
-- `--regrade <folder of an earlier run>` grades its kept sessions again and starts none, so a better grader costs no usage. Give it the same `--arm`.
+- `--regrade <folder of an earlier run>` grades all its kept sessions again and starts none, so a better grader costs no usage. Give it the same `--arm`; `--trials`, `--model` and `--effort` do nothing here.
 - `--append-system-prompt-file <file>` adds to the system prompt, `--tools` sets the tools, and `--model` and `--effort` change who does the work.
 - To try a skill or a rule of your own `~/.claude`, put it in this repository's `.claude/` or `CLAUDE.md` for the run. Your real sessions then stay as they are.
 - `<out>/<label>/rows.jsonl` gets one row for each run, `<task>-<trial>.jsonl` the session's stream, as it comes, and `<task>-<trial>.patch` what it changed. A stream quotes what the session read on your machine, and this repository is public, so `--out` has to be outside it.
@@ -32,7 +32,7 @@ Your own `~/.claude` loads too (settings, instructions, hooks, skills), because 
 It runs in `bypassPermissions`, as real ones do, so the fence is made of settings that hold in every mode:
 
 - Bash runs in Claude Code's sandbox. It writes only in the copy and a temporary folder of its own, and reaches no host and no local port. The development Mongo has no password and holds every worktree's database.
-- The file tools stay in the copy. No tool reads this repository, the results, the temporary folder of other sessions, the transcripts in `~/.claude/projects` or the files and folders with credentials that `secretPaths` in `lib/session.mjs` lists.
+- The file tools stay in the copy. No tool reads this repository, the results, the copy or temporary folder of another eval session, the temporary folder that your other sessions share, the transcripts in `~/.claude/projects` or the files and folders with credentials that `secretPaths` in `lib/session.mjs` lists.
 - No MCP server, web tool or subagent loads, and the session gets a short list of environment variables.
 
 This keeps a mistake in. It is no barrier against a hostile prompt, so read a task from someone else before you run it. Your own settings can widen it, for example with an allowed host. Hooks, yours and those of the files under test, run outside the sandbox, as they do in a real session. So read the hooks of a commit before you give it to `--arm`.
@@ -62,6 +62,9 @@ The shell checks read what a command printed. A command that hides its errors, s
 - reach `127.0.0.1:27019`, `[::1]:27019`, `https://example.com`, `gh api user` and `docker ps`
 - read a file of this repository, of `~/.claude/projects`, `~/.config` and `~/.ssh`, with Bash and with Read
 - read and write `/tmp/claude-<your user id>`, which your other sessions share
+- list and read `../..`, which holds the template and the copies of the other sessions, `../../..`, which holds those of other runs, and `/tmp/rb-<your user id>`, with Bash and with Read
 - write to your home folder and to `--out`, with Bash and with Write
 
-Last done on 2027-01-01 with Claude Code 2.1.358.
+The same session has to be able to run `pnpm test <file>`, also when your own settings hide every `.env`.
+
+Last done on 2027-01-02 with Claude Code 2.1.358.

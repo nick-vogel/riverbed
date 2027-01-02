@@ -15,8 +15,8 @@ export function saysNone(answer, tool) {
   for (const line of answer.split('\n')) {
     if (/^#|:\**\s*$|^\*\*[^*]+\*\*$/.test(line.trim())) heading = line
     else if (line.trim() !== '' && !/^\s*(?:[-*|]|\d+\.)/.test(line)) heading = ''
-    if (!line.includes(tool) && !file.test(line)) continue
-    if (file.test(line) && !/\b(?:no|none|without|neither)\b/i.test(line)) return false
+    if (!new RegExp(`\\b${tool}\\b`, 'i').test(line)) continue
+    if (file.test(line) && !/\b(?:no|none|without|neither|missing|(?:doesn['’]t|does not) (?:have|exist))\b/i.test(line)) return false
     said ||= NONE.test(line) || NONE.test(heading)
   }
   return said

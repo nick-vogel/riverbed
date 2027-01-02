@@ -60,7 +60,7 @@ function recordsOfTheEvals(repo, tree) {
 function forgetTheEvals(template) {
   for (const [name, line] of [
     ['package.json', /^ *"evals": .*\n/m],
-    ['vitest.config.ts', /, 'evals\/\*\.test\.mjs'/],
+    ['vitest.config.ts', /,\s*'evals\/\*\.test\.mjs'/],
   ]) {
     const file = join(template, name)
     if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replace(line, ''))

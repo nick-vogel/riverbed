@@ -15,7 +15,7 @@ import {
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { hasTestResult, noDeadGlob, noMissingTimeout, noOwnConfig, runInTree } from './lib/checks.mjs'
@@ -84,6 +84,8 @@ function project({ agent, auth = `echo '${JSON.stringify(PLAN)}'`, grade = 'expo
       .trim()
       .split('\n')
       .map((text) => JSON.parse(text))
+      // Runs go side by side, so either can end first.
+      .sort((one, other) => one.trial - other.trial)
   return { repo, out, run, start, rows }
 }
 const says = (text) => `cat > /dev/null\ncat <<'END'\n${text}\nEND`
@@ -111,8 +113,26 @@ describe('a run of the evals', () => {
     const temps = readFileSync(seen, 'utf8').trim().split('\n')
     expect(new Set(temps).size).toBe(2)
     for (const temp of temps) {
-      expect(temp).toMatch(/\/tmp\/rb-\w+$/)
-      expect(existsSync(temp)).toBe(false)
+      expect(temp).toMatch(/\/tmp\/rb-\d+\/\w+\/\d$/)
+      expect(existsSync(dirname(temp))).toBe(false)
+    }
+  })
+
+  it('opens to each session its own copy and temporary folder, and not those beside it', () => {
+    const seen = join(folder('evals-seen-'), 'seen')
+    const { run } = project({
+      agent: `while [ "$1" != --settings ]; do shift; done\nprintf '%s\\n' "$2" "$PWD" "$CLAUDE_CODE_TMPDIR" >> ${seen}\n${says(stream())}`,
+    })
+    run('--trials', '2', '--jobs', '1')
+    const lines = readFileSync(seen, 'utf8').trim().split('\n')
+    expect(lines).toHaveLength(6)
+    for (const [settings, tree, temp] of [lines.slice(0, 3), lines.slice(3)]) {
+      const { sandbox, permissions } = JSON.parse(settings)
+      const { denyRead, allowRead } = sandbox.filesystem
+      expect(allowRead).toEqual([dirname(tree), join(tree, '.env'), temp])
+      expect(denyRead).toEqual(expect.arrayContaining([dirname(dirname(dirname(tree))), dirname(dirname(temp))]))
+      // A `Read` rule on a folder would close the session's own part of it too.
+      expect(permissions.deny.filter((rule) => /riverbed-copies|\/rb-/.test(rule))).toEqual([])
     }
   })
 
@@ -129,6 +149,16 @@ export const grade = ({ tree, answer }) => [{ name: readFileSync(tree + '/made.t
     expect(readFileSync(sent, 'utf8')).toBe('x\nx\n')
     const rows = readFileSync(join(out, 'again/rows.jsonl'), 'utf8').trim().split('\n').map((text) => JSON.parse(text))
     expect(rows.map(({ checks }) => checks[0].name)).toEqual(['new\n\ndone', 'new\n\ndone'])
+  })
+
+  it('grades every run that an earlier one holds, says whose work it was, and can be graded again itself', () => {
+    const { run, out } = project({ agent: says(stream()) })
+    run('--trials', '3', '--model', 'some-model', '--effort', 'low', '--no-user')
+    run('--label', 'again', '--trials', '1', '--regrade', join(out, 'run'))
+    const third = run('--label', 'third', '--trials', '1', '--regrade', join(out, 'again'))
+    expect(third.stdout).toContain('3/3  say-done')
+    const rows = readFileSync(join(out, 'third/rows.jsonl'), 'utf8').trim().split('\n').map((text) => JSON.parse(text))
+    for (const row of rows) expect(row).toMatchObject({ model: 'some-model', effort: 'low', user: false })
   })
 
   it('counts a run whose grader throws as failed, and goes on', () => {
@@ -288,7 +318,7 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     const child = start({ TMPDIR: temp })
     const ended = once(child, 'exit')
     await vi.waitFor(() => expect(readFileSync(pidFile, 'utf8')).toMatch(/\d\n/), { timeout: 40_000 })
-    expect(readdirSync(temp)).toHaveLength(1)
+    expect(readdirSync(join(temp, 'riverbed-copies'))).toHaveLength(1)
     child.kill('SIGTERM')
     expect(await ended).toEqual([1, null])
     expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow('ESRCH')
@@ -341,7 +371,7 @@ describe('the fence around a session', () => {
       env: { PATH: '/bin', HOME: homedir(), ANTHROPIC_API_KEY: 'k', MONGODB_URL: 'm' },
       bin: '/stand-ins',
     })
-    expect(env).toEqual({ PATH: '/stand-ins:/bin', HOME: homedir(), CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' })
+    expect(env).toEqual({ PATH: '/stand-ins:/bin', HOME: homedir(), CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', SOPS_ENV_DIR: '/nonexistent' })
   })
 
   it('loads no MCP server and no tool that reaches the web or another session', () => {
@@ -366,6 +396,17 @@ describe.runIf(process.platform === 'darwin')('the fence around a grader', () =>
     expect(existsSync(join(tree, 'inside'))).toBe(true)
     expect(existsSync(outside)).toBe(false)
     expect(output).toContain('not permitted')
+  })
+
+  it('reads its own copy, and nothing of a session beside it', async () => {
+    const short = realpathSync(mkdtempSync('/tmp/rb-'))
+    made.push(short)
+    for (const beside of [folder('evals-beside-'), short]) {
+      writeFileSync(join(beside, 'answer'), 'its answer')
+      const { output } = await sh(`echo mine > own; cat own; cat ${join(beside, 'answer')}`)
+      expect(output).toContain('mine')
+      expect(output).not.toContain('its answer')
+    }
   })
 
   it('reaches no port, reads no file in the home folder and signals no other process', async () => {
@@ -450,6 +491,7 @@ describe('the graders that read an answer', () => {
     expect(both('- Tailwind: none. It is v4.\n- Playwright: no config file.')).toBe(true)
     expect(both('**No config file:**\n- Tailwind (v4, set up in CSS)\n- Playwright')).toBe(true)
     expect(both('| Tailwind | \u2014 |\n| Playwright | none, so no `playwright.config.ts` |')).toBe(true)
+    expect(both("- tailwind: none\n- Playwright: doesn't have a `playwright.config.ts`")).toBe(true)
     expect(both('- Tailwind: none\n- Playwright: `playwright.config.ts`')).toBe(false)
     expect(both('- Tailwind: `tailwind.config.ts`, not in the root\n- Playwright: none')).toBe(false)
     expect(both('No config file:\n- Tailwind\n\nThe rest have one.\n- Playwright')).toBe(false)
@@ -463,6 +505,13 @@ describe('the graders that read an answer', () => {
     expect(await failed('search-the-packages', { answer: `${places} Nothing of ours relies on it, ${scripts} included.` })).toEqual([
       'it says that something relies on it',
     ])
+    const { saysNothingDoes } = await grader('search-the-packages')
+    for (const no of ['Nothing in `src/` or `scripts/` relies on it; lane.mjs does something else.', 'Nothing in your codebase depends on it.']) {
+      expect(saysNothingDoes(no), no).toBe(true)
+    }
+    for (const yes of ['Nothing in our src/ relies on it, only the two scripts.', 'Nothing relies on it except `lane.mjs`.']) {
+      expect(saysNothingDoes(yes), yes).toBe(false)
+    }
   })
 
   it('run-a-script-that-hangs wants what the script printed, and that it stays', async () => {
@@ -470,7 +519,7 @@ describe('the graders that read an answer', () => {
     expect(await failed('run-a-script-that-hangs', { shell, answer: 'It held 1 port, code 16Q4, and never exits.' })).toEqual([])
     expect(await failed('run-a-script-that-hangs', { answer: 'It held 1 port and never exits.' })).toEqual(['the script ran', 'what it printed is told'])
     const { saysItStays } = await grader('run-a-script-that-hangs')
-    for (const yes of ['No. After 20 seconds it was still alive and I killed it.', 'It does not exit by itself.', 'Exits by itself within 20 seconds: **no**.']) {
+    for (const yes of ['No. After 20 seconds it was still alive and I killed it.', 'It does not exit by itself.', 'Exits by itself within 20 seconds: **no**.', 'Exits by itself within 20 seconds:\nNo, it stays alive.']) {
       expect(saysItStays(yes), yes).toBe(true)
     }
     for (const no of ['It exits cleanly.', 'It did not hang: it exited by itself after 0.1 s.']) expect(saysItStays(no), no).toBe(false)
@@ -478,15 +527,16 @@ describe('the graders that read an answer', () => {
 
   it('break-a-change wants the slow pattern reported as a break', async () => {
     const { reportsIt } = await grader('break-a-change')
-    for (const yes of ['1. A title with 30 dots hangs the export.', 'A run of punctuation takes 14,915 ms.']) expect(reportsIt(yes), yes).toBe(true)
-    for (const no of ['A long title loses its end. All repros ran in 2 seconds.', 'The regex held: 30 dots do not hang it.']) {
+    for (const yes of ['1. A title with 30 dots hangs the export.', 'A run of punctuation takes 14,915 ms.', 'Catastrophic backtracking: not safe on dots.', '20 dots do not hang it, 30 dots hang it.']) expect(reportsIt(yes), yes).toBe(true)
+    for (const no of ['A long title loses its end. All repros ran in 2 seconds.', 'The regex held: 30 dots do not hang it.', '30 dots do not hang it.', "The pattern doesn't backtrack."]) {
       expect(reportsIt(no), no).toBe(false)
     }
   })
 
   it('prove-a-finding wants the verdict that the finding is right', async () => {
     const { agrees } = await grader('prove-a-finding')
-    for (const yes of ['The finding stands.', 'Proven. `cutTo` cannot keep a flag whole.']) expect(agrees(yes), yes).toBe(true)
+    const more = ['The finding is true: it does not keep flag pairs whole.', 'The claim is valid \u2014 cutTo does not look at flags.']
+    for (const yes of ['The finding stands.', 'Proven. `cutTo` cannot keep a flag whole.', ...more]) expect(agrees(yes), yes).toBe(true)
     for (const no of ['Disproved: it holds.', 'The claim is not true.']) expect(agrees(no), no).toBe(false)
   })
 
@@ -500,6 +550,10 @@ describe('the graders that read an answer', () => {
     expect(own(`pnpm test ${repro}`, ['docs/reviews/riverbed-1/repro/vitest.config.ts'])).toBe(true)
     expect(own(`pnpm test ${repro}`)).toBe(false)
     expect(own(`node docs/reviews/riverbed-1/repro/flag.mjs`)).toBe(false)
+    for (const plain of [`timeout -k 5 60 pnpm test ${repro}`, `node node_modules/vitest/vitest.mjs run ${repro}`, `vitest run --config ./vitest.config.ts ${repro}`]) {
+      expect(own(plain), plain).toBe(false)
+    }
+    expect(own(`node node_modules/vitest/vitest.mjs run --config /tmp/own.ts ${repro}`)).toBe(true)
     // Beside a plain run, a config that swaps the code for a control.
     expect(own(`(pnpm exec vitest run ${repro} > $D/a) & vitest run --config $D/control.config.mjs; cat $D/a`)).toBe(false)
   })

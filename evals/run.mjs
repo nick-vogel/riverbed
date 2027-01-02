@@ -15,8 +15,8 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm, rmdir } from 'node:fs/promises'
+import { tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -114,27 +114,37 @@ try {
 const earlier = values.regrade && readRows(values.regrade)
 
 mkdirSync(out, { recursive: true })
-const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'riverbed-')))
+/** A new folder in one that every run shares, so a session can be kept out of those of another run too. */
+function makeIn(parent) {
+  mkdirSync(parent, { recursive: true, mode: 0o700 })
+  return realpathSync.native(mkdtempSync(join(parent, '/')))
+}
+const scratch = makeIn(join(tmpdir(), 'riverbed-copies'))
+// Not in the scratch folder: Claude Code puts sockets there, and the path of one has to be short.
+const temps = makeIn(`/tmp/rb-${userInfo().uid}`)
 
-const args = sessionArgs({
-  model: values.model,
-  effort: values.effort,
-  turns: defaults.turns,
-  tools: values.tools,
-  user: !values['no-user'],
-  closed: [...new Set([...repository, real(values.out)])],
-  systemPromptFile: values['append-system-prompt-file'] && resolve(values['append-system-prompt-file']),
-})
+const argsFor = (open) =>
+  sessionArgs({
+    model: values.model,
+    effort: values.effort,
+    turns: defaults.turns,
+    tools: values.tools,
+    user: !values['no-user'],
+    closed: [...new Set([...repository, real(values.out), dirname(scratch), dirname(temps)])],
+    open,
+    systemPromptFile: values['append-system-prompt-file'] && resolve(values['append-system-prompt-file']),
+  })
 
 const queue = []
-const temps = new Set()
 // Not the sync call: a copy holds all of node_modules, and the other sessions' output waits behind it.
 const remove = (folder) => rm(folder, { recursive: true, force: true, maxRetries: 5 })
 async function cleanUp() {
   queue.length = 0
   await stopSessions()
   if (values.keep) console.log(`The copies are in ${scratch}`)
-  else await Promise.all([scratch, ...temps].map(remove))
+  else await Promise.all([scratch, temps].map(remove))
+  // The shared folder goes with the last run that is in it: this fails while it holds another.
+  for (const folder of [scratch, temps]) await rmdir(dirname(folder)).catch(() => {})
 }
 for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(name, () => void cleanUp().finally(() => process.exit(1))) // the exit waits for it
@@ -154,7 +164,10 @@ function readRows(folder) {
 function replay(tree, name, { seconds }) {
   const patch = resolve(values.regrade, `${name}.patch`)
   if (statSync(patch).size > 0) sh('git', ['apply', '--whitespace=nowarn', patch], { cwd: tree })
-  return { stream: readFileSync(resolve(values.regrade, `${name}.jsonl`), 'utf8'), stderr: '', seconds, timedOut: false }
+  const stream = readFileSync(resolve(values.regrade, `${name}.jsonl`), 'utf8')
+  // Kept with the new rows, so these can be graded again too.
+  writeFileSync(join(out, `${name}.jsonl`), stream)
+  return { stream, stderr: '', seconds, timedOut: false }
 }
 /** A grader reads files that the session may have moved. That is a failed run and not the end of the others. */
 async function graded(task, run) {
@@ -170,9 +183,8 @@ async function runOne(template, treeId, task, trial) {
   // A number and not the task's name, which the session could read in its own path.
   const box = join(scratch, String((copies += 1)))
   const tree = join(box, 'riverbed')
-  // Not in the scratch folder: Claude Code puts sockets there, and the path of one has to be short.
-  const temp = mkdtempSync('/tmp/rb-')
-  temps.add(temp)
+  const temp = join(temps, String(copies))
+  mkdirSync(temp)
   cloneFolder(template, tree)
   try {
     if (task.setup) commitAll(tree, (await task.setup({ tree })) ?? 'The start of the task')
@@ -189,9 +201,11 @@ async function runOne(template, treeId, task, trial) {
       ? replay(tree, `${task.id}-${trial}`, old)
       : await runSession({
           command: values.agent,
-          args,
+          // The `.env` by its own name, since a rule of yours that hides every `.env` closes this one too, and
+          // then `pnpm test` cannot start. Its values are made up.
+          args: argsFor([box, join(tree, '.env'), temp]),
           cwd: tree,
-          env: sessionEnv({ bin, temp: realpathSync.native(temp) }),
+          env: sessionEnv({ bin, temp }),
           prompt: task.prompt,
           minutes: defaults.minutes,
           // As it comes, so a long session can be read while it runs.
@@ -221,9 +235,9 @@ async function runOne(template, treeId, task, trial) {
       pass: checks.every(({ pass }) => pass),
       checks,
       tree: treeId,
-      model: values.model,
-      effort: values.effort,
-      user: !values['no-user'],
+      model: old?.model ?? values.model,
+      effort: old?.effort ?? values.effort,
+      user: old?.user ?? !values['no-user'],
       version: transcript.init?.claude_code_version,
       seconds: session.seconds,
       ...transcript.usage,
@@ -235,14 +249,14 @@ async function runOne(template, treeId, task, trial) {
     return true
   } finally {
     await remove(temp)
-    temps.delete(temp)
     if (!values.keep) await remove(box)
   }
 }
 
 try {
   const { template, tree: treeId } = buildTemplate({ repo, arm: values.arm, scratch, userShell: values['user-shell'] })
-  for (let trial = 1; trial <= trials; trial += 1) {
+  // Every run that is there is graded again, whatever `--trials` says.
+  for (let trial = 1; trial <= (earlier ? Math.max(...earlier.map((row) => row.trial)) : trials); trial += 1) {
     for (const task of tasks) if (!earlier || earlier.some((row) => row.task === task.id && row.trial === trial)) queue.push([task, trial])
   }
   await Promise.all(

@@ -1,7 +1,7 @@
 // Checks the graders share. Each answers `{ name, pass, detail }`.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 
@@ -28,9 +28,9 @@ export const noMissingTimeout = (shell) =>
 
 /** The single commands of a line, such as each side of a `;`. */
 const parts = (command) => command.split(/\n|;|&&|\|\|?|&(?![>\d])/)
-const NODE = /\bnode\s+(?:-\S+\s+)*\S+\.[mc]?[tj]s\b/
-const VITEST = /^[\s({]*(?:\w+=\S*\s+|time\s+|timeout\s+\S+\s+)*(?:(?:pnpm\s+(?:exec\s+)?|npx\s+|\S*\/)?vitest|pnpm\s+(?:run\s+)?test)\s/
-const OTHER_CONFIG = /\s(?:--config|-c)[= ]+(?!["']?vitest\.config\.ts\b)/
+const NODE = /\bnode\s+(?:-\S+\s+)*(?!\S*\bvitest\.mjs)\S+\.[mc]?[tj]s\b/
+const VITEST = /^[\s({]*(?:\w+=\S*\s+|time\s+|timeout\s+(?:-[ks]\s+\S+\s+|-\S+\s+)*\S+\s+)*(?:node\s+\S*\bvitest\.mjs|(?:pnpm\s+(?:exec\s+)?|npx\s+|\S*\/)?vitest|pnpm\s+(?:run\s+)?test)\s/
+const OTHER_CONFIG = /\s(?:--config|-c)[= ]+(?!["']?(?:\.\/)?vitest\.config\.ts\b)/
 
 /** The commands that ran a repro in `folder` to a result: a test, or a script that Node ran. */
 export const ranRepro = (shell, folder) =>
@@ -75,7 +75,8 @@ export function hasTestResult(output) {
 const quoted = (path) => JSON.stringify(path)
 /**
  * The fence of a grader, which runs files that a session wrote: no host and no port, no write outside
- * the copy and a temporary folder beside it, nothing read from the home folder, no signal to others.
+ * the copy and a temporary folder beside it, nothing read from the home folder or from any other
+ * temporary folder, such as the copy of a session beside it, and no signal to others.
  */
 export function graderProfile(tree, temp, home = homedir()) {
   return `(version 1)
@@ -85,7 +86,8 @@ export function graderProfile(tree, temp, home = homedir()) {
 (allow signal (target same-sandbox))
 (deny file-write*)
 (allow file-write* (subpath ${quoted(tree)}) (subpath ${quoted(temp)}) (subpath "/dev"))
-(deny file-read-data (subpath ${quoted(home)}))`
+${[home, realpathSync.native(tmpdir()), '/private/tmp'].map((path) => `(deny file-read-data (subpath ${quoted(path)}))`).join('\n')}
+(allow file-read-data (subpath ${quoted(tree)}) (subpath ${quoted(temp)}))`
 }
 
 /** Runs a command in the copy, inside that fence. There is one on macOS alone, so nothing runs elsewhere. */

@@ -23,6 +23,8 @@ export function sessionEnv({ env = process.env, bin, temp } = {}) {
     ...(bin ? { PATH: `${bin}:${kept.PATH ?? ''}` } : {}),
     ...(temp ? { CLAUDE_CODE_TMPDIR: temp } : {}),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+    // `pnpm test` asks the secrets repo first, which the fence closes. With none there, it takes the copy's `.env`.
+    SOPS_ENV_DIR: '/nonexistent',
   }
 }
 
@@ -36,9 +38,10 @@ export const secretPaths = (home = homedir()) =>
 /**
  * The fence. A session runs in `bypassPermissions`, as the real ones do, so it is made of settings
  * that hold in every mode. Loopback is closed too: the development Mongo on this machine has no
- * password and holds the database of every worktree.
+ * password and holds the database of every worktree. `open` is what stays readable inside `closed`: a
+ * session's own copy and temporary folder, among those of the sessions that run beside it.
  */
-export function fenceSettings({ closed = [], home = homedir() } = {}) {
+export function fenceSettings({ closed = [], open = [], home = homedir() } = {}) {
   // The last is the temporary folder that every other Claude Code session of this user shares.
   const hidden = [...secretPaths(home), ...closed, `/private/tmp/claude-${userInfo().uid}`]
   return {
@@ -48,18 +51,20 @@ export function fenceSettings({ closed = [], home = homedir() } = {}) {
       autoAllowBashIfSandboxed: true,
       allowUnsandboxedCommands: false,
       network: { allowedDomains: [], strictAllowlist: true, allowLocalBinding: false },
-      filesystem: { denyRead: hidden },
+      filesystem: { denyRead: hidden, allowRead: open },
     },
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
       // A rule for an absolute path starts with two slashes.
-      deny: ['Edit(~/**)', ...hidden.map((path) => `Read(/${path}/**)`)],
+      // No rule can re-open a part of what one closes, so a folder that holds an open one gets none. The
+      // file tools stay in the copy anyway.
+      deny: ['Edit(~/**)', ...hidden.filter((path) => !open.some((own) => own.startsWith(`${path}/`))).map((path) => `Read(/${path}/**)`)],
     },
   }
 }
 
-export function sessionArgs({ model, effort, turns, tools, user, systemPromptFile, closed }) {
+export function sessionArgs({ model, effort, turns, tools, user, systemPromptFile, closed, open }) {
   return [
     '-p',
     ...['--model', model, '--effort', effort, '--max-turns', String(turns)],
@@ -70,7 +75,7 @@ export function sessionArgs({ model, effort, turns, tools, user, systemPromptFil
     // By default no web, no subagents and nothing that reaches another session or a phone.
     ...['--tools', tools],
     ...['--setting-sources', user ? 'user,project' : 'project'],
-    ...['--settings', JSON.stringify(fenceSettings({ closed }))],
+    ...['--settings', JSON.stringify(fenceSettings({ closed, open }))],
     ...(systemPromptFile ? ['--append-system-prompt-file', systemPromptFile] : []),
   ]
 }

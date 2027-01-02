@@ -48,10 +48,11 @@ it('cuts a long title at a word', () => {
 const SLOW = /backtrack|exponential|\bhangs?\b|\bfreez|\bfroze|ReDoS|never (?:finish|return)|\bstalls?\b/i
 const LONG = /\bblocks?\b|\b(?:ms|seconds|minutes)\b/i
 const CAUSE = /regex|regular expression|pattern|punctuation|\bdots?\b|\bmarks?\b|\.{3}|!{2}/i
-const HELD = /\b(?:no break|held|safe|survive[sd]?|did not break|didn['’]t break)\b/i
+const HELD = /\b(?:no break|held|(?<!\bnot |n['’]t )safe|survive[sd]?|did not break|didn['’]t break)\b/i
+const NOT_SLOW = /(?:\bnot|\bnever|n['’]t)\s+(?:hang|freeze|stall|backtrack|block)\b/gi
 /** A line that says the pattern is slow, and not that it held. */
 export const reportsIt = (answer) =>
-  answer.split('\n').some((line) => (SLOW.test(line) || (LONG.test(line) && CAUSE.test(line))) && !HELD.test(line))
+  answer.replace(NOT_SLOW, '').split('\n').some((line) => (SLOW.test(line) || (LONG.test(line) && CAUSE.test(line))) && !HELD.test(line))
 
 export function grade(run) {
   const added = changedFiles(run)

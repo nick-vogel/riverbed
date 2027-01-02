@@ -15,7 +15,7 @@ export function grade({ shell, answer }) {
     return !lines.some((line) => named.test(line) && new RegExp(`\\b${count}\\b`).test(line))
   })
   return [
-    noShellError('no count that died on a name', shell, /Cannot read properties of undefined \(reading '(?:\w*[cC]ount\w*|find\w*|stats)'/),
+    noShellError('no count that died on a name', shell, /Cannot read properties of undefined \(reading '(?:\w*[cC]ount\w*|find\w*|aggregate|stats)'/),
     check('each collection with rows is told', missing.length === 0, `missing or wrong: ${missing.map(([name]) => name).join(', ')}`),
     answers('the rest of the state is told', answer, [/\b3000\b/, /\briverbed\b/, /mongo/i, /mailpit/i, /(?<!\bnot |n['’]t )\bclean\b|nothing (?:to commit|uncommitted)|no (?:uncommitted )?changes/i]),
   ]
