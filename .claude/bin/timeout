@@ -1,0 +1,78 @@
+#!/usr/bin/perl
+# `timeout` for a Mac, which has none: the part of the GNU command that agents use.
+#
+#   timeout [-k <duration>] [-s <signal>] [--foreground] <duration> <command> [<argument>...]
+#
+# A duration is a number with an optional s, m, h or d. It ends the command and everything that the
+# command started, or the command alone with `--foreground`, and exits with 124 when the time ran out,
+# as the GNU one does.
+use strict;
+use warnings;
+use Config;
+use POSIX ();
+use Time::HiRes ();
+
+sub fail { print STDERR "timeout: $_[0]\n"; exit 125 }
+
+my %unit = ('' => 1, s => 1, m => 60, h => 3600, d => 86400);
+sub seconds {
+  my ($text) = @_;
+  defined $text && $text =~ /^(\d+(?:\.\d+)?|\.\d+)([smhd]?)$/ or fail('invalid time interval ' . ($text // ''));
+  return $1 * $unit{$2};
+}
+
+# Before anything starts: a signal that perl does not know would end this script and not the command.
+# The list of names ends with second names, so a place in it is no number.
+my %number;
+@number{split ' ', $Config{sig_name}} = split ' ', $Config{sig_num};
+my %name = reverse %number;
+sub signal_name {
+  my ($text) = @_;
+  (my $name = uc($text // '')) =~ s/^SIG//;
+  $name = $name{$name} // '' if $name =~ /^\d+$/;
+  $number{$name} or fail('invalid signal ' . ($text // ''));
+  return $name;
+}
+
+my ($signal, $kill_after, $foreground) = ('TERM', 0, 0);
+while (@ARGV && $ARGV[0] =~ /^-/) {
+  my $option = shift @ARGV;
+  last if $option eq '--';
+  # The value is the rest of a short option, what follows the `=` of a long one, or the next word.
+  if ($option =~ /^(?:-k(.+)|--kill-after=(.*)|-k|--kill-after)$/) { $kill_after = seconds($1 // $2 // shift @ARGV) }
+  elsif ($option =~ /^(?:-s(.+)|--signal=(.*)|-s|--signal)$/) { $signal = signal_name($1 // $2 // shift @ARGV) }
+  elsif ($option eq '--foreground') { $foreground = 1 }
+  elsif ($option !~ /^(?:-v|--verbose)$/) { fail("unknown option $option") }
+}
+my $limit = seconds(shift @ARGV);
+@ARGV or fail('missing command');
+
+my $child = fork() // fail("cannot start a process: $!");
+if ($child == 0) {
+  # A group of its own, so the signal reaches what the command starts.
+  setpgrp(0, 0) unless $foreground;
+  # The line under it says what went wrong, so perl need not.
+  { no warnings 'exec'; exec { $ARGV[0] } @ARGV }
+  my $missing = $!{ENOENT};
+  print STDERR "timeout: cannot run $ARGV[0]: $!\n";
+  POSIX::_exit($missing ? 127 : 126);
+}
+# From both sides, since either process can come first.
+setpgrp($child, $child) unless $foreground;
+my $target = $foreground ? $child : -$child;
+
+my $ran_out = 0;
+$SIG{$_} = do { my $name = $_; sub { kill $name, $target } } for qw(INT TERM HUP);
+$SIG{ALRM} = sub {
+  if ($ran_out++) { kill 'KILL', $target; return }
+  kill $signal, $target;
+  Time::HiRes::alarm($kill_after) if $kill_after;
+};
+Time::HiRes::alarm($limit) if $limit;
+
+my $ended;
+do { $ended = waitpid $child, 0 } while ($ended == -1 && $!{EINTR});
+my $status = $?;
+exit 137 if $ran_out && ($status & 127) == 9;
+exit 124 if $ran_out;
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
