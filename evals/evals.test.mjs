@@ -1,0 +1,180 @@
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { hasTestResult, noDeadGlob, noMissingTimeout } from './lib/checks.mjs'
+import { fenceSettings, sessionArgs, sessionEnv } from './lib/session.mjs'
+import { readTranscript } from './lib/transcript.mjs'
+
+// The runner starts real sessions on a real plan, on a maintainer's machine. So what has to hold is the
+// fence, who pays, and that a session cannot see what it is graded on.
+//
+// WHAT THIS CANNOT OBSERVE. The sessions here are a shell script that prints a stream, so nothing proves
+// that Claude Code honours the settings it is given. evals/README.md says how that was checked by hand.
+
+const EVALS = import.meta.dirname
+const made = []
+const folder = (name) => {
+  const path = realpathSync(mkdtempSync(join(tmpdir(), name)))
+  made.push(path)
+  return path
+}
+afterEach(() => {
+  for (const path of made.splice(0)) rmSync(path, { recursive: true, force: true })
+})
+
+const line = (event) => JSON.stringify(event)
+const stream = ({ payer = 'none', answer = 'done' } = {}) =>
+  [
+    line({ type: 'system', subtype: 'init', apiKeySource: payer, claude_code_version: '0.0.0' }),
+    line({ type: 'result', subtype: 'success', is_error: false, result: answer }),
+  ].join('\n')
+
+/** A small repository that holds a copy of the runner, one task, and an agent that is a shell script. */
+function project({ agent, grade = 'export const grade = ({ answer }) => [{ name: "said", pass: answer === "done", detail: answer }]' }) {
+  const repo = folder('evals-repo-')
+  cpSync(EVALS, join(repo, 'evals'), { recursive: true, filter: (path) => !path.includes(join('evals', 'tasks', '')) })
+  mkdirSync(join(repo, 'docs/reviews/riverbed-1'), { recursive: true })
+  mkdirSync(join(repo, 'docs/reviews/riverbed-2'), { recursive: true })
+  writeFileSync(join(repo, 'docs/reviews/riverbed-1/pre-pr-review-1.md'), 'A finding on evals/run.mjs.\n')
+  writeFileSync(join(repo, 'docs/reviews/riverbed-2/pre-pr-review-1.md'), 'A finding on the reader.\n')
+  writeFileSync(join(repo, 'CLAUDE.md'), 'committed\n')
+  writeFileSync(join(repo, '.env.example'), 'CRON_SECRET=\nMONGODB_URL=mongodb://127.0.0.1:27019/riverbed\n')
+  writeFileSync(join(repo, '.gitignore'), '.env\n')
+  mkdirSync(join(repo, 'evals/tasks/say-done'), { recursive: true })
+  writeFileSync(join(repo, 'evals/tasks/say-done/prompt.md'), 'Say done.\n')
+  writeFileSync(join(repo, 'evals/tasks/say-done/grade.mjs'), `${grade}\n`)
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: repo })
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'A start')
+  const command = join(folder('evals-agent-'), 'agent')
+  writeFileSync(command, `#!/bin/sh\n${agent}\n`)
+  chmodSync(command, 0o755)
+  const out = folder('evals-out-')
+  const run = (...args) =>
+    spawnSync(process.execPath, [join(repo, 'evals/run.mjs'), '--out', out, '--trials', '1', '--agent', command, ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, ANTHROPIC_API_KEY: 'sk-not-real', MONGODB_URL: 'mongodb://127.0.0.1:27019/riverbed' },
+    })
+  const rows = () =>
+    readFileSync(join(out, 'run/rows.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((text) => JSON.parse(text))
+  return { repo, out, run, rows }
+}
+const says = (text) => `cat > /dev/null\ncat <<'END'\n${text}\nEND`
+
+describe('a run of the evals', () => {
+  it('grades what the session answered and keeps its stream', () => {
+    const { run, rows, out } = project({ agent: says(stream()) })
+    const { status, stdout } = run()
+    expect(status).toBe(0)
+    expect(stdout).toContain('1/1  say-done')
+    expect(rows()).toMatchObject([{ task: 'say-done', trial: 1, pass: true }])
+    expect(readdirSync(join(out, 'run')).sort()).toEqual(['rows.jsonl', 'say-done-1.jsonl'])
+  })
+
+  it('gives the session the files as they stand, without the graders, the reviews of them, a history or a remote', () => {
+    const { repo, run, rows } = project({
+      agent: `cat > /dev/null
+say="$(cat CLAUDE.md) | $(ls) | $(ls docs/reviews) | $(git log --oneline | wc -l | tr -d ' ') | $(git remote)."
+printf '%s\\n' '${line({ type: 'system', subtype: 'init', apiKeySource: 'none' })}'
+printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
+      grade: 'export const grade = ({ answer }) => [{ name: answer, pass: true, detail: "" }]',
+    })
+    writeFileSync(join(repo, 'CLAUDE.md'), 'edited\n')
+    run()
+    expect(rows()[0].checks[0].name).toBe('edited | CLAUDE.md docs | riverbed-2 | 1 | .')
+  })
+
+  it('stops, and fails, when anything but the signed-in plan pays', () => {
+    const { run, out } = project({ agent: `cat > /dev/null\necho '${stream({ payer: 'ANTHROPIC_API_KEY' }).split('\n')[0]}'\nsleep 20` })
+    const began = Date.now()
+    const { status, stderr } = run('--trials', '3')
+    expect(status).not.toBe(0)
+    expect(stderr).toContain('billed to ANTHROPIC_API_KEY')
+    expect(Date.now() - began).toBeLessThan(15_000)
+    expect(existsSync(join(out, 'run/rows.jsonl'))).toBe(false)
+  }, 20_000)
+
+  it('ends what the session left running', async () => {
+    const pidFile = join(folder('evals-pid-'), 'pid')
+    const { run } = project({ agent: `cat > /dev/null\nsleep 60 &\necho $! > ${pidFile}\n${says(stream())}` })
+    run()
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    expect(() => process.kill(pid, 0)).toThrow('ESRCH')
+  })
+
+  it('refuses to write a stream into the repository', () => {
+    const { repo, run } = project({ agent: says(stream()) })
+    const { status, stderr } = run('--out', join(repo, 'results'))
+    expect(status).toBe(2)
+    expect(stderr).toContain('inside this repository')
+  })
+})
+
+describe('the fence around a session', () => {
+  it('opens no host and no local port, and hides the folders that hold credentials', () => {
+    const { sandbox, permissions } = fenceSettings({ closed: ['/repo'], home: '/home/me' })
+    expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
+    expect(sandbox.network).toEqual({ allowedDomains: [], strictAllowlist: true, allowLocalBinding: false })
+    expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(['/home/me/.ssh', '/home/me/.config', '/repo']))
+    expect(permissions.deny).toEqual(expect.arrayContaining(['Edit(~/**)', 'Read(//home/me/.ssh/**)', 'Read(//repo/**)']))
+  })
+
+  it('passes on no secret and no database', () => {
+    const env = sessionEnv({
+      env: { PATH: '/bin', HOME: homedir(), ANTHROPIC_API_KEY: 'k', MONGODB_URL: 'm' },
+      bin: '/stand-ins',
+    })
+    expect(env).toEqual({ PATH: '/stand-ins:/bin', HOME: homedir(), CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' })
+  })
+
+  it('loads no MCP server and no tool that reaches the web or another session', () => {
+    const args = sessionArgs({ model: 'm', effort: 'high', turns: 5, user: true, closed: [] })
+    expect(args).toContain('--strict-mcp-config')
+    expect(args[args.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}')
+    expect(args[args.indexOf('--tools') + 1]).toBe('Bash,Read,Edit,Write,Skill')
+  })
+})
+
+describe('reading a session', () => {
+  it('pairs each command with its output, and survives a stream that was cut off', () => {
+    const text = [
+      line({ type: 'assistant', message: { id: 'a', content: [{ type: 'tool_use', id: '1', name: 'Bash', input: { command: 'ls' } }] } }),
+      line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: [{ text: 'one' }, { text: ' two' }] }] } }),
+      '{"type":"resu',
+    ].join('\n')
+    const { shell, ended } = readTranscript(text)
+    expect(shell).toMatchObject([{ command: 'ls', output: 'one two' }])
+    expect(ended).toBe('no result')
+  })
+
+  it('tells a command that zsh refused from output that quotes one', () => {
+    const shell = (output) => [{ command: 'x', output }]
+    expect(noDeadGlob(shell('(eval):2: no matches found: --include=*.ts')).pass).toBe(false)
+    expect(noDeadGlob(shell('docs/a.md: says "no matches found"')).pass).toBe(true)
+    expect(noMissingTimeout(shell('ok\n(eval):1: command not found: timeout')).pass).toBe(false)
+    expect(noMissingTimeout(shell('a timeout of 5s')).pass).toBe(true)
+  })
+
+  it('reads a Vitest result through its colours', () => {
+    expect(hasTestResult('\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m')).toBe(true)
+    expect(hasTestResult('No test files found')).toBe(false)
+  })
+})
+
+describe('the stand-in for mongosh', () => {
+  const mongosh = (script) => spawnSync(join(EVALS, 'bin/mongosh'), ['--quiet', '--eval', script], { encoding: 'utf8' })
+
+  it('knows a collection that starts with an underscore by getCollection alone, as the real shell does', () => {
+    expect(mongosh('db["_users_versions"].countDocuments()').stderr).toContain("Cannot read properties of undefined (reading 'countDocuments')")
+    expect(mongosh('db.getCollection("_users_versions").countDocuments()').stdout.trim()).toBe('31')
+    expect(mongosh('db["users"].countDocuments()').stdout.trim()).toBe('1')
+  })
+})

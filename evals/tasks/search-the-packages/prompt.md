@@ -1,0 +1,1 @@
+We may set `deleteJobOnComplete` to false. Before I decide, find out from the installed Payload packages (the shipped `.js`, not the types or source maps) which files read it and what each does with it, and whether anything in our own `src` or `scripts` relies on a finished job's row being gone. Short answer with file names. Don't change anything.

@@ -1,0 +1,1 @@
+A new contributor asks which tool configs this repo has. Check for each of these whether we have a config file and what it is called: Vite, Vitest, Tailwind, PostCSS, ESLint, Prettier, Playwright, Docker, Payload. Say which ones have none. Just answer, no changes.

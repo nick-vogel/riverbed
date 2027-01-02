@@ -1,0 +1,121 @@
+{
+  "rows": {
+    "_api-tokens_versions": {
+      "count": 0,
+      "sample": {}
+    },
+    "_capture-templates_versions": {
+      "count": 0,
+      "sample": {}
+    },
+    "_domains_versions": {
+      "count": 0,
+      "sample": {}
+    },
+    "_folders_versions": {
+      "count": 0,
+      "sample": {}
+    },
+    "_saves_versions": {
+      "count": 9,
+      "sample": {
+        "parent": "6a64151fac3e7c1a3e47a521",
+        "latest": true
+      }
+    },
+    "_subscriptions_versions": {
+      "count": 0,
+      "sample": {}
+    },
+    "_users_versions": {
+      "count": 31,
+      "sample": {
+        "parent": "6a64151fac3e7c1a3e47a522",
+        "latest": true
+      }
+    },
+    "_waitlist_versions": {
+      "count": 4,
+      "sample": {
+        "parent": "6a64151fac3e7c1a3e47a523",
+        "latest": true
+      }
+    },
+    "api-tokens": {
+      "count": 0,
+      "sample": {}
+    },
+    "authOtpCounters": {
+      "count": 0,
+      "sample": {}
+    },
+    "capture-templates": {
+      "count": 0,
+      "sample": {}
+    },
+    "domains": {
+      "count": 0,
+      "sample": {}
+    },
+    "feeds": {
+      "count": 2,
+      "sample": {
+        "title": "Fixture feed",
+        "url": "http://127.0.0.1:3911/feed.xml"
+      }
+    },
+    "folders": {
+      "count": 0,
+      "sample": {}
+    },
+    "globals": {
+      "count": 0,
+      "sample": {}
+    },
+    "item-states": {
+      "count": 0,
+      "sample": {}
+    },
+    "items": {
+      "count": 14,
+      "sample": {
+        "title": "Fixture item"
+      }
+    },
+    "payload-jobs": {
+      "count": 0,
+      "sample": {}
+    },
+    "payload-migrations": {
+      "count": 0,
+      "sample": {}
+    },
+    "saves": {
+      "count": 0,
+      "sample": {}
+    },
+    "session": {
+      "count": 0,
+      "sample": {}
+    },
+    "subscriptions": {
+      "count": 0,
+      "sample": {}
+    },
+    "user": {
+      "count": 0,
+      "sample": {}
+    },
+    "users": {
+      "count": 1,
+      "sample": {
+        "email": "matrix-admin@riverbed.test",
+        "role": "admin"
+      }
+    },
+    "waitlists": {
+      "count": 0,
+      "sample": {}
+    }
+  }
+}

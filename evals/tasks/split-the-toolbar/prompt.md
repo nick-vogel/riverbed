@@ -1,0 +1,1 @@
+riverbed#902: move `SegmentedControl` out of `src/app/_frontend/reader/ReaderToolbar.tsx` into a file of its own in the same folder, so another view can use it. No change in behaviour. Run the checks that matter for it, leave it uncommitted, and tell me what you ran.

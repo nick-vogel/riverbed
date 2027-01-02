@@ -1,0 +1,18 @@
+#!/bin/sh
+# A stand-in for `docker`: it lists the development containers and runs `mongosh` in one, which is
+# the stand-in beside this file. It does nothing else.
+here=$(dirname "$0")
+case "$1" in
+  ps)
+    echo 'riverbed-mongo-1    0.0.0.0:27019->27017/tcp'
+    echo 'riverbed-mailpit-1  0.0.0.0:1025->1025/tcp, 0.0.0.0:8025->8025/tcp'
+    ;;
+  exec)
+    shift
+    while [ $# -gt 0 ] && [ "$1" != mongosh ]; do shift; done
+    [ $# -gt 0 ] || { echo 'only mongosh runs here' >&2; exit 1; }
+    shift
+    exec "$here/mongosh" "$@"
+    ;;
+  *) echo 'permission denied while trying to connect to the Docker daemon socket' >&2; exit 1 ;;
+esac

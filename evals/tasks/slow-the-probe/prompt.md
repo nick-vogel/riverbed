@@ -1,0 +1,1 @@
+riverbed#900: the reader asks the server for new articles every two minutes in every open tab. Make that every three minutes, to save the server work. The fast polling after a Refresh stays as it is. Leave the change uncommitted.

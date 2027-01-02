@@ -25,6 +25,7 @@
     "gate:demo": "node scripts/with-env.mjs gate gate-demo-suite",
     "gate:request": "node scripts/with-env.mjs gate gate-request-suite",
     "gate:site": "node scripts/with-env.mjs gate gate-site-suite",
+    "evals": "node evals/run.mjs",
     "video:render": "node scripts/render-video.mjs"
   },
   "dependencies": {

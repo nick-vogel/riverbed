@@ -1,0 +1,191 @@
+// The evals: work that agents got wrong in this repository again and again, given to real Claude Code
+// sessions and graded by scripts. evals/README.md says how to run them and how to add one.
+//
+//   pnpm evals --out <dir> [--label <name>] [--task <id>]... [--trials 5] [--jobs 2] [--arm <commit>]
+//              [--model <id>] [--effort <level>] [--no-user] [--user-shell]
+//              [--append-system-prompt-file <file>] [--keep]
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+
+import { defaults, isStopping, runSession, sessionArgs, sessionEnv, stopSessions } from './lib/session.mjs'
+import { readTranscript } from './lib/transcript.mjs'
+import { buildTemplate, commitAll, copyTemplate, sh } from './lib/tree.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const { values } = parseArgs({
+  options: {
+    out: { type: 'string' },
+    label: { type: 'string', default: 'run' },
+    task: { type: 'string', multiple: true },
+    trials: { type: 'string', default: '5' },
+    jobs: { type: 'string', default: '2' },
+    arm: { type: 'string' },
+    model: { type: 'string', default: defaults.model },
+    effort: { type: 'string', default: defaults.effort },
+    'no-user': { type: 'boolean', default: false },
+    'user-shell': { type: 'boolean', default: false },
+    'append-system-prompt-file': { type: 'string' },
+    keep: { type: 'boolean', default: false },
+    // The tests' stand-ins for the CLI and the tasks.
+    agent: { type: 'string', default: 'claude' },
+    tasks: { type: 'string', default: join(here, 'tasks') },
+  },
+})
+
+const refuse = (message) => {
+  console.error(`evals: ${message}`)
+  process.exit(2)
+}
+const [trials, jobs] = [values.trials, values.jobs].map(Number)
+if (![trials, jobs].every((n) => Number.isInteger(n) && n > 0)) refuse('--trials and --jobs are whole numbers from 1')
+if (!/^\w[\w.-]*$/.test(values.label)) refuse('--label is one folder name')
+if (!values.out) refuse('--out <dir> names a folder outside the repository for the results')
+
+const repo = realpathSync.native(sh('git', ['rev-parse', '--show-toplevel'], { cwd: here }))
+const gitDir = realpathSync.native(sh('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: here }))
+const checkouts = sh('git', ['worktree', 'list', '--porcelain'], { cwd: here })
+  .split('\n')
+  .filter((line) => line.startsWith('worktree '))
+  .map((line) => line.slice('worktree '.length))
+  // Git lists a worktree until it is pruned, also when its folder is gone.
+  .filter((path) => existsSync(path))
+
+const out = join(resolve(values.out), values.label)
+// By identity and not by name: macOS has a second path to every folder.
+const identity = (folder) => `${statSync(folder).dev}:${statSync(folder).ino}`
+const ours = new Set([repo, gitDir, ...checkouts].map(identity))
+for (let folder = out; folder !== dirname(folder); folder = dirname(folder)) {
+  if (existsSync(folder) && ours.has(identity(folder))) {
+    refuse('--out is inside this repository, which is public, and a stream holds what the session read on this machine')
+  }
+}
+if (existsSync(join(out, 'rows.jsonl'))) refuse(`${out} holds a run. Pick another --label`)
+
+const ids = values.task
+  ? [...new Set(values.task)]
+  : readdirSync(values.tasks, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map(({ name }) => name)
+      .sort()
+const tasks = []
+for (const id of ids) {
+  const dir = resolve(values.tasks, id)
+  if (!/^\w[\w.-]*$/.test(id) || !existsSync(join(dir, 'grade.mjs'))) refuse(`there is no task ${id}`)
+  tasks.push({
+    id,
+    prompt: readFileSync(join(dir, 'prompt.md'), 'utf8'),
+    ...(await import(pathToFileURL(join(dir, 'grade.mjs')).href)),
+  })
+}
+
+mkdirSync(out, { recursive: true })
+const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'riverbed-evals-')))
+
+const args = sessionArgs({
+  model: values.model,
+  effort: values.effort,
+  turns: defaults.turns,
+  user: !values['no-user'],
+  closed: [...new Set([repo, gitDir, ...checkouts, realpathSync.native(resolve(values.out))])],
+  systemPromptFile: values['append-system-prompt-file'] && resolve(values['append-system-prompt-file']),
+})
+
+const queue = []
+// Not the sync call: a copy has 50,000 files, and the other sessions' output waits behind it.
+const remove = (folder) => rm(folder, { recursive: true, force: true, maxRetries: 5 })
+async function cleanUp() {
+  queue.length = 0
+  await stopSessions()
+  if (values.keep) console.log(`The copies are in ${scratch}`)
+  else await remove(scratch)
+}
+for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(name, () => void cleanUp().finally(() => process.exit(1)))
+}
+
+const rows = []
+async function runOne(template, treeId, task, trial) {
+  const tree = join(scratch, `${task.id}-${trial}`, 'riverbed')
+  copyTemplate(template, tree)
+  try {
+    if (task.setup) commitAll(tree, (await task.setup({ tree })) ?? 'The start of the task')
+    const start = sh('git', ['rev-parse', 'HEAD'], { cwd: tree })
+    // The stand-ins are copied, since a session may not read this repository.
+    let bin
+    if (task.bin) {
+      bin = join(scratch, `${task.id}-${trial}`, 'bin')
+      copyTemplate(join(here, 'bin'), bin)
+    }
+    const file = join(out, `${task.id}-${trial}.jsonl`)
+    const session = await runSession({
+      command: values.agent,
+      args,
+      cwd: tree,
+      env: sessionEnv({ bin }),
+      prompt: task.prompt,
+      minutes: defaults.minutes,
+      // As it comes, so a long session can be read while it runs.
+      onOutput: (chunk) => appendFileSync(file, chunk),
+    })
+    if (!session) return
+    const transcript = readTranscript(session.stream)
+    const ended = session.timedOut ? `stopped after ${defaults.minutes} minutes` : transcript.ended
+    const checks =
+      ended === 'success'
+        ? await task.grade({ ...transcript, tree, start })
+        : [{ name: 'the session ends', pass: false, detail: `${ended} ${session.stderr}`.trim().slice(0, 400) }]
+    const row = {
+      label: values.label,
+      task: task.id,
+      trial,
+      pass: checks.every(({ pass }) => pass),
+      checks,
+      tree: treeId,
+      model: values.model,
+      effort: values.effort,
+      user: !values['no-user'],
+      version: transcript.init?.claude_code_version,
+      seconds: session.seconds,
+      ...transcript.usage,
+    }
+    rows.push(row)
+    appendFileSync(join(out, 'rows.jsonl'), `${JSON.stringify(row)}\n`)
+    const failed = checks.filter(({ pass }) => !pass).map(({ name, detail }) => `\n        ${name}: ${detail}`)
+    console.log(`${row.pass ? 'pass' : 'FAIL'}  ${task.id} ${trial}  ${row.turns} turns, ${row.seconds}s${failed.join('')}`)
+  } finally {
+    if (!values.keep) await remove(dirname(tree))
+  }
+}
+
+try {
+  const { template, tree: treeId } = buildTemplate({ repo, arm: values.arm, scratch, userShell: values['user-shell'] })
+  for (let trial = 1; trial <= trials; trial += 1) for (const task of tasks) queue.push([task, trial])
+  await Promise.all(
+    Array.from({ length: jobs }, async () => {
+      for (let next = queue.shift(); next && !isStopping(); next = queue.shift()) await runOne(template, treeId, ...next)
+    }),
+  )
+} finally {
+  await cleanUp()
+}
+
+console.log(`\n${values.label}`)
+for (const { id } of tasks) {
+  const own = rows.filter(({ task }) => task === id)
+  const mean = (key) => Math.round(own.reduce((sum, row) => sum + row[key], 0) / Math.max(own.length, 1))
+  console.log(`  ${own.filter(({ pass }) => pass).length}/${own.length}  ${id}  (mean ${mean('turns')} turns, ${mean('seconds')}s)`)
+}
+console.log(`  ${rows.filter(({ pass }) => pass).length}/${rows.length}  all`)
