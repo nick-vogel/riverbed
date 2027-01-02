@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-export const defaults = { model: 'claude-opus-5-6', effort: 'high', turns: 80, minutes: 25 }
+export const defaults = { model: 'claude-opus-5-6', effort: 'high', turns: 80, minutes: 45 }
 
 // Everything else stays out of a session: a database URL, a token, what the session that started this
 // one set, and ANTHROPIC_API_KEY, which would bill the API in place of the plan.
