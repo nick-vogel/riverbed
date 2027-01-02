@@ -11,7 +11,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 // them fail on purpose and the rest describe old code, so a full run leaves them all out. They
 // are collected when the command names one: `pnpm test docs/reviews/<branch>/repro/a.test.ts`.
 // The value of an option, such as a config or an output file that lies there, does not count.
-const TAKES_A_VALUE = /^(?:-[crt]|--(?:config|root|dir|project|testNamePattern|exclude|outputFile|reporter|setupFiles))$/
+// Vitest also takes `--output-file` and `--outputFile.json`.
+const TAKES_A_VALUE =
+  /^(?:-[crt]|--(?:config|root|dir|project|test-?name-?pattern|exclude|output-?file(?:\.\w+)?|reporter|setup-?files|attachments-?dir|diff|merge-?reports))$/i
 const namesARepro = process.argv.some(
   (arg, i, argv) => /^(?!-)(?:.*\/)?docs\/reviews\/.+\/repro(?:\/|$)/.test(arg) && !TAKES_A_VALUE.test(argv[i - 1] ?? ''),
 )
