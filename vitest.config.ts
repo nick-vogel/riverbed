@@ -10,7 +10,11 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 // A review keeps the tests that proved its findings in `docs/reviews/<branch>/repro/`. Some of
 // them fail on purpose and the rest describe old code, so a full run leaves them all out. They
 // are collected when the command names one: `pnpm test docs/reviews/<branch>/repro/a.test.ts`.
-const namesARepro = process.argv.some((arg) => /^(?!-)(?:.*\/)?docs\/reviews\/.+\/repro(?:\/(?!.*config\.\w+$)|$)/.test(arg))
+// The value of an option, such as a config or an output file that lies there, does not count.
+const TAKES_A_VALUE = /^(?:-[crt]|--(?:config|root|dir|project|testNamePattern|exclude|outputFile|reporter|setupFiles))$/
+const namesARepro = process.argv.some(
+  (arg, i, argv) => /^(?!-)(?:.*\/)?docs\/reviews\/.+\/repro(?:\/|$)/.test(arg) && !TAKES_A_VALUE.test(argv[i - 1] ?? ''),
+)
 
 export default defineConfig({
   // Restated from `vite.config.ts` for the same reason as the alias below.
