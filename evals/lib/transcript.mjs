@@ -37,7 +37,9 @@ export function readTranscript(stream) {
     calls,
     shell: calls.filter(({ tool }) => tool === 'Bash').map((call) => ({ ...call, command: call.input.command ?? '' })),
     answer: result?.result ?? '',
-    ended: result?.is_error ? `an error: ${result.result}` : (result?.subtype ?? 'no result'),
+    ended: result?.subtype ?? 'no result',
+    // It was ended from outside, or the API refused it, so the stream says nothing about the agent.
+    cutOff: !result || (result.subtype === 'success' && result.is_error === true),
     usage: {
       turns: messages.size,
       toolCalls: calls.length,

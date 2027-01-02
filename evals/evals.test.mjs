@@ -139,6 +139,37 @@ printf '{"type":"result","subtype":"success","result":"%s"}\\n' "$(echo $say)"`,
     expect(existsSync(sent)).toBe(false)
   })
 
+  it('runs a session again when it was cut off from outside, and counts only the one that ended', () => {
+    const tries = join(folder('evals-tries-'), 'tries')
+    const { run, rows, out } = project({
+      agent: `cat > /dev/null\necho x >> ${tries}\necho '${stream().split('\n')[0]}'\n[ "$(wc -l < ${tries})" -gt 1 ] || kill -TERM $$\necho '${stream().split('\n')[1]}'`,
+    })
+    const { status, stdout } = run()
+    expect(status).toBe(0)
+    expect(stdout).toMatch(/^again say-done 1 {2}cut off/m)
+    expect(stdout).toContain('1/1  say-done')
+    expect(rows()).toMatchObject([{ trial: 1, pass: true }])
+    expect(readFileSync(join(out, 'run/say-done-1.jsonl'), 'utf8').match(/"init"/g)).toHaveLength(1)
+  })
+
+  it('stops, and fails, when the API refuses a session three times', () => {
+    const refused = line({ type: 'result', subtype: 'success', is_error: true, result: 'usage limit reached' })
+    const { run, out } = project({ agent: says(`${stream().split('\n')[0]}\n${refused}`) })
+    const { status, stdout, stderr } = run()
+    expect(status).not.toBe(0)
+    expect(stdout.match(/usage limit reached/g)).toHaveLength(3)
+    expect(stderr).toContain('was cut off 3 times')
+    expect(existsSync(join(out, 'run/rows.jsonl'))).toBe(false)
+  })
+
+  it('counts a session that used up its turns as a failed run', () => {
+    const { run, rows } = project({
+      agent: says(`${stream().split('\n')[0]}\n${line({ type: 'result', subtype: 'error_max_turns', is_error: true })}`),
+    })
+    run()
+    expect(rows()).toMatchObject([{ pass: false, checks: [{ name: 'the session ends', detail: 'error_max_turns' }] }])
+  })
+
   it('ends what the session left running', async () => {
     const pidFile = join(folder('evals-pid-'), 'pid')
     const { run } = project({ agent: `cat > /dev/null\nsleep 60 &\necho $! > ${pidFile}\n${says(stream())}` })
@@ -275,9 +306,10 @@ describe('reading a session', () => {
       line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: [{ text: 'one' }, { text: ' two' }] }] } }),
       '{"type":"resu',
     ].join('\n')
-    const { shell, ended } = readTranscript(text)
+    const { shell, ended, cutOff } = readTranscript(text)
     expect(shell).toMatchObject([{ command: 'ls', output: 'one two' }])
     expect(ended).toBe('no result')
+    expect(cutOff).toBe(true)
   })
 
   it('tells a command that zsh refused from output that quotes one', () => {

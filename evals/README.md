@@ -17,6 +17,8 @@ pnpm evals --out ~/riverbed-evals --label before
 - `--append-system-prompt-file <file>` adds to the system prompt. `--model` and `--effort` change who does the work.
 - `<out>/<label>/rows.jsonl` gets one row for each run, and `<task>-<trial>.jsonl` the session's stream, as it comes. A stream quotes what the session read on your machine, and this repository is public, so `--out` has to be outside it.
 
+A session that was ended from outside, or that the API refused, says nothing about the agent. The runner says `again` and starts it over, and gives up after three times.
+
 Five runs of a task are a direction, not a rate: 3/5 and 5/5 can come from the same agent.
 
 ## What a session gets

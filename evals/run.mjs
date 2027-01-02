@@ -133,6 +133,7 @@ for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 
 const rows = []
+/** Answers false when the session was cut off from outside, which says nothing about the agent. */
 async function runOne(template, treeId, task, trial) {
   const tree = join(scratch, `${task.id}-${trial}`, 'riverbed')
   copyTemplate(template, tree)
@@ -156,15 +157,21 @@ async function runOne(template, treeId, task, trial) {
       // As it comes, so a long session can be read while it runs.
       onOutput: (chunk) => appendFileSync(file, chunk),
     })
-    if (!session) return
+    if (!session) return true
     // The grader works on the copy and can take minutes. A run that was stopped meanwhile has no result.
     const transcript = readTranscript(session.stream)
+    if (transcript.cutOff && !session.timedOut) {
+      const why = `${transcript.answer} ${session.stderr}`.trim().slice(0, 300) || 'no reason given'
+      console.log(`again ${task.id} ${trial}  cut off after ${session.seconds}s: ${why}`)
+      await rm(file)
+      return false
+    }
     const ended = session.timedOut ? `stopped after ${defaults.minutes} minutes` : transcript.ended
     const checks =
       ended === 'success'
         ? await task.grade({ ...transcript, tree, start })
         : [{ name: 'the session ends', pass: false, detail: `${ended} ${session.stderr}`.trim().slice(0, 400) }]
-    if (isStopping()) return
+    if (isStopping()) return true
     const row = {
       label: values.label,
       task: task.id,
@@ -183,6 +190,7 @@ async function runOne(template, treeId, task, trial) {
     appendFileSync(join(out, 'rows.jsonl'), `${JSON.stringify(row)}\n`)
     const failed = checks.filter(({ pass }) => !pass).map(({ name, detail }) => `\n        ${name}: ${detail}`)
     console.log(`${row.pass ? 'pass' : 'FAIL'}  ${task.id} ${trial}  ${row.turns} turns, ${row.seconds}s${failed.join('')}`)
+    return true
   } finally {
     if (!values.keep) await remove(dirname(tree))
   }
@@ -193,7 +201,13 @@ try {
   for (let trial = 1; trial <= trials; trial += 1) for (const task of tasks) queue.push([task, trial])
   await Promise.all(
     Array.from({ length: jobs }, async () => {
-      for (let next = queue.shift(); next && !isStopping(); next = queue.shift()) await runOne(template, treeId, ...next)
+      for (let next = queue.shift(); next && !isStopping(); next = queue.shift()) {
+        let tries = 1
+        while (!(await runOne(template, treeId, ...next))) {
+          if (tries === 3) throw new Error(`${next[0].id} ${next[1]} was cut off ${tries} times`)
+          tries += 1
+        }
+      }
     }),
   )
 } finally {
